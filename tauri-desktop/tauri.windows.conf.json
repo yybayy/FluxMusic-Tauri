@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "resources": {
+      "mpv/mpv.exe": "mpv/mpv.exe",
+      "mpv/vulkan-1.dll": "mpv/vulkan-1.dll",
+      "yt-dlp.exe": "yt-dlp.exe"
+    }
+  }
+}
