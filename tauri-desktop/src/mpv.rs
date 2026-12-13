@@ -431,7 +431,7 @@ impl MpvPlayer {
             if cfg!(windows) {
                 "mpv bulunamadı. Kur: winget install mpv-player.mpv-CI.MSVC".to_string()
             } else {
-                "mpv bulunamadı (kurulu mu?)".to_string()
+                "mpv bulunamadı. Linux'ta kur: sudo apt install mpv".to_string()
             }
         })?;
         // FLUX_MPV_ARGS: ek mpv ayarları (ör. ses kartı olmayan test makinesinde --ao=null).

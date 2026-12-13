@@ -3,10 +3,12 @@
 use crate::util::write_atomic;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
 use std::sync::Mutex;
+#[cfg(windows)]
+use std::io::Write;
+#[cfg(windows)]
+use std::process::{Command, Stdio};
 
 pub struct SecureStore {
     path: PathBuf,

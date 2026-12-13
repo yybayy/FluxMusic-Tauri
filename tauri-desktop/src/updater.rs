@@ -107,6 +107,14 @@ pub fn install() {
             drop(s);
             return check();
         }
+        // Bu yerleşik güncelleyici eski (Kotlin) paket düzeni içindir.
+        // Tauri AppImage/deb/NSIS paketlerinde otomatik yerinde kurulum desteklenmez.
+        #[cfg(not(windows))]
+        {
+            s.error = Some("bu pakette otomatik güncelleme yok; yeni sürümü GitHub Releases sayfasından indir".into());
+            s.phase = "error".into();
+            return;
+        }
         s.phase = "downloading".into();
         s.progress = 0.0;
         s.error = None;
