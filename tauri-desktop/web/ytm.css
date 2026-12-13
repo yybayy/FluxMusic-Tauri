@@ -1,0 +1,333 @@
+/* ==========================================================================
+   YouTube Music mobil görünümü (yalnızca telefon, yalnızca YT modu).
+   Masaüstü arayüzüne ve SoundCloud moduna dokunmaz.
+   Kural: animasyonlar yalnızca transform/opacity; ağır blur yok.
+   ========================================================================== */
+
+@media (max-width: 899px) {
+  html:not(.desktop)[data-mode="yt"] {
+    --ytm-bg: #0b0b0b;
+    --ytm-elev: #1c1c1c;
+    --ytm-chip: rgba(255, 255, 255, 0.11);
+    --ytm-text-2: rgba(255, 255, 255, 0.62);
+    --ytm-radius: 8px;
+    background: var(--ytm-bg);
+  }
+  html:not(.desktop)[data-mode="yt"] body { background: var(--ytm-bg); }
+
+  /* Üst çubuk: mobilde ortak tek çubuk (mob.css Tur 7). YT'ye özel üst çubuk yok. */
+  /* --- içerik boşlukları --- */
+  html:not(.desktop)[data-mode="yt"] .page { padding: 0.2rem 0.9rem 1.2rem; }
+  html:not(.desktop)[data-mode="yt"] .spinner { margin: 0.6rem 0; }
+
+  /* --- ruh hali / filtre çipleri: yuvarlak, koyu hap --- */
+  html:not(.desktop)[data-mode="yt"] .ytm-chips {
+    gap: 0.5rem;
+    padding: 0.35rem 0.9rem 0.85rem;
+    margin: 0 -0.9rem;
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-chips button {
+    padding: 0.46rem 0.95rem;
+    border-radius: 0.5rem;
+    background: var(--ytm-chip);
+    font: 500 0.86rem/1.2 var(--sans);
+    color: #fff;
+    transform: translateZ(0);
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-chips button[aria-pressed="true"] {
+    background: #f1f1f1;
+    color: #0b0b0b;
+  }
+  html:not(.desktop)[data-mode="yt"] #chips {
+    gap: 0.5rem;
+    padding: 0.2rem 0 0.7rem;
+    margin: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  html:not(.desktop)[data-mode="yt"] #chips::-webkit-scrollbar { display: none; }
+  html:not(.desktop)[data-mode="yt"] #chips button {
+    flex: none;
+    padding: 0.46rem 0.9rem;
+    border-radius: 0.5rem;
+    background: var(--ytm-chip);
+    font: 500 0.84rem/1.2 var(--sans);
+    letter-spacing: 0;
+    color: #fff;
+  }
+
+  /* --- bölüm başlıkları ve satırlar --- */
+  html:not(.desktop)[data-mode="yt"] .hs { margin-bottom: 1.5rem; }
+  html:not(.desktop)[data-mode="yt"] .hs-head { align-items: flex-end; gap: 0.5rem; margin-bottom: 0.65rem; }
+  html:not(.desktop)[data-mode="yt"] .hs-head .st {
+    font: 500 0.7rem/1.3 var(--sans);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ytm-text-2);
+    margin-bottom: 0.15rem;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-head h2 {
+    font: 700 1.55rem/1.15 var(--sans);
+    letter-spacing: -0.02em;
+    color: #fff;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-head h2::before { content: none; }
+  html:not(.desktop)[data-mode="yt"] .hs-head .src { display: none; }
+
+  html:not(.desktop)[data-mode="yt"] .hscroll { gap: 0.75rem; padding-bottom: 0.25rem; }
+  html:not(.desktop)[data-mode="yt"] .hs-cards { grid-auto-columns: 8.6rem; }
+  html:not(.desktop)[data-mode="yt"] .hs-grid { grid-auto-columns: 7.6rem; }
+
+  html:not(.desktop)[data-mode="yt"] .card,
+  html:not(.desktop)[data-mode="yt"] .tile { min-width: 0; }
+  html:not(.desktop)[data-mode="yt"] .card .art,
+  html:not(.desktop)[data-mode="yt"] .tile .art {
+    border-radius: var(--ytm-radius);
+    overflow: hidden;
+    border: none;
+    aspect-ratio: 1;
+  }
+  html:not(.desktop)[data-mode="yt"] .card.is-artist .art { border-radius: 50%; }
+  /* kutucuk (tile) yerine kart: etiket kapağın ALTINDA olsun (YT Music gibi) */
+  html:not(.desktop)[data-mode="yt"] .tile {
+    aspect-ratio: auto;
+    position: static;
+    overflow: visible;
+    border: none;
+    background: none;
+    box-shadow: none;
+  }
+  html:not(.desktop)[data-mode="yt"] .tile .art {
+    position: static;
+    width: 100%;
+    aspect-ratio: 1;
+    border: none;
+    border-radius: var(--ytm-radius);
+    overflow: hidden;
+  }
+  html:not(.desktop)[data-mode="yt"] .tile .lbl {
+    position: static;
+    background: none;
+    padding: 0.45rem 0 0;
+    font: 500 0.9rem/1.3 var(--sans);
+    color: #fff;
+    text-align: left;
+  }
+  html:not(.desktop)[data-mode="yt"] .tile.is-cur { box-shadow: none; }
+  html:not(.desktop)[data-mode="yt"] .tile.is-cur .lbl::before { content: none; }
+
+  html:not(.desktop)[data-mode="yt"] .card .nm,
+  html:not(.desktop)[data-mode="yt"] .tile .lbl {
+    margin-top: 0.45rem;
+    font: 500 0.9rem/1.3 var(--sans);
+    color: #fff;
+    letter-spacing: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  html:not(.desktop)[data-mode="yt"] .card .ar {
+    margin-top: 0.1rem;
+    font: 400 0.8rem/1.3 var(--sans);
+    color: var(--ytm-text-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  html:not(.desktop)[data-mode="yt"] .card.is-cur .nm,
+  html:not(.desktop)[data-mode="yt"] .tile.is-cur .lbl { color: var(--red); }
+
+  /* satır listeleri (Quick picks gibi) */
+  html:not(.desktop)[data-mode="yt"] .hs-rows { gap: 0; }
+  html:not(.desktop)[data-mode="yt"] .row {
+    gap: 0.8rem;
+    padding: 0.42rem 0;
+    border: none;
+    background: none;
+  }
+  html:not(.desktop)[data-mode="yt"] .row .art {
+    width: 3.4rem;
+    height: 3.4rem;
+    border-radius: 4px;
+    overflow: hidden;
+    border: none;
+  }
+  html:not(.desktop)[data-mode="yt"] .row .nm { font: 500 0.95rem/1.3 var(--sans); color: #fff; }
+  html:not(.desktop)[data-mode="yt"] .row .ar { font: 400 0.82rem/1.3 var(--sans); color: var(--ytm-text-2); }
+
+  /* --- alt gezinme: 3 sekme, sade, beyaz etkin --- */
+  html:not(.desktop)[data-mode="yt"] .bnav {
+    grid-template-columns: repeat(3, 1fr);
+    background: #0b0b0b;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    padding-bottom: var(--sab, 0px);
+  }
+  html:not(.desktop)[data-mode="yt"] .bnav > button {
+    gap: 0.22rem;
+    padding: 0.5rem 0 0.55rem;
+    font: 500 0.64rem/1 var(--sans);
+    letter-spacing: 0.01em;
+    color: var(--ytm-text-2);
+    border-top: none;
+    margin-top: 0;
+  }
+  html:not(.desktop)[data-mode="yt"] .bnav > button .g { font: 1.25rem/1 var(--sans); color: inherit; }
+  html:not(.desktop)[data-mode="yt"] .bnav > button[aria-selected="true"] { color: #fff; border-top-color: transparent; }
+  html:not(.desktop)[data-mode="yt"] .bnav > button[aria-selected="true"] .g { color: #fff; }
+  html:not(.desktop)[data-mode="yt"] .bnav .bn-feed { display: none !important; }
+
+  /* --- mini çalar: ince ilerleme çizgisi, koyu zemin --- */
+  html:not(.desktop)[data-mode="yt"] .mini {
+    background: #1b1b1b;
+    border-top: none;
+    gap: 0.7rem;
+    padding: 0.45rem 0.7rem;
+  }
+  html:not(.desktop)[data-mode="yt"] .mini .prog { height: 2px; background: #fff; opacity: 0.9; top: 0; }
+  html:not(.desktop)[data-mode="yt"] .mini .art { width: 2.9rem; height: 2.9rem; border-radius: 4px; overflow: hidden; border: none; }
+  html:not(.desktop)[data-mode="yt"] .mini .nm { font: 500 0.88rem/1.25 var(--sans); color: #fff; }
+  html:not(.desktop)[data-mode="yt"] .mini .ar { font: 400 0.76rem/1.25 var(--sans); color: var(--ytm-text-2); }
+  html:not(.desktop)[data-mode="yt"] .mini button.b { border: none; color: #fff; }
+  html:not(.desktop)[data-mode="yt"] .mini button.b .ico { width: 1.5rem; height: 1.5rem; }
+  html:not(.desktop)[data-mode="yt"] .mini .mini-eq { display: none; }
+
+  /* --- arama: yuvarlak kutu + hap filtreler --- */
+  html:not(.desktop)[data-mode="yt"] #s-form {
+    border: none;
+    background: var(--ytm-elev);
+    border-radius: 999px;
+    padding: 0.55rem 0.9rem;
+    margin: 0.35rem 0 0.55rem;
+  }
+  html:not(.desktop)[data-mode="yt"] #s-form .ic { color: var(--ytm-text-2); }
+  html:not(.desktop)[data-mode="yt"] #s-form input { font: 500 0.95rem/1.2 var(--sans); color: #fff; }
+  html:not(.desktop)[data-mode="yt"] #s-form button {
+    border: none;
+    background: none;
+    color: var(--ytm-text-2);
+    font: 600 0.78rem/1 var(--sans);
+    letter-spacing: 0.02em;
+  }
+  html:not(.desktop)[data-mode="yt"] #s-filter {
+    display: flex;
+    gap: 0.5rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border: none;
+    background: none;
+    padding: 0 0 0.6rem;
+  }
+  html:not(.desktop)[data-mode="yt"] #s-filter::-webkit-scrollbar { display: none; }
+  html:not(.desktop)[data-mode="yt"] #s-filter button {
+    flex: none;
+    padding: 0.44rem 0.9rem;
+    border-radius: 0.5rem;
+    background: var(--ytm-chip);
+    font: 500 0.82rem/1.2 var(--sans);
+    letter-spacing: 0.01em;
+    color: #fff;
+    border: none;
+  }
+  html:not(.desktop)[data-mode="yt"] #s-filter button[aria-pressed="true"] { background: #f1f1f1; color: #0b0b0b; }
+
+  /* --- kitaplık: başlık ve haplar --- */
+  html:not(.desktop)[data-mode="yt"] .lib-top { margin-bottom: 0.6rem; }
+  html:not(.desktop)[data-mode="yt"] .lib-mode {
+    font: 700 1.4rem/1.2 var(--sans);
+    letter-spacing: -0.01em;
+    color: #fff;
+    border: none;
+    background: none;
+    padding: 0.3rem 0;
+  }
+  html:not(.desktop)[data-mode="yt"] .lib-mode i { color: var(--ytm-text-2); font-size: 0.85rem; }
+  html:not(.desktop)[data-mode="yt"] .onboarding,
+  html:not(.desktop)[data-mode="yt"] .panel.home-empty { border-radius: var(--ytm-radius); }
+}
+
+/* --- tam ekran çalar: YT Music düzeni ------------------------------------- */
+
+@media (max-width: 899px) {
+  html:not(.desktop)[data-mode="yt"] #player {
+    background: linear-gradient(180deg, #2a1a1e 0%, #0b0b0b 38%, #0b0b0b 100%);
+  }
+  html:not(.desktop)[data-mode="yt"] #player .over-head {
+    padding: calc(0.45rem + var(--sat, 0px)) 0.85rem 0.35rem;
+    border-bottom: none;
+    background: none;
+  }
+  html:not(.desktop)[data-mode="yt"] #player .over-head h3 { font: 500 0.78rem/1 var(--sans); letter-spacing: 0.02em; color: var(--ytm-text-2); }
+  html:not(.desktop)[data-mode="yt"] #now-page { padding: 0 0.9rem calc(4.4rem + var(--sab, 0px)); }
+  html:not(.desktop)[data-mode="yt"] .np { background: none; border: none; padding: 0; }
+  html:not(.desktop)[data-mode="yt"] .np-tabs { display: none; }
+  html:not(.desktop)[data-mode="yt"] .np-cover { margin: 0.4rem auto 1.1rem; width: min(78vw, 21rem); }
+  html:not(.desktop)[data-mode="yt"] .np-cover .art { border-radius: 6px; overflow: hidden; border: none; box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55); }
+  html:not(.desktop)[data-mode="yt"] .np-meta { text-align: left; padding: 0; }
+  html:not(.desktop)[data-mode="yt"] .np-title { font: 700 1.45rem/1.2 var(--sans); letter-spacing: -0.01em; color: #fff; }
+  html:not(.desktop)[data-mode="yt"] .np-artist { font: 400 0.95rem/1.3 var(--sans); color: var(--ytm-text-2); margin-top: 0.2rem; }
+  html:not(.desktop)[data-mode="yt"] .np-badges { display: none; }
+  html:not(.desktop)[data-mode="yt"] .np-seek { margin-top: 0.9rem; }
+  html:not(.desktop)[data-mode="yt"] .np-times { font: 400 0.72rem/1 var(--sans); color: var(--ytm-text-2); }
+  html:not(.desktop)[data-mode="yt"] .np-seek input[type="range"] { height: 2px; }
+  html:not(.desktop)[data-mode="yt"] .ctl { gap: 1.1rem; margin-top: 0.5rem; }
+  html:not(.desktop)[data-mode="yt"] .ctl button { border: none; background: none; color: #fff; }
+  html:not(.desktop)[data-mode="yt"] .ctl .big {
+    width: 3.6rem;
+    height: 3.6rem;
+    border-radius: 50%;
+    background: #fff;
+    color: #0b0b0b;
+  }
+  html:not(.desktop)[data-mode="yt"] .np-lyrics { padding: 0.4rem 0 0; }
+
+  /* alt sekmeler: Sıradakiler / Şarkı sözleri / İlgili */
+  html:not(.desktop)[data-mode="yt"] .ytm-ptabs {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    gap: 0.2rem;
+    padding: 0.35rem 0.5rem calc(0.35rem + var(--sab, 0px));
+    background: #0b0b0b;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    z-index: 4;
+  }
+  html:not(.desktop)[data-mode="yt"] #player .page { padding-bottom: calc(5.2rem + var(--sab, 0px)); }
+  html:not(.desktop)[data-mode="yt"] .ytm-ptabs button {
+    flex: 1;
+    padding: 0.7rem 0.3rem;
+    border: none;
+    background: none;
+    font: 600 0.7rem/1 var(--sans);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--ytm-text-2);
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-ptabs button[aria-selected="true"] { color: #fff; }
+  html:not(.desktop)[data-mode="yt"] .ytm-ptabs button i {
+    display: block;
+    height: 2px;
+    margin-top: 0.45rem;
+    border-radius: 2px;
+    background: transparent;
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-ptabs button[aria-selected="true"] i { background: #fff; }
+
+  /* çalar içindeki sıra / öneri panelleri sadeleşsin */
+  html:not(.desktop)[data-mode="yt"] #player .panel {
+    background: none;
+    border: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 0;
+    margin: 0.8rem 0 0;
+    padding: 0.8rem 0 0;
+  }
+  html:not(.desktop)[data-mode="yt"] #player .panel-head h2 { font: 700 1.15rem/1.2 var(--sans); color: #fff; }
+  html:not(.desktop)[data-mode="yt"] #player .panel-head h2::before { content: none; }
+}
+
+/* hareket azaltma: geçişler kapalı */
+@media (max-width: 899px) and (prefers-reduced-motion: reduce) {
+  html:not(.desktop)[data-mode="yt"] * { transition-duration: 0.001ms !important; animation-duration: 0.001ms !important; }
+}

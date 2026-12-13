@@ -1,0 +1,2161 @@
+// YouTube Music / YouTube: InnerTube (WEB_REMIX) ile gezinme, yt-dlp ile akış çözümü.
+// Kotlin YtAccount + Yt modüllerinin Rust karşılığı (tek dosya).
+use crate::ctx::App;
+use crate::extract;
+use crate::library::Song;
+use crate::net;
+use crate::thumbs::{fix_thumb, upscale, video_thumb};
+use crate::util::{java_hash, now_ms};
+use serde_json::{json, Map, Value};
+use sha1::{Digest, Sha1};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub const ORIGIN: &str = "https://music.youtube.com";
+const FALLBACK_VERSION: &str = "1.20251110.01.00";
+
+#[derive(Clone)]
+pub struct PageConfig {
+    pub version: String,
+    pub auth_user: String,
+    pub page_id: Option<String>,
+}
+
+impl Default for PageConfig {
+    fn default() -> Self {
+        PageConfig {
+            version: FALLBACK_VERSION.into(),
+            auth_user: "0".into(),
+            page_id: None,
+        }
+    }
+}
+
+/// Hesap oturumu (Kotlin YtAccount nesne durumu).
+pub struct Account {
+    pub cookie: Mutex<String>,
+    pub verified: Mutex<Option<String>>,
+    pub page_config: Mutex<Option<PageConfig>>,
+    pub page_config_key: Mutex<String>,
+    pub restored: Mutex<bool>,
+    /// Oturum uygulama açılışında çerezden geri yüklendiyse true (gerçek giriş değil).
+    /// Arayüz bunu görürse açılışta tüm kitaplığı gereksiz yere yeniden eşitlemez.
+    pub auto: Mutex<bool>,
+    pub ready: std::sync::atomic::AtomicBool,
+    pub rev: std::sync::atomic::AtomicI64,
+    pub syncing: Mutex<String>,
+}
+
+impl Account {
+    pub fn new() -> Self {
+        Account {
+            cookie: Mutex::new(String::new()),
+            verified: Mutex::new(None),
+            page_config: Mutex::new(None),
+            page_config_key: Mutex::new(String::new()),
+            restored: Mutex::new(false),
+            auto: Mutex::new(false),
+            ready: std::sync::atomic::AtomicBool::new(false),
+            rev: std::sync::atomic::AtomicI64::new(0),
+            syncing: Mutex::new(String::new()),
+        }
+    }
+    pub fn rev(&self) -> i64 {
+        self.rev.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    pub fn syncing(&self) -> String {
+        self.syncing.lock().unwrap().clone()
+    }
+    pub fn logged_in(&self) -> bool {
+        let c = self.cookie.lock().unwrap().clone();
+        if sapisid(&c).is_none() {
+            return false;
+        }
+        *self.verified.lock().unwrap() == Some(c)
+    }
+}
+
+impl Default for Account {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// ---- çerez yardımcıları ----
+
+pub fn cookie_parts(c: &str) -> Vec<&str> {
+    c.split(';')
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+pub fn sapisid(c: &str) -> Option<String> {
+    for p in cookie_parts(c) {
+        if let Some(v) = p.strip_prefix("SAPISID=") {
+            if !v.is_empty() {
+                return Some(v.to_string());
+            }
+        }
+        if let Some(v) = p.strip_prefix("__Secure-3PAPISID=") {
+            if !v.is_empty() {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn cookie_val(c: &str, name: &str) -> Option<String> {
+    let key = format!("{name}=");
+    for p in cookie_parts(c) {
+        if let Some(v) = p.strip_prefix(&key) {
+            if !v.is_empty() {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn sha1_hex(s: &str) -> String {
+    let mut h = Sha1::new();
+    h.update(s.as_bytes());
+    hex::encode(h.finalize())
+}
+
+/// SAPISIDHASH + 1P/3P karşılıkları.
+fn auth_header(c: &str) -> Option<String> {
+    let id = sapisid(c)?;
+    let ts = now_ms() / 1000;
+    let h = |v: &str| format!("{ts}_{}", sha1_hex(&format!("{ts} {v} {ORIGIN}")));
+    let mut parts = vec![format!("SAPISIDHASH {}", h(&id))];
+    if let Some(v) = cookie_val(c, "__Secure-1PAPISID") {
+        parts.push(format!("SAPISID1PHASH {}", h(&v)));
+    }
+    if let Some(v) = cookie_val(c, "__Secure-3PAPISID") {
+        parts.push(format!("SAPISID3PHASH {}", h(&v)));
+    }
+    Some(parts.join(" "))
+}
+
+// ---- JSON gezinme (Kotlin findAll/first/text/lastThumb) ----
+
+pub fn find_all(node: &Value, key: &str, out: &mut Vec<Value>) {
+    match node {
+        Value::Object(m) => {
+            for (k, v) in m {
+                if k == key {
+                    if v.is_object() {
+                        out.push(v.clone());
+                    }
+                }
+                find_all(v, key, out);
+            }
+        }
+        Value::Array(a) => {
+            for v in a {
+                find_all(v, key, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn all(node: &Value, key: &str) -> Vec<Value> {
+    let mut v = Vec::new();
+    find_all(node, key, &mut v);
+    v
+}
+
+pub fn first(node: &Value, key: &str) -> Option<Value> {
+    match node {
+        Value::Object(m) => {
+            for (k, v) in m {
+                if k == key && v.is_object() {
+                    return Some(v.clone());
+                }
+                if let Some(f) = first(v, key) {
+                    return Some(f);
+                }
+            }
+            None
+        }
+        Value::Array(a) => {
+            for v in a {
+                if let Some(f) = first(v, key) {
+                    return Some(f);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+pub fn text(o: Option<&Value>) -> String {
+    let o = match o {
+        Some(o) => o,
+        None => return String::new(),
+    };
+    if let Some(runs) = o.get("runs").and_then(|v| v.as_array()) {
+        return runs
+            .iter()
+            .map(|r| r.get("text").and_then(|x| x.as_str()).unwrap_or(""))
+            .collect::<String>();
+    }
+    o.get("simpleText")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+fn first_thumbs(node: &Value) -> Option<Vec<Value>> {
+    match node {
+        Value::Object(m) => {
+            for (k, v) in m {
+                if k == "thumbnails" {
+                    if let Some(a) = v.as_array() {
+                        if !a.is_empty() {
+                            return Some(a.clone());
+                        }
+                    }
+                }
+                if let Some(t) = first_thumbs(v) {
+                    return Some(t);
+                }
+            }
+            None
+        }
+        Value::Array(a) => a.iter().find_map(first_thumbs),
+        _ => None,
+    }
+}
+
+pub fn last_thumb(o: Option<&Value>) -> String {
+    match o.and_then(first_thumbs) {
+        Some(arr) => arr
+            .last()
+            .and_then(|t| t.get("url"))
+            .and_then(|x| x.as_str())
+            .map(upscale)
+            .unwrap_or_default(),
+        None => String::new(),
+    }
+}
+
+fn parse_dur(s: &str) -> i64 {
+    s.split(':')
+        .filter_map(|p| p.trim().parse::<i64>().ok())
+        .fold(0i64, |acc, n| acc * 60 + n)
+}
+
+fn flex_texts(r: &Value) -> Vec<String> {
+    let cols = match r.get("flexColumns").and_then(|v| v.as_array()) {
+        Some(c) => c,
+        None => return Vec::new(),
+    };
+    cols.iter()
+        .map(|c| {
+            text(
+                c.get("musicResponsiveListItemFlexColumnRenderer")
+                    .and_then(|x| x.get("text")),
+            )
+        })
+        .collect()
+}
+
+// ---- istekler ----
+
+async fn fetch_page_config(app: &App, c: &str) -> PageConfig {
+    let has_login = sapisid(c).is_some();
+    let mut req = net::client()
+        .get(format!("{ORIGIN}/"))
+        .header("User-Agent", net::UA);
+    if has_login {
+        req = req.header("Cookie", c);
+    }
+    let html = match tokio::time::timeout(std::time::Duration::from_secs(15), req.send()).await {
+        Ok(Ok(r)) => r.text().await.unwrap_or_default(),
+        _ => return PageConfig::default(),
+    };
+    let grab = |key: &str| -> Option<String> {
+        let pat = format!("\"{key}\"\\s*:\\s*\"([^\"]+)\"");
+        regex_lite::Regex::new(&pat)
+            .ok()
+            .and_then(|re| re.captures(&html).map(|c| c[1].to_string()))
+    };
+    let version = grab("INNERTUBE_CLIENT_VERSION").unwrap_or_else(|| FALLBACK_VERSION.into());
+    let auth_user = if has_login {
+        grab("SESSION_INDEX")
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "0".into())
+    } else {
+        "0".into()
+    };
+    let page_id = if has_login {
+        grab("DELEGATED_SESSION_ID").filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+    let _ = app;
+    PageConfig {
+        version,
+        auth_user,
+        page_id,
+    }
+}
+
+async fn current_config(app: &App) -> PageConfig {
+    let c = if app.account.logged_in() {
+        app.account.cookie.lock().unwrap().clone()
+    } else {
+        String::new()
+    };
+    {
+        let key = app.account.page_config_key.lock().unwrap().clone();
+        if key == c {
+            if let Some(cfg) = app.account.page_config.lock().unwrap().clone() {
+                return cfg;
+            }
+        }
+    }
+    let cfg = fetch_page_config(app, &c).await;
+    *app.account.page_config.lock().unwrap() = Some(cfg.clone());
+    *app.account.page_config_key.lock().unwrap() = c;
+    cfg
+}
+
+fn logged_out(r: &Value) -> bool {
+    let arr = match r
+        .get("responseContext")
+        .and_then(|x| x.get("serviceTrackingParams"))
+        .and_then(|x| x.as_array())
+    {
+        Some(a) => a,
+        None => return false,
+    };
+    let mut yt_li_zero = false;
+    for item in arr {
+        let params = match item.get("params").and_then(|x| x.as_array()) {
+            Some(p) => p,
+            None => continue,
+        };
+        for p in params {
+            let k = p.get("key").and_then(|x| x.as_str()).unwrap_or("");
+            let v = p.get("value").and_then(|x| x.as_str()).unwrap_or("");
+            if k == "logged_in" {
+                return v == "0";
+            }
+            if k == "yt_li" && v == "0" {
+                yt_li_zero = true;
+            }
+        }
+    }
+    yt_li_zero
+}
+
+fn logged_in_param(r: &Value) -> bool {
+    let arr = match r
+        .get("responseContext")
+        .and_then(|x| x.get("serviceTrackingParams"))
+        .and_then(|x| x.as_array())
+    {
+        Some(a) => a,
+        None => return false,
+    };
+    for item in arr {
+        let params = match item.get("params").and_then(|x| x.as_array()) {
+            Some(p) => p,
+            None => continue,
+        };
+        for p in params {
+            let k = p.get("key").and_then(|x| x.as_str()).unwrap_or("");
+            let v = p.get("value").and_then(|x| x.as_str()).unwrap_or("");
+            if (k == "logged_in" || k == "yt_li") && v == "1" {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn is_authenticated_response(r: &Value) -> bool {
+    !logged_out(r) && (first(r, "activeAccountHeaderRenderer").is_some() || logged_in_param(r))
+}
+
+async fn post_raw(
+    app: &App,
+    endpoint: &str,
+    body: &Value,
+    query: &str,
+    cookie_str: &str,
+    cfg: &PageConfig,
+    send_auth: bool,
+) -> Result<Value, String> {
+    let mut payload = body.clone();
+    if let Some(m) = payload.as_object_mut() {
+        m.insert(
+            "context".into(),
+            json!({
+                "client": {"clientName": "WEB_REMIX", "clientVersion": cfg.version, "hl": "tr", "gl": "TR"},
+                "user": {}
+            }),
+        );
+    }
+    let has_login = send_auth && sapisid(cookie_str).is_some();
+    let url = format!("{ORIGIN}/youtubei/v1/{endpoint}?prettyPrint=false{query}");
+    let mut req = net::client()
+        .post(&url)
+        .header("User-Agent", net::UA)
+        .header("Origin", ORIGIN)
+        .header("X-Origin", ORIGIN)
+        .header("Referer", format!("{ORIGIN}/"))
+        .header("X-YouTube-Client-Name", "67")
+        .header("X-YouTube-Client-Version", cfg.version.as_str())
+        .json(&payload);
+    if has_login {
+        req = req.header("Cookie", cookie_str);
+        if let Some(a) = auth_header(cookie_str) {
+            req = req.header("Authorization", a);
+        }
+        req = req.header("X-Goog-AuthUser", cfg.auth_user.as_str());
+        if let Some(pid) = &cfg.page_id {
+            req = req.header("X-Goog-PageId", pid.as_str());
+        }
+    }
+    let resp = tokio::time::timeout(std::time::Duration::from_secs(30), req.send())
+        .await
+        .map_err(|_| "YouTube zaman aşımı".to_string())?
+        .map_err(|e| format!("YouTube istek hatası: {e}"))?;
+    let code = resp.status().as_u16();
+    if code == 401 || code == 403 {
+        return Err(format!("oturum geçersiz (HTTP {code})"));
+    }
+    if !resp.status().is_success() {
+        return Err(format!("YouTube HTTP {code}"));
+    }
+    let v: Value = resp.json().await.unwrap_or_else(|_| json!({}));
+    let _ = app;
+    Ok(v)
+}
+
+async fn post_once(app: &App, endpoint: &str, body: &Value, query: &str) -> Result<Value, String> {
+    let logged = app.account.logged_in();
+    let cookie = if logged {
+        app.account.cookie.lock().unwrap().clone()
+    } else {
+        String::new()
+    };
+    let cfg = current_config(app).await;
+    post_raw(app, endpoint, body, query, &cookie, &cfg, logged).await
+}
+
+/// Genel API çağrısı (Kotlin post).
+pub async fn post(
+    app: &App,
+    endpoint: &str,
+    body: Value,
+    query: &str,
+    require_auth: bool,
+) -> Result<Value, String> {
+    if require_auth && !app.account.logged_in() {
+        return Err("önce giriş yap".into());
+    }
+    let r = post_once(app, endpoint, &body, query).await?;
+    if require_auth && (!app.account.logged_in() || logged_out(&r)) {
+        return Err("YouTube oturumu sona ermiş — yeniden giriş yap".into());
+    }
+    Ok(r)
+}
+
+// ---- hesap ----
+
+pub async fn check_cookie(app: &App, candidate: &str) -> &'static str {
+    if sapisid(candidate).is_none() {
+        return "invalid";
+    }
+    let r = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        let cfg = fetch_page_config(app, candidate).await;
+        post_raw(
+            app,
+            "account/account_menu",
+            &json!({}),
+            "",
+            candidate,
+            &cfg,
+            true,
+        )
+        .await
+    })
+    .await;
+    match r {
+        Ok(Ok(v)) => {
+            if is_authenticated_response(&v) {
+                "valid"
+            } else {
+                "invalid"
+            }
+        }
+        _ => "error",
+    }
+}
+
+pub async fn login(app: &App, cookie: &str) -> Result<(), String> {
+    // Teşhis: yalnızca çerez adları yazılır, değerler yazılmaz.
+    let names: Vec<String> = cookie_parts(cookie)
+        .iter()
+        .map(|p| p.split('=').next().unwrap_or("").to_string())
+        .collect();
+    app.log.add(
+        "DBG",
+        &format!(
+            "giriş çerezi: {} adet [{}], SAPISID={}",
+            names.len(),
+            names.join(","),
+            if sapisid(cookie).is_some() { "var" } else { "yok" }
+        ),
+    );
+    if sapisid(cookie).is_none() {
+        return Err("Çerezde SAPISID yok — YouTube alanına giriş yapıldığından emin ol".into());
+    }
+    let cfg = fetch_page_config(app, cookie).await;
+    app.log.add("DBG", &format!("sayfa sürümü: {}", cfg.version));
+    let r = match post_raw(
+        app,
+        "account/account_menu",
+        &json!({}),
+        "",
+        cookie,
+        &cfg,
+        true,
+    )
+    .await
+    {
+        Ok(v) => v,
+        Err(e) => return Err(format!("hesap menüsü: {e}")),
+    };
+    if !is_authenticated_response(&r) {
+        app.log.add(
+            "DBG",
+            &format!(
+                "hesap menüsü oturumsuz (loggedOut={}, header={})",
+                logged_out(&r),
+                first(&r, "activeAccountHeaderRenderer").is_some()
+            ),
+        );
+        return Err("YouTube oturumu doğrulanamadı".into());
+    }
+    if let Some(h) = first(&r, "activeAccountHeaderRenderer") {
+        app.account_store
+            .put("name", Some(&text(h.get("accountName"))));
+        app.account_store
+            .put("handle", Some(&text(h.get("channelHandle"))));
+        app.account_store
+            .put("photo", Some(&last_thumb(h.get("accountPhoto"))));
+    }
+    *app.account.cookie.lock().unwrap() = cookie.to_string();
+    *app.account.verified.lock().unwrap() = Some(cookie.to_string());
+    *app.account.page_config.lock().unwrap() = Some(cfg.clone());
+    *app.account.page_config_key.lock().unwrap() = cookie.to_string();
+    // Varsayılan: gerçek giriş. restore() önyükleme geri yüklemesini true yapar.
+    *app.account.auto.lock().unwrap() = false;
+    app.account_store.put("restoreDisabled", None);
+    if let Some(s) = &app.yt_secure {
+        // Çerez değişmediyse yeniden şifreleme (PowerShell/DPAPI) yapma — açılışta gereksiz maliyet.
+        if s.get("cookie").as_deref() != Some(cookie) {
+            s.put("cookie", Some(cookie));
+        }
+    } else if app.yt_cookie_store.get("cookie").as_deref() != Some(cookie) {
+        // Android/Linux: uygulamanın özel klasöründe saklanır.
+        app.yt_cookie_store.put("cookie", Some(cookie));
+    }
+    app.account_store.put("expired", None);
+    app.account
+        .rev
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    app.log.add("SYS", "YouTube hesabına giriş yapıldı");
+    Ok(())
+}
+
+pub fn logout(app: &App) {
+    *app.account.cookie.lock().unwrap() = String::new();
+    *app.account.verified.lock().unwrap() = None;
+    *app.account.auto.lock().unwrap() = false;
+    *app.account.page_config.lock().unwrap() = None;
+    *app.account.page_config_key.lock().unwrap() = String::new();
+    if let Some(s) = &app.yt_secure {
+        s.put("cookie", None);
+    }
+    app.yt_cookie_store.clear();
+    app.account_store.clear();
+    app.account_store.put("restoreDisabled", Some("true"));
+    app.account
+        .rev
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    app.library.bump();
+    app.log.add("SYS", "YouTube hesabından çıkış yapıldı");
+}
+
+pub fn account_json(app: &App) -> Value {
+    json!({
+        "loggedIn": app.account.logged_in(),
+        "auto": *app.account.auto.lock().unwrap(),
+        "name": app.account_store.get("name").unwrap_or_default(),
+        "handle": app.account_store.get("handle").unwrap_or_default(),
+        "photo": app.account_store.get("photo").unwrap_or_default(),
+        "syncedAt": app.account_store.get("syncedAt").and_then(|s| s.parse::<i64>().ok()).unwrap_or(0),
+        "expired": app.account_store.get("expired").as_deref() == Some("true"),
+    })
+}
+
+/// Kayıtlı çerezi yükle; yoksa tarayıcı profilini dene.
+pub async fn restore(app: &App) {
+    use std::sync::atomic::Ordering;
+    let finish = |app: &App| app.account.ready.store(true, Ordering::SeqCst);
+    {
+        let mut r = app.account.restored.lock().unwrap();
+        if *r {
+            return;
+        }
+        *r = true;
+    }
+    if app.account.logged_in()
+        || app.account_store.get("restoreDisabled").as_deref() == Some("true")
+    {
+        finish(app);
+        return;
+    }
+    let saved = match &app.yt_secure {
+        Some(s) => s.get("cookie").unwrap_or_default(),
+        None => app.yt_cookie_store.get("cookie").unwrap_or_default(),
+    };
+    if sapisid(&saved).is_some() {
+        if login(app, &saved).await.is_ok() {
+            *app.account.auto.lock().unwrap() = true;
+            finish(app);
+            return;
+        }
+        // Oturum süresi dolmuş: arayüz "tekrar giriş yap" der.
+        app.account_store.put("expired", Some("true"));
+        app.log.add("DBG", "kayıtlı YouTube oturumu reddedildi");
+    }
+    if let Some(cand) = crate::browserlogin::fresh_yt_cookie(app).await {
+        if login(app, &cand).await.is_ok() {
+            *app.account.auto.lock().unwrap() = true;
+        }
+    }
+    finish(app);
+}
+
+/// Oynatma başlangıcını YT Music geçmişine bildir.
+pub async fn report_playback(app: &App, video_id: &str) -> bool {
+    if !app.account.logged_in() || video_id.len() != 11 {
+        return false;
+    }
+    let day = (now_ms() / 86_400_000) as i64 - 1;
+    let body = json!({
+        "video_id": video_id,
+        "playbackContext": {"contentPlaybackContext": {"signatureTimestamp": day}}
+    });
+    match post(app, "player", body, "", true).await {
+        Ok(_) => true,
+        Err(e) => {
+            app.log
+                .add("DBG", &format!("YT geçmiş bildirimi başarısız: {e}"));
+            false
+        }
+    }
+}
+
+// ---- şarkı/kart ayrıştırma ----
+
+fn song_of(r: &Value) -> Option<Song> {
+    if r.get("musicItemRendererDisplayPolicy")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .contains("GREY_OUT")
+    {
+        return None;
+    }
+    let vid = r
+        .get("playlistItemData")
+        .and_then(|x| x.get("videoId"))
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .or_else(|| {
+            first(r, "watchEndpoint")
+                .and_then(|w| {
+                    w.get("videoId")
+                        .and_then(|x| x.as_str())
+                        .map(|s| s.to_string())
+                })
+                .filter(|s| !s.is_empty())
+        })?;
+    let cols = r.get("flexColumns").and_then(|x| x.as_array());
+    let col = |i: usize| -> Option<Value> {
+        cols.and_then(|c| c.get(i))
+            .and_then(|x| x.get("musicResponsiveListItemFlexColumnRenderer"))
+            .and_then(|x| x.get("text"))
+            .cloned()
+    };
+    let dur = text(
+        r.get("fixedColumns")
+            .and_then(|x| x.as_array())
+            .and_then(|a| a.first())
+            .and_then(|x| x.get("musicResponsiveListItemFixedColumnRenderer"))
+            .and_then(|x| x.get("text")),
+    );
+    let artist = text(col(1).as_ref())
+        .split(" • ")
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(" - Topic")
+        .trim()
+        .to_string();
+    Some(Song {
+        id: format!("yt:{vid}"),
+        title: {
+            let t = text(col(0).as_ref());
+            if t.is_empty() {
+                "?".into()
+            } else {
+                t
+            }
+        },
+        artist,
+        duration_sec: parse_dur(&dur),
+        thumb: {
+            let t = last_thumb(r.get("thumbnail"));
+            if t.is_empty() {
+                video_thumb(&vid)
+            } else {
+                t
+            }
+        },
+        file: None,
+        added_at: now_ms(),
+        liked: false,
+        played_at: 0,
+        plays: 0,
+    })
+}
+
+fn card(it: &Value, artists: bool) -> Option<Value> {
+    let title = text(it.get("title"));
+    if title.is_empty() {
+        return None;
+    }
+    let sub = text(it.get("subtitle"));
+    let thumb = last_thumb(it.get("thumbnailRenderer"));
+    let nav = it.get("navigationEndpoint");
+    if artists {
+        if let Some(uc) = nav
+            .and_then(|n| n.get("browseEndpoint"))
+            .and_then(|b| b.get("browseId"))
+            .and_then(|x| x.as_str())
+            .filter(|b| b.starts_with("UC"))
+        {
+            return Some(
+                json!({"kind":"artist","id":uc,"artist":uc,"title":title,"sub":sub,"thumb":thumb}),
+            );
+        }
+    }
+    let parts: Vec<String> = sub
+        .split(" • ")
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if let Some(vid) = nav
+        .and_then(|n| n.get("watchEndpoint"))
+        .and_then(|w| w.get("videoId"))
+        .and_then(|x| x.as_str())
+        .filter(|s| !s.is_empty())
+    {
+        let artist = (if parts.len() > 1 {
+            parts[1].clone()
+        } else {
+            parts.first().cloned().unwrap_or_default()
+        })
+        .trim_end_matches(" - Topic")
+        .to_string();
+        let mut s = Song {
+            id: format!("yt:{vid}"),
+            title,
+            artist,
+            duration_sec: 0,
+            thumb: if thumb.is_empty() {
+                video_thumb(vid)
+            } else {
+                thumb
+            },
+            file: None,
+            added_at: now_ms(),
+            liked: false,
+            played_at: 0,
+            plays: 0,
+        };
+        s.thumb = fix_thumb(&s.thumb);
+        let mut o = s.ui_json();
+        if let Some(m) = o.as_object_mut() {
+            m.insert("kind".into(), json!("song"));
+            m.insert("sub".into(), json!(sub));
+        }
+        return Some(o);
+    }
+    let bid = nav
+        .and_then(|n| n.get("browseEndpoint"))
+        .and_then(|b| b.get("browseId"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("");
+    if bid.starts_with("MPRE") {
+        // Albüm / single: bridge MPRE kimliğini albüm sayfası olarak açar.
+        return Some(json!({"kind":"album","list":bid,"title":title,"artist":sub,"thumb":thumb}));
+    }
+    let list = if bid.starts_with("VL") {
+        Some(bid.trim_start_matches("VL").to_string())
+    } else {
+        nav.and_then(|n| n.get("watchPlaylistEndpoint"))
+            .and_then(|w| w.get("playlistId"))
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                first(it, "watchPlaylistEndpoint")
+                    .and_then(|w| {
+                        w.get("playlistId")
+                            .and_then(|x| x.as_str())
+                            .map(|s| s.to_string())
+                    })
+                    .filter(|s| !s.is_empty())
+            })
+    }?;
+    Some(json!({"kind":"list","list":list,"title":title,"artist":sub,"thumb":thumb}))
+}
+
+// ---- içerik uç noktaları ----
+
+pub async fn playlist_page(
+    app: &App,
+    id: &str,
+    limit: usize,
+    require_auth: bool,
+) -> Result<(Option<String>, Vec<Song>), String> {
+    let clean = id.trim_start_matches("VL");
+    let r0 = post(
+        app,
+        "browse",
+        json!({"browseId": format!("VL{clean}")}),
+        "",
+        require_auth,
+    )
+    .await?;
+    let head = first(&r0, "musicResponsiveHeaderRenderer")
+        .or_else(|| first(&r0, "musicDetailHeaderRenderer"))
+        .or_else(|| first(&r0, "musicEditablePlaylistDetailHeaderRenderer"));
+    let name = {
+        let n = text(head.as_ref().and_then(|h| h.get("title")));
+        if !n.is_empty() {
+            Some(n)
+        } else {
+            let n2 = text(first(head.as_ref().unwrap_or(&Value::Null), "title").as_ref());
+            if n2.is_empty() {
+                None
+            } else {
+                Some(n2)
+            }
+        }
+    };
+    let shelf =
+        first(&r0, "musicPlaylistShelfRenderer").or_else(|| first(&r0, "musicShelfRenderer"));
+    let mut out: Vec<Song> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut cur = shelf.unwrap_or_else(|| r0.clone());
+    let mut pages = 0;
+    loop {
+        for it in all(&cur, "musicResponsiveListItemRenderer") {
+            if let Some(s) = song_of(&it) {
+                if seen.insert(s.id.clone()) {
+                    out.push(s);
+                }
+            }
+        }
+        if out.len() >= limit {
+            break;
+        }
+        let token = first(&cur, "continuationCommand")
+            .and_then(|c| {
+                c.get("token")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string())
+            })
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                first(&cur, "nextContinuationData")
+                    .and_then(|c| {
+                        c.get("continuation")
+                            .and_then(|x| x.as_str())
+                            .map(|s| s.to_string())
+                    })
+                    .filter(|s| !s.is_empty())
+            });
+        match token {
+            Some(t) if pages < 100 => {
+                pages += 1;
+                cur = post(
+                    app,
+                    "browse",
+                    json!({"continuation": t}),
+                    &format!("&ctoken={t}&continuation={t}&type=next"),
+                    require_auth,
+                )
+                .await?;
+            }
+            _ => break,
+        }
+    }
+    out.truncate(limit);
+    Ok((name, out))
+}
+
+fn panel_songs(r: &Value) -> Vec<Song> {
+    let mut out: Vec<Song> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for v in all(r, "playlistPanelVideoRenderer") {
+        let vid = match v
+            .get("videoId")
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+        {
+            Some(s) => s.to_string(),
+            None => continue,
+        };
+        let by = {
+            let a = text(v.get("shortBylineText"));
+            if a.is_empty() {
+                text(v.get("longBylineText"))
+            } else {
+                a
+            }
+        };
+        let id = format!("yt:{vid}");
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        out.push(Song {
+            id,
+            title: {
+                let t = text(v.get("title"));
+                if t.is_empty() {
+                    "?".into()
+                } else {
+                    t
+                }
+            },
+            artist: by.split(" • ").next().unwrap_or("").trim().to_string(),
+            duration_sec: parse_dur(&text(v.get("lengthText"))),
+            thumb: {
+                let t = last_thumb(v.get("thumbnail"));
+                if t.is_empty() {
+                    video_thumb(&vid)
+                } else {
+                    t
+                }
+            },
+            file: None,
+            added_at: now_ms(),
+            liked: false,
+            played_at: 0,
+            plays: 0,
+        });
+    }
+    out
+}
+
+async fn radio(app: &App, id: &str) -> Result<(Option<String>, Vec<Song>), String> {
+    let r = post(
+        app,
+        "next",
+        json!({"playlistId": id, "isAudioOnly": true, "enablePersistentPlaylistPanel": true}),
+        "",
+        false,
+    )
+    .await?;
+    let panel = first(&r, "playlistPanelRenderer");
+    let name = text(panel.as_ref().and_then(|p| p.get("title")));
+    Ok((
+        if name.is_empty() { None } else { Some(name) },
+        panel_songs(&r),
+    ))
+}
+
+/// Liste aç: {name, songs}. (Kotlin openList)
+pub async fn open_list(app: &App, id: &str) -> Result<Value, String> {
+    let (name, songs) = if id.starts_with("RD") {
+        radio(app, id).await?
+    } else {
+        playlist_page(app, id, 5000, false).await?
+    };
+    if songs.is_empty() {
+        return Err("liste boş ya da açılamadı".into());
+    }
+    let arr: Vec<Value> = songs.iter().map(|s| s.ui_json()).collect();
+    Ok(json!({"name": name.unwrap_or_else(|| "liste".into()), "songs": arr}))
+}
+
+/// Radyo/karışık paneli + çipler. (Kotlin radioPanel)
+pub async fn radio_panel(app: &App, video_id: &str, chip: Option<&Value>) -> Result<Value, String> {
+    let mut body = Map::new();
+    body.insert("isAudioOnly".into(), json!(true));
+    body.insert("enablePersistentPlaylistPanel".into(), json!(true));
+    match chip {
+        Some(c) => {
+            let vid = c
+                .get("vid")
+                .and_then(|x| x.as_str())
+                .filter(|s| !s.is_empty())
+                .unwrap_or(video_id);
+            let pl = c
+                .get("pl")
+                .and_then(|x| x.as_str())
+                .filter(|s| !s.is_empty())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| format!("RDAMVM{video_id}"));
+            body.insert("videoId".into(), json!(vid));
+            body.insert("playlistId".into(), json!(pl));
+            if let Some(p) = c
+                .get("params")
+                .and_then(|x| x.as_str())
+                .filter(|s| !s.is_empty())
+            {
+                body.insert("params".into(), json!(p));
+            }
+        }
+        None => {
+            body.insert("videoId".into(), json!(video_id));
+            body.insert("playlistId".into(), json!(format!("RDAMVM{video_id}")));
+        }
+    }
+    let r = post(app, "next", Value::Object(body), "", false).await?;
+    let mut chips = Vec::new();
+    for c in all(&r, "chipCloudChipRenderer") {
+        let title = text(c.get("text"));
+        if title.is_empty() {
+            continue;
+        }
+        let we = match first(
+            c.get("navigationEndpoint").unwrap_or(&Value::Null),
+            "watchEndpoint",
+        ) {
+            Some(w) => w,
+            None => continue,
+        };
+        chips.push(json!({
+            "title": title,
+            "pl": we.get("playlistId").and_then(|x| x.as_str()).unwrap_or(""),
+            "params": we.get("params").and_then(|x| x.as_str()).unwrap_or(""),
+            "vid": we.get("videoId").and_then(|x| x.as_str()).unwrap_or(""),
+            "sel": c.get("isSelected").and_then(|x| x.as_bool()).unwrap_or(false),
+        }));
+    }
+    let songs: Vec<Value> = panel_songs(&r).iter().map(|s| s.ui_json()).collect();
+    Ok(json!({"songs": songs, "chips": chips}))
+}
+
+pub async fn similar(app: &App, video_id: &str) -> Result<Value, String> {
+    open_list(app, &format!("RDAMVM{video_id}")).await
+}
+
+/// Ana sayfa. (Kotlin home)
+pub async fn home(app: &App, params: Option<&str>) -> Result<Value, String> {
+    let mut out = Vec::new();
+    let require_auth = app.account.logged_in();
+    let mut body = Map::new();
+    body.insert("browseId".into(), json!("FEmusic_home"));
+    if let Some(p) = params.filter(|p| !p.is_empty()) {
+        body.insert("params".into(), json!(p));
+    }
+    let mut r = post(app, "browse", Value::Object(body), "", require_auth).await?;
+    let mut chips = Vec::new();
+    for c in all(&r, "chipCloudChipRenderer") {
+        let t = text(c.get("text"));
+        if t.is_empty() {
+            continue;
+        }
+        let p = c
+            .get("navigationEndpoint")
+            .and_then(|n| n.get("browseEndpoint"))
+            .and_then(|b| b.get("params"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("");
+        chips.push(json!({"title": t, "params": p, "on": c.get("isSelected").and_then(|x| x.as_bool()).unwrap_or(false)}));
+    }
+    if !chips.is_empty() {
+        out.push(json!({"chips": chips}));
+    }
+    let mut pages = 0;
+    loop {
+        for sh in all(&r, "musicCarouselShelfRenderer") {
+            let head = first(&sh, "musicCarouselShelfBasicHeaderRenderer");
+            let title = text(head.as_ref().and_then(|h| h.get("title")));
+            if title.is_empty() {
+                continue;
+            }
+            let contents = match sh.get("contents").and_then(|x| x.as_array()) {
+                Some(c) => c.clone(),
+                None => continue,
+            };
+            let mut items = Vec::new();
+            let mut rows = 0;
+            for c in &contents {
+                if let Some(li) = c.get("musicResponsiveListItemRenderer") {
+                    if let Some(s) = song_of(li) {
+                        let mut o = s.ui_json();
+                        if let Some(m) = o.as_object_mut() {
+                            m.insert("kind".into(), json!("song"));
+                        }
+                        items.push(o);
+                        rows += 1;
+                    }
+                }
+                if let Some(tw) = c.get("musicTwoRowItemRenderer") {
+                    if let Some(cardv) = card(tw, true) {
+                        items.push(cardv);
+                    }
+                }
+            }
+            if !items.is_empty() {
+                out.push(json!({
+                    "title": title,
+                    "strap": text(head.as_ref().and_then(|h| h.get("strapline"))),
+                    "avatar": last_thumb(head.as_ref().and_then(|h| h.get("thumbnail"))),
+                    "rows": rows * 2 > items.len(),
+                    "items": items,
+                }));
+            }
+        }
+        let token = first(&r, "nextContinuationData")
+            .and_then(|c| {
+                c.get("continuation")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string())
+            })
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                first(&r, "continuationCommand")
+                    .and_then(|c| {
+                        c.get("token")
+                            .and_then(|x| x.as_str())
+                            .map(|s| s.to_string())
+                    })
+                    .filter(|s| !s.is_empty())
+            });
+        match token {
+            Some(t) if pages < 3 => {
+                pages += 1;
+                r = post(
+                    app,
+                    "browse",
+                    json!({"continuation": t}),
+                    &format!("&ctoken={t}&continuation={t}&type=next"),
+                    require_auth,
+                )
+                .await?;
+            }
+            _ => break,
+        }
+    }
+    Ok(Value::Array(out))
+}
+
+/// Sanatçı sayfası. (Kotlin artist)
+pub async fn artist(app: &App, id: &str) -> Result<Value, String> {
+    let r = post(app, "browse", json!({"browseId": id}), "", false).await?;
+    let head = first(&r, "musicImmersiveHeaderRenderer")
+        .or_else(|| first(&r, "musicVisualHeaderRenderer"))
+        .or_else(|| first(&r, "musicResponsiveHeaderRenderer"));
+    let name = {
+        let n = text(head.as_ref().and_then(|h| h.get("title")));
+        if n.is_empty() {
+            "sanatçı".to_string()
+        } else {
+            n
+        }
+    };
+    let mut songs = Vec::new();
+    let mut all_id: Option<String> = None;
+    let mut songs_title = String::new();
+    if let Some(shelf) = first(&r, "musicShelfRenderer") {
+        songs_title = text(shelf.get("title"));
+        for it in all(&shelf, "musicResponsiveListItemRenderer") {
+            if let Some(s) = song_of(&it) {
+                let mut o = s.ui_json();
+                if let Some(m) = o.as_object_mut() {
+                    m.insert("views".into(), json!(views_of(&it)));
+                    m.insert("album".into(), json!(album_of(&it)));
+                }
+                songs.push(o);
+            }
+        }
+        all_id = first(shelf.get("title").unwrap_or(&Value::Null), "browseEndpoint")
+            .and_then(|b| {
+                b.get("browseId")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string())
+            })
+            .filter(|s| s.starts_with("VL"))
+            .map(|s| s.trim_start_matches("VL").to_string());
+    }
+    let mut lists = Vec::new();
+    let mut shelves = Vec::new();
+    for shf in all(&r, "musicCarouselShelfRenderer") {
+        let title = text(
+            first(&shf, "musicCarouselShelfBasicHeaderRenderer")
+                .as_ref()
+                .and_then(|h| h.get("title")),
+        );
+        let contents = match shf.get("contents").and_then(|x| x.as_array()) {
+            Some(c) => c.clone(),
+            None => continue,
+        };
+        let mut items = Vec::new();
+        let mut wide = false;
+        for c in &contents {
+            let tw = match c.get("musicTwoRowItemRenderer") {
+                Some(t) => t,
+                None => continue,
+            };
+            if tw
+                .get("aspectRatio")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .contains("16_9")
+            {
+                wide = true;
+            }
+            if let Some(cardv) = card(tw, true) {
+                // Mobilde albüm başlığı altında yalnız gerçek albümler (MPRE);
+                // "Bulunduğu listeler" gibi VL rafları buraya karışmaz.
+                if cardv.get("kind").and_then(|x| x.as_str()) == Some("album") {
+                    lists.push(cardv.clone());
+                }
+                items.push(cardv);
+            }
+        }
+        if !title.is_empty() && !items.is_empty() {
+            shelves.push(json!({"title": title, "wide": wide, "items": items}));
+        }
+    }
+    // Discography: raf başlığı moreContentButton uç noktaları tam listeyi verir
+    // (önizleme rafı yalnız 10'ar öğe). MPAD+UC… + params ile browse; gridRenderer
+    // içindeki tüm musicTwoRowItemRenderer'lar (20 albüm / 17 single, continuation yok).
+    {
+        let mut disco_seen = std::collections::HashSet::new();
+        for shf in all(&r, "musicCarouselShelfRenderer") {
+            let shelf_title = text(
+                first(&shf, "musicCarouselShelfBasicHeaderRenderer")
+                    .as_ref()
+                    .and_then(|h| h.get("title")),
+            );
+            // TR: "Albümler" / "Single'lar ve EP'ler"; EN: "Albums" / "Singles".
+            let low = shelf_title.to_lowercase();
+            let want = low.starts_with("alb") || low.starts_with("single") || low.starts_with("tekli");
+            if !want { continue; }
+            let Some(btn) = first(&shf, "moreContentButton") else { continue; };
+            let be = first(&btn, "browseEndpoint");
+            let (bid, params) = match be.as_ref() {
+                Some(b) => (
+                    b.get("browseId").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    b.get("params").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                ),
+                None => continue,
+            };
+            if bid.is_empty() || params.is_empty() { continue; }
+            let key = format!("{bid}|{params}");
+            if !disco_seen.insert(key) { continue; }
+            if let Ok(page) = post(app, "browse", json!({"browseId": bid, "params": params}), "", false).await {
+                let mut full: Vec<Value> = Vec::new();
+                for it in all(&page, "musicTwoRowItemRenderer") {
+                    if let Some(c) = card(&it, true) {
+                        if c.get("kind").and_then(|x| x.as_str()) == Some("album") {
+                            full.push(c);
+                        }
+                    }
+                }
+                if !full.is_empty() {
+                    // Masaüstü raflarındaki aynı başlıklı önizlemeyi tam listeyle değiştir.
+                    let mut replaced = false;
+                    for sh2 in shelves.iter_mut() {
+                        if sh2.get("title").and_then(|x| x.as_str()) == Some(shelf_title.as_str()) {
+                            sh2["items"] = json!(full);
+                            replaced = true;
+                            break;
+                        }
+                    }
+                    if !replaced {
+                        shelves.push(json!({"title": shelf_title.clone(), "wide": false, "items": full}));
+                    }
+                }
+            }
+        }
+        // Mobil liste: albümler + single'lar (başlıklarıyla birlikte).
+        lists = shelves.iter().filter(|x| {
+            let t = x.get("title").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
+            t.starts_with("alb") || t.starts_with("single") || t.starts_with("tekli")
+        }).flat_map(|x| {
+            let t = x.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            x.get("items").and_then(|v| v.as_array()).cloned().unwrap_or_default().into_iter().map(move |mut it| {
+                if let Some(m) = it.as_object_mut() { m.insert("shelf".into(), json!(t.clone())); }
+                it
+            }).collect::<Vec<_>>()
+        }).collect();
+    }
+    let subs = text(
+        first(
+            head.as_ref()
+                .and_then(|h| h.get("subscriptionButton"))
+                .unwrap_or(&Value::Null),
+            "subscriberCountText",
+        )
+        .as_ref(),
+    );
+    let monthly = text(head.as_ref().and_then(|h| h.get("monthlyListenerCount")));
+    let radio_id = first(
+        head.as_ref()
+            .and_then(|h| h.get("startRadioButton"))
+            .unwrap_or(&Value::Null),
+        "watchEndpoint",
+    )
+    .and_then(|w| {
+        w.get("playlistId")
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string())
+    })
+    .unwrap_or_default();
+    let shuffle_id = first(
+        head.as_ref()
+            .and_then(|h| h.get("playButton"))
+            .unwrap_or(&Value::Null),
+        "watchEndpoint",
+    )
+    .and_then(|w| {
+        w.get("playlistId")
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string())
+    })
+    .unwrap_or_default();
+    let lists_title = all(&r, "musicCarouselShelfRenderer")
+        .first()
+        .map(|it| {
+            text(
+                first(it, "musicCarouselShelfBasicHeaderRenderer")
+                    .as_ref()
+                    .and_then(|h| h.get("title")),
+            )
+        })
+        .unwrap_or_default();
+    Ok(json!({
+        "name": name,
+        "thumb": last_thumb(head.as_ref()),
+        "songs": songs,
+        "songsTitle": songs_title,
+        "listsTitle": lists_title,
+        "lists": lists,
+        "all": all_id,
+        "banner": "",
+        "subs": subs,
+        "monthly": monthly,
+        "radio": radio_id,
+        "shuffle": shuffle_id,
+        "shelves": shelves,
+    }))
+}
+
+fn views_of(r: &Value) -> String {
+    let re =
+        regex_lite::Regex::new("(?i)(oynatma|görüntüleme|izlenme|dinlenme|plays?|views?)").ok();
+    let re = match re {
+        Some(r) => r,
+        None => return String::new(),
+    };
+    flex_texts(r)
+        .into_iter()
+        .skip(1)
+        .flat_map(|t| {
+            t.split(" • ")
+                .map(|s| s.trim().to_string())
+                .collect::<Vec<_>>()
+        })
+        .find(|t| re.is_match(t))
+        .unwrap_or_default()
+}
+
+fn album_of(r: &Value) -> String {
+    let t = flex_texts(r);
+    if t.len() >= 4 {
+        t.last().unwrap().trim().to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// Tümü araması. (Kotlin searchAll)
+pub async fn search_all(app: &App, q: &str) -> Result<Value, String> {
+    let r = post(app, "search", json!({"query": q}), "", false).await?;
+    let mut out = Map::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    if let Some(c) = first(&r, "musicCardShelfRenderer") {
+        let mut top = Map::new();
+        top.insert("title".into(), json!(text(c.get("title"))));
+        top.insert("sub".into(), json!(text(c.get("subtitle"))));
+        top.insert("thumb".into(), json!(last_thumb(c.get("thumbnail"))));
+        let tap = c.get("onTap");
+        let bid = tap
+            .and_then(|t| first(t, "browseEndpoint"))
+            .and_then(|b| {
+                b.get("browseId")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string())
+            })
+            .unwrap_or_default();
+        let vid = tap
+            .and_then(|t| first(t, "watchEndpoint"))
+            .and_then(|w| {
+                w.get("videoId")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string())
+            })
+            .unwrap_or_default();
+        if bid.starts_with("UC") {
+            top.insert("kind".into(), json!("artist"));
+            top.insert("id".into(), json!(bid));
+            top.insert("artist".into(), json!(bid));
+            seen.insert(bid);
+        } else if !vid.is_empty() {
+            top.insert("kind".into(), json!("song"));
+            let s = Song {
+                id: format!("yt:{vid}"),
+                title: top
+                    .get("title")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("?")
+                    .to_string(),
+                artist: top
+                    .get("sub")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .split(" • ")
+                    .nth(1)
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or_default(),
+                duration_sec: 0,
+                thumb: {
+                    let t = top
+                        .get("thumb")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    if t.is_empty() {
+                        video_thumb(&vid)
+                    } else {
+                        t
+                    }
+                },
+                file: None,
+                added_at: now_ms(),
+                liked: false,
+                played_at: 0,
+                plays: 0,
+            };
+            seen.insert(s.id.clone());
+            top.insert("song".into(), s.ui_json());
+        }
+        if let Some(btns) = c.get("buttons").and_then(|x| x.as_array()) {
+            for b in btns {
+                let br = match b.get("buttonRenderer") {
+                    Some(b) => b,
+                    None => continue,
+                };
+                let icon = br
+                    .get("icon")
+                    .and_then(|i| i.get("iconType"))
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("");
+                let pl = first(br, "watchPlaylistEndpoint")
+                    .and_then(|w| {
+                        w.get("playlistId")
+                            .and_then(|x| x.as_str())
+                            .map(|s| s.to_string())
+                    })
+                    .or_else(|| {
+                        first(br, "watchEndpoint").and_then(|w| {
+                            w.get("playlistId")
+                                .and_then(|x| x.as_str())
+                                .map(|s| s.to_string())
+                        })
+                    })
+                    .unwrap_or_default();
+                if pl.is_empty() {
+                    continue;
+                }
+                if icon.contains("SHUFFLE") {
+                    top.insert("shuffle".into(), json!(pl));
+                } else if icon.contains("MIX") || icon.contains("RADIO") {
+                    top.insert("radio".into(), json!(pl));
+                }
+            }
+        }
+        let mut songs = Vec::new();
+        for li in all(
+            c.get("contents").unwrap_or(&Value::Null),
+            "musicResponsiveListItemRenderer",
+        ) {
+            if let Some(s) = song_of(&li) {
+                let mut o = s.ui_json();
+                if let Some(m) = o.as_object_mut() {
+                    let sub = flex_texts(&li)
+                        .into_iter()
+                        .skip(1)
+                        .filter(|t| !t.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" • ");
+                    m.insert("sub".into(), json!(sub));
+                }
+                songs.push(o);
+            }
+        }
+        top.insert("songs".into(), json!(songs));
+        if top.contains_key("kind") {
+            out.insert("top".into(), Value::Object(top.clone()));
+        }
+    }
+    let mut items = Vec::new();
+    let section = first(&r, "sectionListRenderer");
+    for li in all(
+        section.as_ref().unwrap_or(&Value::Null),
+        "musicResponsiveListItemRenderer",
+    ) {
+        let sub = flex_texts(&li)
+            .into_iter()
+            .skip(1)
+            .filter(|t| !t.is_empty())
+            .collect::<Vec<_>>()
+            .join(" • ");
+        let thumb = last_thumb(li.get("thumbnail"));
+        let vid = li
+            .get("playlistItemData")
+            .and_then(|x| x.get("videoId"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("");
+        if !vid.is_empty() {
+            if let Some(s) = song_of(&li) {
+                if seen.insert(s.id.clone()) {
+                    let mut o = s.ui_json();
+                    if let Some(m) = o.as_object_mut() {
+                        m.insert("kind".into(), json!("song"));
+                        m.insert("sub".into(), json!(sub));
+                    }
+                    items.push(o);
+                }
+            }
+            continue;
+        }
+        let title = flex_texts(&li)
+            .into_iter()
+            .next()
+            .filter(|t| !t.is_empty())
+            .unwrap_or_default();
+        if title.is_empty() {
+            continue;
+        }
+        let be = match li
+            .get("navigationEndpoint")
+            .and_then(|n| n.get("browseEndpoint"))
+        {
+            Some(b) => b,
+            None => continue,
+        };
+        let bid = be.get("browseId").and_then(|x| x.as_str()).unwrap_or("");
+        let mut o = json!({"title": title, "sub": sub, "thumb": thumb, "artist": sub});
+        if bid.starts_with("UC") {
+            o["kind"] = json!("artist");
+            o["id"] = json!(bid);
+            o["artist"] = json!(bid);
+        } else if bid.starts_with("VL") {
+            o["kind"] = json!("list");
+            o["list"] = json!(bid.trim_start_matches("VL"));
+        }
+        if seen.insert(bid.to_string()) {
+            items.push(o);
+        }
+    }
+    out.insert("items".into(), json!(items));
+    Ok(Value::Object(out))
+}
+
+/// Arama filtresi → YouTube Music `params`. Boş/geçersiz params'ı sunucu
+/// sessizce yok sayar ve karışık sonuç döner; bu yüzden her filtre sabittir.
+fn search_params(filter: &str) -> Option<&'static str> {
+    match filter {
+        "songs" => Some("EgWKAQIIAWoMEA4QChADEAQQCRAF"),
+        "videos" => Some("EgWKAQIQAWoMEA4QChADEAQQCRAF"),
+        "albums" => Some("EgWKAQIYAWoMEA4QChADEAQQCRAF"),
+        "artists" => Some("EgWKAQIgAWoMEA4QChADEAQQCRAF"),
+        "playlists" => Some("EgWKAQIoAWoMEA4QChADEAQQCRAF"),
+        _ => None,
+    }
+}
+
+/// Tek arama satırı: şarkı / sanatçı / liste / albüm.
+fn search_row(li: &Value) -> Option<Value> {
+    let sub = flex_texts(li)
+        .into_iter()
+        .skip(1)
+        .filter(|t| !t.is_empty())
+        .collect::<Vec<_>>()
+        .join(" • ");
+    let thumb = last_thumb(li.get("thumbnail"));
+    let vid = li
+        .get("playlistItemData")
+        .and_then(|x| x.get("videoId"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("");
+    if !vid.is_empty() {
+        if let Some(s) = song_of(li) {
+            let mut o = s.ui_json();
+            if let Some(m) = o.as_object_mut() {
+                m.insert("kind".into(), json!("song"));
+                m.insert("sub".into(), json!(sub));
+            }
+            return Some(o);
+        }
+    }
+    let title = flex_texts(li).into_iter().next().filter(|t| !t.is_empty())?;
+    let be = li
+        .get("navigationEndpoint")
+        .and_then(|n| n.get("browseEndpoint"))?;
+    let bid = be.get("browseId").and_then(|x| x.as_str()).unwrap_or("");
+    let mut o = json!({"title": title, "sub": sub, "thumb": thumb, "artist": sub});
+    if bid.starts_with("UC") {
+        o["kind"] = json!("artist");
+        o["id"] = json!(bid);
+        o["artist"] = json!(bid);
+    } else if bid.starts_with("VL") {
+        o["kind"] = json!("list");
+        o["list"] = json!(bid.trim_start_matches("VL"));
+    } else if bid.starts_with("MPRE") {
+        // Albüm: openYt MPRE kimliğini albüm sayfası olarak açar.
+        o["kind"] = json!("list");
+        o["list"] = json!(bid);
+    } else {
+        return None;
+    }
+    Some(o)
+}
+
+/// Albüm sayfası (MPRE…): ad + şarkılar.
+pub async fn album(app: &App, id: &str) -> Result<Value, String> {
+    let t0 = std::time::Instant::now();
+    let r = post(app, "browse", json!({"browseId": id}), "", false).await?;
+    let head = first(&r, "musicResponsiveHeaderRenderer")
+        .or_else(|| first(&r, "musicDetailHeaderRenderer"));
+    let name = {
+        let n = text(head.as_ref().and_then(|h| h.get("title")));
+        if n.is_empty() { "albüm".to_string() } else { n }
+    };
+    let mut songs = Vec::new();
+    for it in all(&r, "musicResponsiveListItemRenderer") {
+        if let Some(s) = song_of(&it) {
+            songs.push(s.ui_json());
+        }
+    }
+    println!(
+        "FLUX albüm: {} · {} şarkı · {} ms",
+        name,
+        songs.len(),
+        t0.elapsed().as_millis()
+    );
+    if songs.is_empty() {
+        return Err("albüm boş ya da açılamadı".into());
+    }
+    Ok(json!({"name": name, "songs": songs}))
+}
+
+/// Basit arama (video listesi). (Kotlin Yt.search)
+pub async fn search(app: &App, q: &str, filter: &str) -> Result<Value, String> {
+    let t0 = std::time::Instant::now();
+    if search_params(filter).is_some() {
+        let mut body = json!({"query": q});
+        body["params"] = json!(search_params(filter).unwrap_or(""));
+        match post(app, "search", body, "", false).await {
+            Ok(r) => {
+                let out: Vec<Value> = all(&r, "musicResponsiveListItemRenderer")
+                    .iter()
+                    .filter_map(search_row)
+                    .collect();
+                println!(
+                    "FLUX arama [{}]: “{}” · {} sonuç · {} ms",
+                    filter,
+                    q,
+                    out.len(),
+                    t0.elapsed().as_millis()
+                );
+                if !out.is_empty() {
+                    return Ok(Value::Array(out));
+                }
+            }
+            Err(e) => println!("FLUX arama hatası [{}]: {e}", filter),
+        }
+        // Şarkı filtresi boşsa eski yola (yt-dlp) düş.
+        if filter != "songs" {
+            return Ok(Value::Array(Vec::new()));
+        }
+    }
+    let entries = extract::search(q, 30).await?;
+    let arr: Vec<Value> = entries
+        .iter()
+        .map(|e| {
+            Song {
+                id: format!("yt:{}", e.id),
+                title: e.title.clone(),
+                artist: e.artist.clone(),
+                duration_sec: e.dur,
+                thumb: {
+                    let t = fix_thumb(&e.thumb);
+                    if t.is_empty() {
+                        video_thumb(&e.id)
+                    } else {
+                        t
+                    }
+                },
+                file: None,
+                added_at: now_ms(),
+                liked: false,
+                played_at: 0,
+                plays: 0,
+            }
+            .ui_json()
+        })
+        .collect();
+    let _ = app;
+    Ok(Value::Array(arr))
+}
+
+/// Bağlantıdan liste/şarkı içe al. (Kotlin Yt.importLink)
+pub async fn import_link(url: &str) -> Result<Value, String> {
+    let (name, entries) = extract::playlist(url, 500).await?;
+    let songs: Vec<Value> = entries
+        .iter()
+        .map(|e| {
+            Song {
+                id: format!("yt:{}", e.id),
+                title: e.title.clone(),
+                artist: e.artist.clone(),
+                duration_sec: e.dur,
+                thumb: fix_thumb(&e.thumb),
+                file: None,
+                added_at: now_ms(),
+                liked: false,
+                played_at: 0,
+                plays: 0,
+            }
+            .ui_json()
+        })
+        .collect();
+    Ok(json!({"name": name, "songs": songs}))
+}
+
+/// Çalınacak ses akış adresi (yt-dlp). Sonuç kısa süreliğine önbelleğe alınır:
+/// aynı parçaya dönüş ve sıradaki parça önceden çözüldüğünde (prefetch) yt-dlp
+/// yeniden çalışmaz, geçiş anında olur.
+pub async fn audio_url(video_id: &str, high: bool) -> Result<String, String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = high;
+        if let Some(u) = cache_get(video_id, true) {
+            println!("FLUX çözümleme: önbellek {video_id}");
+            return Ok(u);
+        }
+        let t0 = std::time::Instant::now();
+        let url = crate::mobile::resolve_yt(video_id)
+            .ok_or_else(|| "YouTube akışı çözülemedi".to_string())?;
+        println!(
+            "FLUX çözümleme bitti: {video_id} · {} ms",
+            t0.elapsed().as_millis()
+        );
+        cache_put(video_id, true, &url);
+        return Ok(url);
+    }
+    #[allow(unreachable_code)]
+    if let Some(u) = cache_get(video_id, high) {
+        return Ok(u);
+    }
+    let url = format!("https://www.youtube.com/watch?v={video_id}");
+    let stream = extract::audio_url(&url, high).await?;
+    cache_put(video_id, high, &stream);
+    Ok(stream)
+}
+
+/// Kotlin `Yt.forget(videoId)`: başarısız çalmadan sonra o parçanın önbelleğini temizle.
+pub fn forget_audio(video_id: &str) {
+    audio_cache().lock().unwrap().remove(video_id);
+}
+
+struct CachedStream {
+    url: String,
+    high: bool,
+    at: Instant,
+    ttl: Duration,
+}
+
+fn audio_cache() -> &'static Mutex<HashMap<String, CachedStream>> {
+    static C: OnceLock<Mutex<HashMap<String, CachedStream>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cache_get(video_id: &str, high: bool) -> Option<String> {
+    let c = audio_cache().lock().unwrap();
+    let e = c.get(video_id)?;
+    // Kalite ayarı değiştiyse eski kaydı geçersiz say, yeniden çözülsün.
+    if e.high == high && e.at.elapsed() < e.ttl {
+        Some(e.url.clone())
+    } else {
+        None
+    }
+}
+
+fn cache_put(video_id: &str, high: bool, stream: &str) {
+    let ttl = stream_ttl(stream);
+    if ttl.is_zero() {
+        return;
+    }
+    let mut c = audio_cache().lock().unwrap();
+    if c.len() >= 256 {
+        c.retain(|_, e| e.at.elapsed() < e.ttl);
+    }
+    c.insert(
+        video_id.to_string(),
+        CachedStream {
+            url: stream.to_string(),
+            high,
+            at: Instant::now(),
+            ttl,
+        },
+    );
+}
+
+/// googlevideo adresinin kendi `expire` alanından güvenli önbellek ömrü çıkar
+/// (60 sn pay bırakılır, en çok 6 saat). Alansa yoksa temkinli 30 dk.
+fn stream_ttl(stream: &str) -> Duration {
+    if let Some(pos) = stream.find("expire=") {
+        let digits: String = stream[pos + 7..]
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        if let Ok(exp) = digits.parse::<i64>() {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+            let left = exp - now - 60;
+            if left <= 0 {
+                return Duration::ZERO;
+            }
+            return Duration::from_secs((left as u64).min(6 * 3600));
+        }
+    }
+    Duration::from_secs(30 * 60)
+}
+
+/// YouTube altyazısından şarkı sözü. (Kotlin captionLyrics)
+pub async fn caption_lyrics(app: &App, video_id: &str) -> Option<Value> {
+    if video_id.len() != 11 {
+        return None;
+    }
+    let player = post(app, "player", json!({"video_id": video_id}), "", false)
+        .await
+        .ok()?;
+    let tracks = player
+        .get("captions")?
+        .get("playerCaptionsTracklistRenderer")?
+        .get("captionTracks")?
+        .as_array()?;
+    let track = tracks
+        .iter()
+        .find(|t| t.get("kind").and_then(|x| x.as_str()) != Some("asr"))
+        .or_else(|| tracks.first())?;
+    let base = track.get("baseUrl")?.as_str()?.to_string();
+    let url = format!("{base}&fmt=json3");
+    let raw = net::client()
+        .get(&url)
+        .header("User-Agent", net::UA)
+        .send()
+        .await
+        .ok()?
+        .text()
+        .await
+        .ok()?;
+    let v: Value = serde_json::from_str(&raw).ok()?;
+    let events = v.get("events")?.as_array()?;
+    let re = regex_lite::Regex::new(r"\s+").ok()?;
+    let mut lines = Vec::new();
+    for ev in events {
+        let segs = match ev.get("segs").and_then(|x| x.as_array()) {
+            Some(s) => s,
+            None => continue,
+        };
+        let text: String = segs
+            .iter()
+            .map(|s| s.get("utf8").and_then(|x| x.as_str()).unwrap_or(""))
+            .collect();
+        let text = re.replace_all(&text, " ").trim().to_string();
+        if text.is_empty() {
+            continue;
+        }
+        let start = ev.get("tStartMs").and_then(|x| x.as_i64()).unwrap_or(-1);
+        let end = start
+            + ev.get("dDurationMs")
+                .and_then(|x| x.as_i64())
+                .unwrap_or(3000);
+        lines.push(json!({"start": start, "end": end, "text": text}));
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    Some(json!({"synced": true, "lines": lines}))
+}
+
+/// Hesaptaki listeleri çek: (id, isim, kapak).
+pub async fn playlists(app: &App) -> Result<Vec<(String, String, String)>, String> {
+    let mut out: Vec<(String, String, String)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut r = post(
+        app,
+        "browse",
+        json!({"browseId": "FEmusic_liked_playlists"}),
+        "",
+        true,
+    )
+    .await?;
+    let mut pages = 0;
+    loop {
+        for it in all(&r, "musicTwoRowItemRenderer") {
+            let bid = first(
+                it.get("navigationEndpoint").unwrap_or(&Value::Null),
+                "browseEndpoint",
+            )
+            .and_then(|b| {
+                b.get("browseId")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string())
+            })
+            .unwrap_or_default();
+            if !bid.starts_with("VL") {
+                continue;
+            }
+            let id = bid.trim_start_matches("VL").to_string();
+            if seen.insert(id.clone()) {
+                let name = {
+                    let n = text(it.get("title"));
+                    if n.is_empty() {
+                        "liste".into()
+                    } else {
+                        n
+                    }
+                };
+                out.push((id, name, last_thumb(it.get("thumbnailRenderer"))));
+            }
+        }
+        let token = first(&r, "continuationCommand")
+            .and_then(|c| {
+                c.get("token")
+                    .and_then(|x| x.as_str())
+                    .map(|s| s.to_string())
+            })
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                first(&r, "nextContinuationData")
+                    .and_then(|c| {
+                        c.get("continuation")
+                            .and_then(|x| x.as_str())
+                            .map(|s| s.to_string())
+                    })
+                    .filter(|s| !s.is_empty())
+            });
+        match token {
+            Some(t) if pages < 20 => {
+                pages += 1;
+                r = post(
+                    app,
+                    "browse",
+                    json!({"continuation": t}),
+                    &format!("&ctoken={t}&continuation={t}&type=next"),
+                    true,
+                )
+                .await?;
+            }
+            _ => break,
+        }
+    }
+    if !out.iter().any(|(id, _, _)| id == "LM") {
+        out.push(("LM".into(), "Beğenilen müzikler".into(), String::new()));
+    }
+    Ok(out)
+}
+
+pub async fn sync_one(
+    app: &App,
+    list_id: &str,
+    name: Option<&str>,
+    thumb: Option<&str>,
+) -> Result<usize, String> {
+    let (_, songs) = playlist_page(
+        app,
+        list_id,
+        5000,
+        app.account.logged_in() || list_id == "LM",
+    )
+    .await?;
+    let ids: Vec<String> = songs.iter().map(|s| s.id.clone()).collect();
+    let n = ids.len();
+    app.library.upsert_all(songs);
+    app.library
+        .sync_playlist(&format!("yt:{list_id}"), name, ids, thumb);
+    Ok(n)
+}
+
+pub async fn sync_all(app: &App) -> Result<Value, String> {
+    if !app.account.logged_in() {
+        return Err("önce giriş yap".into());
+    }
+    let lists = playlists(app).await?;
+    let mut songs = 0usize;
+    let mut synced = 0usize;
+    for (i, (id, name, thumb)) in lists.iter().enumerate() {
+        *app.account.syncing.lock().unwrap() = format!("{}/{} · {}", i + 1, lists.len(), name);
+        match sync_one(
+            app,
+            id,
+            Some(name),
+            if thumb.is_empty() { None } else { Some(thumb) },
+        )
+        .await
+        {
+            Ok(n) => {
+                songs += n;
+                synced += 1;
+            }
+            Err(e) => {
+                if id == "LM" {
+                    *app.account.syncing.lock().unwrap() = String::new();
+                    return Err(e);
+                }
+                app.log
+                    .add("ERR", &format!("YouTube listesi alınamadı ({name}): {e}"));
+            }
+        }
+    }
+    *app.account.syncing.lock().unwrap() = String::new();
+    app.account_store
+        .put("syncedAt", Some(&now_ms().to_string()));
+    app.account
+        .rev
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    app.log.add(
+        "SYS",
+        &format!("YouTube eşitlendi: {synced} liste, {songs} şarkı"),
+    );
+    Ok(json!({"lists": synced, "songs": songs}))
+}
+
+/// Kapak önbelleği için yardımcı.
+pub fn hash_thumb(t: &str) -> i32 {
+    java_hash(t)
+}
+
+/// Kullanılmayan ama dışa açık: ihtiyaç halinde.
+pub fn empty_obj() -> Value {
+    Value::Object(Map::new())
+}
+
+// ---- yazma uçları (Kotlin YtAccount.rate + liste düzenleme) ----
+
+/// Beğen / beğeniyi kaldır.
+pub async fn rate(app: &App, video_id: &str, on: bool) -> Result<(), String> {
+    let endpoint = if on { "like/like" } else { "like/removelike" };
+    let body = json!({"target": {"videoId": video_id}});
+    post(app, endpoint, body, "", true).await.map(|_| ())
+}
+
+/// Yeni liste oluştur, kimliğini döner.
+pub async fn create_playlist(
+    app: &App,
+    name: &str,
+    video_ids: Vec<String>,
+) -> Result<String, String> {
+    let body = json!({"title": name, "videoIds": video_ids, "privacyStatus": "PRIVATE"});
+    let r = post(app, "playlist/create", body, "", true).await?;
+    let id = r
+        .get("playlistId")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    if id.is_empty() {
+        Err("YouTube liste kimliği gelmedi".into())
+    } else {
+        Ok(id)
+    }
+}
+
+async fn edit_playlist_actions(app: &App, playlist_id: &str, actions: Value) -> Result<(), String> {
+    let body = json!({"playlistId": playlist_id, "actions": actions});
+    post(app, "browse/edit_playlist", body, "", true)
+        .await
+        .map(|_| ())
+}
+
+pub async fn add_to_playlist(
+    app: &App,
+    playlist_id: &str,
+    video_ids: Vec<String>,
+) -> Result<(), String> {
+    let actions: Vec<Value> = video_ids
+        .into_iter()
+        .map(|v| json!({"action": "ADD_VIDEO", "addedVideoId": v}))
+        .collect();
+    edit_playlist_actions(app, playlist_id, Value::Array(actions)).await
+}
+
+pub async fn remove_from_playlist(
+    app: &App,
+    playlist_id: &str,
+    video_id: &str,
+) -> Result<(), String> {
+    let actions = json!([{"action": "REMOVE_VIDEO", "removedVideoId": video_id}]);
+    edit_playlist_actions(app, playlist_id, actions).await
+}
+
+pub async fn rename_playlist(app: &App, playlist_id: &str, name: &str) -> Result<(), String> {
+    let actions = json!([{"action": "ACTION_SET_PLAYLIST_NAME", "playlistName": name}]);
+    edit_playlist_actions(app, playlist_id, actions).await
+}
+
+pub async fn delete_playlist(app: &App, playlist_id: &str) -> Result<(), String> {
+    post(
+        app,
+        "playlist/delete",
+        json!({"playlistId": playlist_id}),
+        "",
+        true,
+    )
+    .await
+    .map(|_| ())
+}
+
+/// test/uyumluluk: HashMap kullanımını koru.
+#[allow(dead_code)]
+fn _use_hashmap() -> HashMap<String, String> {
+    HashMap::new()
+}

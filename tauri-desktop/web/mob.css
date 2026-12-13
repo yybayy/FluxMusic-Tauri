@@ -1,0 +1,701 @@
+/* ==========================================================================
+   Telefon: ortak tasarım dili + kaydırma performansı.
+   - YouTube Music katmanına (ytm.css) DOKUNMAZ: kurallar data-mode="sc" ve
+     ayarlar/tam ekran çalar gibi YT dışı ekranlarla sınırlı.
+   - Masaüstünde hiçbir kural çalışmaz (html:not(.desktop) + max-width).
+   - Animasyon yalnızca transform/opacity. Ağır blur ve fixed zemin yok.
+   ========================================================================== */
+
+@media (max-width: 899px) {
+  /* ---- performans: telefonda pahalı boyama kalıpları ---------------------- */
+  html:not(.desktop) body {
+    background: var(--bg-0);
+    background-attachment: scroll;
+  }
+  html:not(.desktop) .bnav {
+    background: #100d16;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  html:not(.desktop) .topbar { background: #0d0b12; }
+
+  /* Ekran dışı bölümleri çizdirme: kaydırma sırasında büyük kazanç. */
+  html:not(.desktop) .hs,
+  html:not(.desktop) .scl-sec,
+  html:not(.desktop) #sclib .scl-sec {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 320px;
+  }
+  html:not(.desktop) .row,
+  html:not(.desktop) .card,
+  html:not(.desktop) .tile,
+  html:not(.desktop) .scl-card,
+  html:not(.desktop) .scs-tr { contain: layout paint; }
+
+  /* 300 ms dokunma gecikmesini kaldır; çift dokunma yakınlaştırması kapalı. */
+  html:not(.desktop) button,
+  html:not(.desktop) [role="tab"],
+  html:not(.desktop) .row,
+  html:not(.desktop) .card,
+  html:not(.desktop) .tile,
+  html:not(.desktop) .scl-card,
+  html:not(.desktop) input[type="range"] { touch-action: manipulation; }
+  html:not(.desktop) { -webkit-tap-highlight-color: transparent; }
+
+  /* ---- SoundCloud: canlı turuncu, derin siyah, net metin ------------------ */
+  html:not(.desktop)[data-mode="sc"] {
+    --bg-0: #0a0a0b;
+    --well: #1c1c1f;
+    --glass: #17171a;
+    --glass-2: #1d1d21;
+    --panel-solid: #17171a;
+    --line: rgba(255, 255, 255, 0.09);
+    --line-strong: rgba(255, 255, 255, 0.16);
+    --text: #ffffff;
+    --text-2: #d2d2d8;
+    --text-3: #9c9ca6;
+    --accent: #ff5b12;
+    --accent-dim: #e64a00;
+    --accent-soft: rgba(255, 91, 18, 0.15);
+    --accent-line: rgba(255, 91, 18, 0.5);
+    --red: #ff5b12;
+    --red-soft: rgba(255, 91, 18, 0.15);
+    --red-line: rgba(255, 91, 18, 0.5);
+    --on-accent: #120600;
+    background: var(--bg-0);
+  }
+  html:not(.desktop)[data-mode="sc"] body { background: var(--bg-0); }
+
+  /* üst çubuk ve alt menü: opak, ince ayırıcı */
+  html:not(.desktop)[data-mode="sc"] .topbar {
+    background: #0a0a0b;
+    border-radius: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  html:not(.desktop)[data-mode="sc"] .brand { color: #fff; letter-spacing: 0.04em; }
+  html:not(.desktop)[data-mode="sc"] .brand b { color: var(--accent); }
+  html:not(.desktop)[data-mode="sc"] .me,
+  html:not(.desktop)[data-mode="sc"] .gear {
+    background: #1a1a1d;
+    border-color: transparent;
+    color: var(--text-2);
+  }
+  html:not(.desktop)[data-mode="sc"] .bnav {
+    margin: 0;
+    border-radius: 0;
+    border: none;
+    border-top: 1px solid var(--line);
+    box-shadow: none;
+    background: #0d0d0f;
+  }
+  /* 4 sekme (Ana sayfa / Akış / Ara / Kitaplık): 3 sütunlu ızgarada alt alta
+     taşıyordu, etiketler üst üste biniyordu. */
+  html:not(.desktop)[data-mode="sc"] .bnav { grid-template-columns: repeat(4, 1fr); }
+  html:not(.desktop)[data-mode="sc"] .bnav > button { color: var(--text-3); }
+  html:not(.desktop)[data-mode="sc"] .bnav > button[aria-selected="true"] { color: #fff; }
+  html:not(.desktop)[data-mode="sc"] .bnav > button[aria-selected="true"] .g { color: var(--accent); }
+
+  /* içerik boşlukları ve başlık hiyerarşisi */
+  html:not(.desktop)[data-mode="sc"] .page { padding: 0.2rem 0.95rem 1.1rem; }
+  html:not(.desktop)[data-mode="sc"] #home { gap: 1.9rem; }
+  html:not(.desktop)[data-mode="sc"] .hs-head { padding: 0 0.95rem 0.55rem; align-items: center; }
+  html:not(.desktop)[data-mode="sc"] .hs-head h2 { font: 700 1.35rem/1.2 var(--sans); color: #fff; letter-spacing: -0.01em; }
+  html:not(.desktop)[data-mode="sc"] .hs-head .st { color: var(--accent); font: 700 0.66rem/1.2 var(--sans); letter-spacing: 0.1em; }
+
+  /* çipler ve arama: dolu haplar, net kenar */
+  html:not(.desktop)[data-mode="sc"] .chips-row { padding: 0 0.95rem 0.35rem; gap: 0.5rem; }
+  html:not(.desktop)[data-mode="sc"] .chips-row button {
+    background: #1e1e22;
+    border: none;
+    border-radius: 999px;
+    padding: 0.55rem 0.95rem;
+    font: 600 0.8rem/1 var(--sans);
+    color: #fff;
+  }
+  html:not(.desktop)[data-mode="sc"] .chips-row button:active { background: var(--accent); color: #120600; }
+  html:not(.desktop)[data-mode="sc"] .search {
+    background: #1c1c1f;
+    border: 1px solid transparent;
+    border-radius: 999px;
+  }
+  html:not(.desktop)[data-mode="sc"] .search:focus-within { border-color: var(--accent-line); box-shadow: none; }
+  html:not(.desktop)[data-mode="sc"] .search input { color: #fff; }
+  html:not(.desktop)[data-mode="sc"] .search button[type="submit"] {
+    background: var(--accent);
+    color: #120600;
+    font: 700 0.74rem/1 var(--sans);
+    letter-spacing: 0.02em;
+  }
+  html:not(.desktop)[data-mode="sc"] #s-filter { gap: 0.45rem; padding: 0.15rem 0 0.65rem; }
+  html:not(.desktop)[data-mode="sc"] #s-filter button {
+    background: #1e1e22;
+    border-radius: 999px;
+    padding: 0.48rem 0.9rem;
+    font: 600 0.8rem/1 var(--sans);
+    color: #fff;
+  }
+  html:not(.desktop)[data-mode="sc"] #s-filter button[aria-pressed="true"] { background: var(--accent); color: #120600; }
+
+  /* kartlar: yuvarlak köşe, yumuşak gölge, okunur etiket */
+  html:not(.desktop)[data-mode="sc"] .card .art,
+  html:not(.desktop)[data-mode="sc"] .scl-card .art,
+  html:not(.desktop)[data-mode="sc"] .art {
+    border-radius: 10px;
+    box-shadow: 0 8px 20px -12px rgba(0, 0, 0, 0.9);
+  }
+  html:not(.desktop)[data-mode="sc"] .card .nm { font: 600 0.86rem/1.3 var(--sans); color: #fff; }
+  html:not(.desktop)[data-mode="sc"] .card .ar { color: var(--text-3); }
+  html:not(.desktop)[data-mode="sc"] .row { border-radius: 10px; }
+  html:not(.desktop)[data-mode="sc"] .row:active { background: #1c1c1f; }
+  html:not(.desktop)[data-mode="sc"] .row .nm { font: 600 0.95rem/1.3 var(--sans); color: #fff; }
+  html:not(.desktop)[data-mode="sc"] .row .ar { color: var(--text-3); }
+  html:not(.desktop)[data-mode="sc"] .row.is-cur { box-shadow: inset 3px 0 0 var(--accent); background: rgba(255, 91, 18, 0.1); }
+  html:not(.desktop)[data-mode="sc"] .row.is-cur .nm { color: var(--accent); }
+
+  /* mini çalar: koyu yüzey, turuncu ilerleme */
+  html:not(.desktop)[data-mode="sc"] .mini {
+    margin: 0.35rem 0.6rem;
+    border: none;
+    border-radius: 14px;
+    background: #1d1d21;
+    box-shadow: 0 10px 24px -14px #000;
+  }
+  html:not(.desktop)[data-mode="sc"] .mini .prog { background: var(--accent); height: 2px; }
+  html:not(.desktop)[data-mode="sc"] .mini .nm { color: #fff; }
+  html:not(.desktop)[data-mode="sc"] .mini button.b { background: transparent; color: #fff; }
+
+  /* tam ekran çalar: albüm renginden hafif degrade (blur yok) */
+  html:not(.desktop)[data-mode="sc"] #player {
+    background: linear-gradient(180deg, color-mix(in srgb, var(--player-accent, #ff5b12) 22%, #0a0a0b) 0%, #0a0a0b 46%, #0a0a0b 100%);
+  }
+  html:not(.desktop)[data-mode="sc"] #now-page { background: none; }
+  html:not(.desktop)[data-mode="sc"] #np { box-shadow: none; }
+  html:not(.desktop)[data-mode="sc"] #np .ctl .big { background: var(--accent); color: #120600; }
+  html:not(.desktop)[data-mode="sc"] .sc-play { background: rgba(0, 0, 0, 0.5); }
+  html:not(.desktop)[data-mode="sc"] .sc-pill,
+  html:not(.desktop)[data-mode="sc"] .sc-round { background: rgba(0, 0, 0, 0.55); }
+  html:not(.desktop)[data-mode="sc"] .sc-pill.is-on { color: var(--accent); }
+  html:not(.desktop)[data-mode="sc"] .sc-stats b { color: #fff; }
+  html:not(.desktop)[data-mode="sc"] .sc-chead { font: 700 0.95rem/1.2 var(--sans); }
+  html:not(.desktop)[data-mode="sc"] .sc-chead b { color: #fff; }
+  html:not(.desktop)[data-mode="sc"] .sc-ctext { color: #fff; }
+  html:not(.desktop)[data-mode="sc"] .sc-cmeta { color: var(--text-3); }
+
+  /* kitaplık: başlık + hap sekmeler */
+  html:not(.desktop)[data-mode="sc"] .lib-mode {
+    background: none;
+    border: none;
+    padding: 0.35rem 0;
+    font: 700 1.4rem/1.2 var(--sans);
+    letter-spacing: -0.01em;
+    color: #fff;
+  }
+  html:not(.desktop)[data-mode="sc"] .lib-mode i { color: var(--text-3); }
+  html:not(.desktop)[data-mode="sc"] .ib {
+    background: #1c1c1f;
+    border: none;
+    border-radius: 50%;
+    width: 2.7rem;
+    height: 2.7rem;
+    color: #fff;
+  }
+  html:not(.desktop)[data-mode="sc"] .sclib-tabs button {
+    background: #1e1e22;
+    border-radius: 999px;
+    font: 600 0.8rem/1.2 var(--sans);
+    color: #fff;
+  }
+  html:not(.desktop)[data-mode="sc"] .sclib-tabs button[aria-selected="true"] { background: var(--accent); color: #120600; }
+  html:not(.desktop)[data-mode="sc"] .scl-head h3 { font: 700 1.1rem/1.2 var(--sans); color: #fff; }
+  html:not(.desktop)[data-mode="sc"] .sca-tabs button { background: #1e1e22; color: #fff; border-radius: 999px; }
+  html:not(.desktop)[data-mode="sc"] .sca-tabs button[aria-selected="true"] { background: var(--accent); color: #120600; }
+
+  /* basma geri bildirimi: yalnızca transform (ucuz) */
+  html:not(.desktop)[data-mode="sc"] .card:active,
+  html:not(.desktop)[data-mode="sc"] .scl-card:active,
+  html:not(.desktop)[data-mode="sc"] .scs-tr:active,
+  html:not(.desktop) #settings .set-menu button:active { transform: scale(0.985); }
+  html:not(.desktop) .card,
+  html:not(.desktop) .scl-card,
+  html:not(.desktop) .scs-tr,
+  html:not(.desktop) #settings .set-menu button { transition: transform 120ms ease; }
+
+  /* boş / hata / yükleniyor: sade, anlaşılır */
+  html:not(.desktop)[data-mode="sc"] .sclib-login {
+    padding: 2.2rem 1.2rem;
+    font: 400 0.92rem/1.5 var(--sans);
+    color: var(--text-2);
+  }
+  html:not(.desktop)[data-mode="sc"] .sclib-login .btn { background: var(--accent); color: #120600; border: none; }
+  html:not(.desktop)[data-mode="sc"] .home-empty { border-radius: 14px; }
+  html:not(.desktop)[data-mode="sc"] .spinner .glyph,
+  html:not(.desktop)[data-mode="sc"] .spinner .bar { color: var(--accent); }
+  html:not(.desktop)[data-mode="sc"] .spinner .secs { color: var(--text-3); }
+
+  /* ---- ayarlar: YT dışı ekran, ortak dil -------------------------------- */
+  /* macOS stili: trafik ışıkları masaüstü penceresi süsü; telefonda anlamsız. */
+  html:not(.desktop)[data-style="macos"] .topbar::before { display: none; }
+
+  html:not(.desktop) #settings .over-head { background: #0a0a0b; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+  html:not(.desktop) #settings .over-head h3 { color: #fff; font: 700 0.95rem/1.2 var(--sans); letter-spacing: 0.02em; }
+  /* ---- arama ve liste ekranları ------------------------------------------ */
+  html:not(.desktop)[data-mode="sc"] .scs-tr { padding: 0.6rem 0.15rem; border-radius: 10px; }
+  html:not(.desktop)[data-mode="sc"] .scs-tr:active { background: #1c1c1f; }
+  html:not(.desktop)[data-mode="sc"] .scs-tr > .art { border-radius: 8px; }
+  html:not(.desktop)[data-mode="sc"] .scs-who .nm { color: #fff; }
+  html:not(.desktop)[data-mode="sc"] .scs-who .ar { color: var(--text-3); }
+  html:not(.desktop)[data-mode="sc"] .scs-user { border-bottom-color: var(--line); }
+  html:not(.desktop)[data-mode="sc"] .scs-tr.is-cur .scs-who .nm { color: var(--accent); }
+
+  /* liste / albüm sayfası: başlık ve çal düğmesi net */
+  html:not(.desktop)[data-mode="sc"] .sheet-head { background: #0a0a0b; border-bottom: 1px solid var(--line); }
+  html:not(.desktop)[data-mode="sc"] .sheet-head h3 { color: #fff; }
+  html:not(.desktop)[data-mode="sc"] .bar .btn { border-radius: 999px; border: none; background: #1e1e22; color: #fff; }
+  html:not(.desktop)[data-mode="sc"] .bar .btn-solid { background: var(--accent); color: #120600; font-weight: 700; }
+
+  /* arama boşken anlamlı bir yönlendirme (koca siyah boşluk yerine) */
+  html:not(.desktop)[data-mode="sc"] #s-list:empty::before {
+    content: "⌕";
+    display: block;
+    margin: 3.4rem auto 0.5rem;
+    font: 2.2rem/1 var(--sans);
+    color: #4a4a54;
+    text-align: center;
+  }
+  html:not(.desktop)[data-mode="sc"] #s-list:empty::after {
+    content: "Şarkı, sanatçı ya da liste ara";
+    display: block;
+    padding: 0 1rem 2rem;
+    font: 400 0.92rem/1.5 var(--sans);
+    color: var(--text-3);
+    text-align: center;
+  }
+
+  /* boş durum: ikon + kısa mesaj, ortada */
+  html:not(.desktop)[data-mode="sc"] .home-empty {
+    background: #141418;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 1.6rem 1.1rem;
+    color: var(--text-2);
+    text-align: center;
+  }
+
+  /* Ayar sayfası kaydırılabilir; menü esnemesin (esneyince son satır kesiliyordu). */
+  html:not(.desktop) #settings .page > * { flex: none; }
+  html:not(.desktop) #settings .set-boy { padding: 1.4rem 0 0.4rem; }
+  html:not(.desktop) #settings .set-boy img { width: min(34%, 8.5rem); opacity: 0.9; }
+  html:not(.desktop) #settings .set-menu {
+    background: #17171a;
+    border: none;
+    border-radius: 16px;
+    overflow: hidden;
+  }
+  html:not(.desktop) #settings .set-menu button { border-color: rgba(255, 255, 255, 0.07); padding: 0.95rem 1rem; }
+  html:not(.desktop) #settings .set-menu .g { color: var(--accent); display: grid; place-items: center; }
+  html:not(.desktop) #settings .set-menu b { color: #fff; font: 600 0.95rem/1.25 var(--sans); }
+  html:not(.desktop) #settings .set-menu small { color: #a3a3ad; }
+  html:not(.desktop) #settings .set-menu i { color: #8b8b95; }
+  html:not(.desktop) #settings .panel { background: #17171a; border-color: rgba(255, 255, 255, 0.07); border-radius: 16px; }
+  html:not(.desktop) #settings .panel-head h2 { color: #fff; }
+  html:not(.desktop) #settings .opt .d,
+  html:not(.desktop) #settings .panel-desc { color: #b6b6c0; }
+
+  /* İskelet: kapak yüklenirken boş gri kare (layout kayması yok).
+     Sürekli animasyon YOK: kayan zemin her karede yeniden boyanıyordu. */
+  html:not(.desktop)[data-mode="sc"] .art:empty { background: #1a1a1f; }
+}
+
+@media (max-width: 899px) and (prefers-reduced-motion: reduce) {
+  html:not(.desktop) .card,
+  html:not(.desktop) .scl-card,
+  html:not(.desktop) .scs-tr,
+  html:not(.desktop) #settings .set-menu button { transition: none; }
+}
+
+/* ==========================================================================
+   Tur 4: sade mobil dil, sanatçı sayfası, tam ekran çalar, kaynak anahtarı.
+   Hepsi html:not(.desktop) + max-width: masaüstü etkilenmez.
+   ========================================================================== */
+
+@media (max-width: 899px) {
+  /* --- ortak sade dil: kırık beyaz, %60 ikincil, az çizgi, tek vurgu ------ */
+  html:not(.desktop) {
+    --text: #ececf1;
+    --text-2: rgba(236, 236, 241, 0.62);
+    --text-3: rgba(236, 236, 241, 0.46);
+  }
+  html:not(.desktop) .row { border-bottom-color: rgba(255, 255, 255, 0.05); }
+  html:not(.desktop) .row .add { display: none; }
+  html:not(.desktop) .row .ar { color: var(--text-2); font-size: 0.78rem; }
+  html:not(.desktop) .row .nm { color: var(--text); }
+  html:not(.desktop) .hs-head h2 { font-weight: 700; letter-spacing: -0.01em; }
+  html:not(.desktop) .sec { color: var(--text-2); font-size: 0.72rem; letter-spacing: 0.08em; }
+  html:not(.desktop) .over-head h3 { color: var(--text-2); letter-spacing: 0.1em; font-size: 0.72rem; }
+
+  /* sarılmış sanatçı adı: satır dokunuşunu çalmadan, sanatçıyı açar */
+  html:not(.desktop) .ar-link {
+    background: none; border: 0; padding: 0; margin: 0; font: inherit;
+    color: inherit; text-align: left; cursor: pointer;
+  }
+  html:not(.desktop) .ar-link:active { color: var(--accent); }
+
+  /* --- arama çipleri: taşma/kırpılma düzeltmesi -------------------------- */
+  html:not(.desktop) .page > .search,
+  html:not(.desktop) #s-form,
+  html:not(.desktop) #s-filter,
+  html:not(.desktop) #s-sec,
+  html:not(.desktop) #s-spin,
+  html:not(.desktop) #s-offline { flex: none; }
+  html:not(.desktop) #s-filter {
+    display: flex; gap: 0.45rem; overflow-x: auto; scrollbar-width: none;
+    border: none; background: none; padding: 0.05rem 0 0.2rem;
+  }
+  html:not(.desktop) #s-filter::-webkit-scrollbar { display: none; }
+  html:not(.desktop) #s-filter button {
+    flex: none; border: none; border-radius: 999px; padding: 0.52rem 0.92rem;
+    background: rgba(255, 255, 255, 0.08); color: var(--text);
+    font: 600 0.8rem/1 var(--sans); letter-spacing: 0;
+  }
+  html:not(.desktop) #s-filter button[aria-pressed="true"] { background: var(--accent); color: #0b0b0d; }
+
+  /* --- iskelet ve durum kutuları ---------------------------------------- */
+  .skel { display: block; height: 0.8rem; border-radius: 6px; background: #1c1c22; }
+  .skel-cover { width: 5.4rem; height: 5.4rem; border-radius: 12px; flex: none; }
+  .skel-lines { display: flex; flex-direction: column; gap: 0.45rem; flex: 1; min-width: 0; }
+  .skel-short { width: 55%; }
+  .skel-sq { width: 2.6rem; height: 2.6rem; border-radius: 8px; flex: none; }
+  .skel-row { display: flex; align-items: center; gap: 0.7rem; padding: 0.6rem 0.25rem; }
+  .state-box { display: flex; flex-direction: column; align-items: center; gap: 0.75rem; padding: 2.6rem 1rem; text-align: center; color: var(--text-2); }
+  .state-box .g { width: 2.7rem; height: 2.7rem; border-radius: 50%; display: grid; place-items: center; background: #1c1c22; color: var(--text-3); font: 600 1.2rem/1 var(--sans); }
+  .state-box p { margin: 0; font: 400 0.9rem/1.45 var(--sans); max-width: 17rem; }
+  .state-box .btn { border-radius: 999px; padding: 0.6rem 1.2rem; }
+
+  /* --- sanatçı sayfası --------------------------------------------------- */
+  html:not(.desktop) #sheet.is-artist .sheet-hero { flex-direction: column; align-items: center; text-align: center; gap: 0.85rem; }
+  html:not(.desktop) #sheet.is-artist .sheet-hero .art {
+    width: min(46vw, 10.5rem); height: min(46vw, 10.5rem);
+    border-radius: 50%; overflow: hidden; box-shadow: 0 16px 34px -20px #000;
+  }
+  html:not(.desktop) #sheet.is-artist .sheet-hero .nm { font: 700 1.5rem/1.25 var(--sans); }
+  html:not(.desktop) #sheet.is-artist .sheet-hero .ar { color: var(--text-2); }
+  html:not(.desktop) #sheet.is-artist .sheet-hero .btn {
+    border-radius: 999px; padding: 0.55rem 1.05rem; font: 600 0.8rem/1 var(--sans);
+  }
+  html:not(.desktop) #sheet.is-artist .sheet-hero .btn-solid { background: var(--accent); color: #0b0b0d; }
+
+  /* --- tam ekran çalar: sadeleşmiş -------------------------------------- */
+  html:not(.desktop) #player {
+    background: radial-gradient(120% 62% at 50% 0%, var(--accent-soft) 0%, #0a0a0d 58%), #0a0a0d;
+  }
+  html:not(.desktop) #player .over-head {
+    background: transparent; border: none; padding: 0.25rem 0.6rem 0;
+  }
+  html:not(.desktop) #player .over-head h3 { display: none; }
+  html:not(.desktop) #player .over-head .btn {
+    width: 2.6rem; height: 2.6rem; border-radius: 50%;
+    background: rgba(255, 255, 255, 0.06); border: none; color: var(--text);
+  }
+  html:not(.desktop) #now-page { padding: 0 0.9rem 1rem; gap: 0; overflow: hidden; }
+  html:not(.desktop) #np {
+    flex: 1; display: flex; flex-direction: column; justify-content: center;
+    background: transparent; border: none; padding: 0;
+  }
+  html:not(.desktop) #np .np-tabs { display: none; }
+  html:not(.desktop) #np .np-cover .art {
+    width: min(84vw, 21rem); height: min(84vw, 21rem); margin: 0 auto;
+    border-radius: 14px; box-shadow: 0 22px 44px -26px rgba(0, 0, 0, 0.95);
+  }
+  html:not(.desktop) #np .np-title { font: 700 1.3rem/1.3 var(--sans); color: #f2f2f6; margin-top: 1rem; }
+  html:not(.desktop) #np .np-artist { font: 400 0.92rem/1.4 var(--sans); color: rgba(242, 242, 246, 0.6); }
+  html:not(.desktop) #np .np-badges { display: none; }
+  html:not(.desktop) #np .ctl { gap: 1.35rem; margin-top: 0.55rem; }
+  html:not(.desktop) #np .ctl #c-shuf,
+  html:not(.desktop) #np .ctl #c-rep { display: none; }
+  html:not(.desktop) #np .ctl .big {
+    width: 4.3rem; height: 4.3rem; border-radius: 50%;
+    background: var(--text); color: #0b0b0d; border: none;
+  }
+  html:not(.desktop) #np .np-seek { margin-top: 0.4rem; }
+  html:not(.desktop) #np .np-times { color: var(--text-2); }
+
+  /* ikincil işlemler: tek hafif satır (JS ekler) */
+  .msec { display: flex; align-items: center; justify-content: center; gap: 1.6rem; margin-top: 0.55rem; }
+  .msec button { background: none; border: 0; color: var(--text-2); font-size: 1.1rem; padding: 0.35rem; }
+  .msec button[aria-pressed="true"] { color: var(--accent); }
+
+  /* "Sıradaki: …" hapı */
+  .mnext {
+    display: block; width: 100%; margin: 0.9rem 0 0; padding: 0.62rem 0.9rem;
+    border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.07); min-height: 2.9rem;
+    position: relative; z-index: 4;
+    color: var(--text-2); font: 500 0.8rem/1.2 var(--sans);
+    text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .mnext b { color: var(--text); font-weight: 600; }
+
+  /* alt sayfa (kuyruk + önerilen): alttan açılır */
+  .psheet {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+    max-height: 76vh; overflow-y: auto; overscroll-behavior: contain;
+    background: #141418; border-radius: 20px 20px 0 0;
+    padding: 0 0.9rem calc(1.1rem + var(--sab));
+    transform: translateY(105%);
+    transition: transform 0.26s cubic-bezier(0.22, 0.8, 0.3, 1);
+    box-shadow: 0 -18px 44px -22px rgba(0, 0, 0, 0.95);
+  }
+  body.sheet-open .psheet { transform: translateY(0); }
+  .pgrab { position: sticky; top: 0; display: grid; place-items: center; height: 1.6rem; background: #141418; z-index: 1; }
+  .pgrab::before { content: ""; width: 2.6rem; height: 0.28rem; border-radius: 999px; background: #3a3a44; }
+  .psheet .panel { background: transparent; }
+  /* Alt sayfada yalnızca kuyruk: kaydet/temizle/otomatik satırı ... menüsünde. */
+  html:not(.desktop) .psheet #q-save,
+  html:not(.desktop) .psheet #q-clear,
+  html:not(.desktop) .psheet .q-radio { display: none; }
+  html:not(.desktop) .psheet .panel-head h2 { font: 700 0.95rem/1.2 var(--sans); }
+  .pscrim {
+    position: fixed; inset: 0; z-index: 29; background: rgba(0, 0, 0, 0.5);
+    opacity: 0; pointer-events: none; transition: opacity 0.2s;
+  }
+  body.sheet-open .pscrim { opacity: 1; pointer-events: auto; }
+
+  /* YT Music çalar sekmeleri: yerini "Sıradaki" hapı ve alttan açılan sayfa aldı. */
+  html:not(.desktop) #ytm-ptabs { display: none !important; }
+  /* Sanatçı sayfasında alt çubuk, üstteki Çal/Karışık düğmelerini tekrarlıyor. */
+  html:not(.desktop) #sheet.is-artist #sheet-bar { display: none; }
+  /* İlerleme çubuğu: kare tutamak yerine yuvarlak. */
+  html:not(.desktop) input[type="range"].seek::-webkit-slider-thumb { border-radius: 50%; }
+
+  /* --- kaynak anahtarı: kayan gösterge ---------------------------------- */
+  html:not(.desktop) .topbar .modesw {
+    position: relative; border: none; border-radius: 999px;
+    background: #1a1a20; padding: 3px; gap: 0;
+  }
+  html:not(.desktop) .topbar .modesw::before {
+    content: ""; position: absolute; top: 3px; left: 3px;
+    width: calc(50% - 3px); height: calc(100% - 6px); border-radius: 999px;
+    background: var(--accent); transition: transform 0.22s cubic-bezier(0.3, 0.8, 0.3, 1);
+  }
+  html:not(.desktop)[data-mode="sc"] .topbar .modesw::before { transform: translateX(100%); }
+  html:not(.desktop) .topbar .modesw button {
+    position: relative; z-index: 1; background: transparent !important;
+    color: var(--text-3); border-radius: 999px;
+  }
+  html:not(.desktop) .topbar .modesw button[aria-selected="true"] { color: #0b0b0d; }
+/* --- Tur 5: ortak mobil üst bar + arama (SC düzeni iki modda da) ---------- */
+@media (max-width: 899px) {
+  /* Üst bar: aynı order (me sol, brand orta, conn, modesw, gear sağ), aynı boyutlar.
+     YT'deki sola dayalı marka + kırmızı daire kaldırıldı; yalnız vurgu rengi başlığı değişir. */
+  html:not(.desktop) .topbar {
+    gap: 0.5rem;
+    padding: calc(0.55rem + var(--sat, 0px)) 0.85rem 0.5rem;
+    background: #0a0a0b;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+  }
+  html:not(.desktop) .topbar .me { order: 1; width: 2.4rem; height: 2.4rem; flex: none; }
+  html:not(.desktop) .topbar .brand {
+    order: 2; flex: 1; text-align: center; display: block;
+    font: 700 0.94rem/1 var(--sans); letter-spacing: 0.04em; color: #fff;
+  }
+  html:not(.desktop) .topbar .brand::before { content: none !important; display: none !important; }
+  html:not(.desktop) .topbar .brand b { color: var(--accent); }
+  html:not(.desktop) .topbar .conn { order: 3; }
+  html:not(.desktop) .topbar .modesw { order: 4; flex: none; }
+  html:not(.desktop) .topbar .modesw button { width: 2.1rem; height: 1.75rem; }
+  html:not(.desktop) .topbar .gear { order: 5; width: 2.4rem; height: 2.4rem; flex: none; }
+  html:not(.desktop) .topbar .me,
+  html:not(.desktop) .topbar .gear { background: #1a1a1d; border-color: transparent; color: var(--text-2); }
+
+  /* Arama: SC pill geometrisi iki modda da aynı (yükseklik, padding, dolu vurgu düğmesi). */
+  html:not(.desktop) .search,
+  html:not(.desktop) #s-form {
+    border: 1px solid transparent; border-radius: 999px; background: #1c1c1f;
+    padding: 0 0.4rem 0 1rem; min-height: 2.9rem;
+  }
+  html:not(.desktop) .search:focus-within,
+  html:not(.desktop) #s-form:focus-within { border-color: var(--accent-line); box-shadow: none; }
+  html:not(.desktop) .search .ic,
+  html:not(.desktop) #s-form .ic { color: var(--text-3); }
+  html:not(.desktop) .search input,
+  html:not(.desktop) #s-form input { font-family: var(--sans); color: #fff; }
+  html:not(.desktop) .search button[type="submit"],
+  html:not(.desktop) #s-form button[type="submit"] {
+    border: none; border-radius: 999px; background: var(--accent); color: var(--on-accent);
+    font: 700 0.74rem/1 var(--sans); letter-spacing: 0.02em; padding: 0.5rem 0.85rem;
+  }
+}
+
+}
+/* Tur 6: arama çubuğu iki modda da aynı dolu hap (yükseklik de dahil). */
+@media (max-width: 899px) {
+  html:not(.desktop) .search,
+  html:not(.desktop) #s-form {
+    height: 3rem !important;
+    min-height: 3rem !important;
+    box-sizing: border-box;
+    align-items: center;
+    margin-top: 0 !important;
+    margin-bottom: 0.55rem;
+    padding: 0 0.4rem 0 1rem !important;
+    border: 1px solid transparent !important;
+    border-radius: 999px !important;
+    background: #1c1c1f !important;
+    overflow: hidden;
+  }
+  html:not(.desktop) .search input,
+  html:not(.desktop) #s-form input {
+    height: 100% !important;
+    padding: 0 !important;
+    font-size: 0.95rem !important;
+    line-height: 1.2 !important;
+  }
+  html:not(.desktop) #s-form button[type="submit"],
+  html:not(.desktop) .search button[type="submit"] {
+    border-radius: 999px !important;
+    padding: 0.5rem 0.9rem !important;
+    flex: none;
+  }
+  /* YT modunda arama çubuğu kenarlı dikdörtgen görünüyordu (ytm.css margin-top);
+     üst boşluk kaldırılsın, hap tam görünsün. */
+  html:not(.desktop)[data-mode="yt"] #s-form { margin-top: 0 !important; }
+}
+
+/* ==========================================================================
+   Tur 7: ortak mobil üst çubuk (ekran.png / SC düzeni iki modda da birebir),
+   ortalı sabit kare kapak (SC + YT çalar), SC kapağı yedeği.
+   Hepsi html:not(.desktop) + max-width: masaüstü etkilenmez. Animasyon yok;
+   yalnız kaynak değişiminde var(--accent) yumuşakça değişir (geçiş yok,
+   renk değişimi anlıktır; kayan gösterge transform geçişi korundu).
+   ========================================================================== */
+@media (max-width: 899px) {
+  /* --- tek ortak üst çubuk: sol daire, ortada marka, sağda kayan anahtar + dişli --- */
+  html:not(.desktop) .topbar {
+    gap: 0.5rem !important;
+    padding: calc(0.45rem + var(--sat, 0px)) calc(0.7rem + var(--sar, 0px)) 0.45rem calc(0.7rem + var(--sal, 0px)) !important;
+    background: #111111 !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+    border-radius: 0 !important;
+  }
+  html:not(.desktop) .topbar .me {
+    order: 1 !important; flex: none !important;
+    width: 2.6rem !important; height: 2.6rem !important;
+    min-width: 2.6rem !important; min-height: 2.6rem !important;
+    border-radius: 50% !important; background: #181818 !important;
+    border: 1px solid transparent !important; color: var(--text-2) !important;
+  }
+  html:not(.desktop) .topbar .me .art { width: 100% !important; height: 100% !important; border-radius: 50% !important; }
+  html:not(.desktop) .topbar .brand {
+    order: 2 !important; flex: 1 !important; display: block !important;
+    text-align: center !important; color: #fff !important;
+    font: 700 0.95rem/1 var(--sans) !important; letter-spacing: 0.06em !important;
+  }
+  html:not(.desktop) .topbar .brand::before { display: none !important; content: none !important; }
+  html:not(.desktop) .topbar .brand b { color: var(--accent) !important; }
+  html:not(.desktop) .topbar .conn { display: none !important; }
+  html:not(.desktop) .topbar .modesw {
+    order: 4 !important; flex: none !important; position: relative;
+    background: #1a1a24 !important; border: none !important; border-radius: 999px !important;
+    padding: 3px !important; gap: 0 !important; display: inline-flex !important;
+  }
+  html:not(.desktop) .topbar .modesw::before {
+    content: ""; position: absolute; top: 3px; left: 3px;
+    width: calc(50% - 3px); height: calc(100% - 6px); border-radius: 999px;
+    background: var(--accent); transition: transform 0.22s cubic-bezier(0.3, 0.8, 0.3, 1);
+  }
+  html:not(.desktop)[data-mode="sc"] .topbar .modesw::before { transform: translateX(100%); }
+  html:not(.desktop) .topbar .modesw button {
+    width: 2.2rem !important; height: 2.2rem !important;
+    min-width: 0 !important; min-height: 0 !important;
+    position: relative; z-index: 1; background: transparent !important;
+    color: var(--text-3) !important; border-radius: 999px !important;
+    display: grid; place-items: center;
+  }
+  html:not(.desktop) .topbar .modesw button[aria-selected="true"] { color: #0b0b0d !important; }
+  html:not(.desktop) .topbar .gear {
+    order: 5 !important; flex: none !important;
+    width: 2.6rem !important; height: 2.6rem !important;
+    min-width: 2.6rem !important; min-height: 2.6rem !important;
+    border-radius: 50% !important; background: #1a1a24 !important;
+    border: 1px solid transparent !important; color: var(--text-2) !important;
+    display: grid; place-items: center; font-size: 1.05rem;
+  }
+
+  /* --- tam ekran çalar kapağı: sabit kare, ortalı (iki kaynak da) --- */
+  html:not(.desktop) #np { align-items: center !important; }
+  html:not(.desktop) #np .np-cover {
+    width: min(94vw, 58vh, 34rem) !important; aspect-ratio: 1 / 1 !important;
+    margin-inline: auto !important; flex: none !important;
+  }
+  html:not(.desktop) #np .np-cover .art {
+    width: 100% !important; height: 100% !important; aspect-ratio: 1 / 1;
+    margin: 0 auto !important; background: #1a1a1f;
+  }
+  html:not(.desktop) #np .np-cover .art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+  /* SC çalar: kapak tam ekran arka plan yerine ortalı sabit kare;
+     başlık/dalga üst katmanda aynı kalır. Resim yokken de yer ayrılır. */
+  html:not(.desktop) #player.is-sc #sc-hero {
+    display: flex !important; align-items: center !important; justify-content: center !important;
+  }
+  html:not(.desktop) #player.is-sc .sc-art {
+    position: relative !important; left: auto !important; top: auto !important;
+    width: min(94vw, 58vh, 34rem) !important; height: auto !important; aspect-ratio: 1 / 1 !important;
+    flex: none !important; margin: auto !important; overflow: hidden;
+    border-radius: 14px !important; border: none !important; background: #1a1a1f !important;
+    box-shadow: 0 22px 44px -26px rgba(0, 0, 0, 0.95);
+  }
+  html:not(.desktop) #player.is-sc .sc-art img {
+    position: absolute; inset: 0; width: 100% !important; height: 100% !important;
+    object-fit: cover; display: block;
+  }
+  html:not(.desktop) #player.is-sc .sc-main { position: absolute; inset: 0; z-index: 1; }
+}
+
+/* ==========================================================================
+   Tur 9: akıcılık (telefon). Cam bulanıklığı düz renge çevrildi: blur, kaydırma
+   sırasında her karede yeniden hesaplanıyor ve kare düşürüyordu. Yüzeyler
+   Apple Music / Spotify gibi düz ve opak. Masaüstü hiç etkilenmez.
+   ========================================================================== */
+@media (max-width: 899px) {
+  html:not(.desktop) .topbar,
+  html:not(.desktop) .bnav,
+  html:not(.desktop) .mini,
+  html:not(.desktop) .np,
+  html:not(.desktop) .panel,
+  html:not(.desktop) .sheet-head,
+  html:not(.desktop) .over-head,
+  html:not(.desktop) .set-menu,
+  html:not(.desktop) .term,
+  html:not(.desktop) .upd-box,
+  html:not(.desktop) .tabs {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+  /* Cam yerine düz renk: yarı saydam yüzeyler blur olmadan okunmaz olurdu. */
+  html:not(.desktop) {
+    --glass: #12141a;
+    --glass-2: #171a21;
+    --panel-solid: #12141a;
+  }
+  html:not(.desktop) .mini { background: var(--glass-2) !important; }
+  html:not(.desktop) .np { background: var(--panel-solid) !important; }
+  html:not(.desktop) .sheet-head,
+  html:not(.desktop) .over-head { background: var(--bg-0) !important; }
+
+  /* Sabit arka plan katmanı kaydırmada her karede yeniden boyanıyordu. */
+  html:not(.desktop),
+  html:not(.desktop) body { background-attachment: scroll !important; }
+
+  /* İlerleme çubuğu 500 ms'lik yoklamada sıçramasın: yumuşak dolsun. */
+  html:not(.desktop) .mini .prog,
+  html:not(.desktop) #pb-seek { transition: width 0.48s linear; }
+
+  /* Dokunma geri bildirimi: yalnız renk (ucuz); zıplama yok. */
+  html:not(.desktop) .row,
+  html:not(.desktop) .scl-card,
+  html:not(.desktop) .card { transition: background-color 120ms ease; }
+
+  /* Kapak resimleri: boyama sınırı, kaydırma sırasında daha az iş. */
+  html:not(.desktop) .art { contain: paint; }
+}

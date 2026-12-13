@@ -1,0 +1,56 @@
+[package]
+name = "fluxmusic-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "FluxMusic masaüstü çekirdeği (Tauri 2 + Rust)"
+build = "build.rs"
+
+[lib]
+name = "fluxmusic_desktop"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "process"] }
+axum = { version = "0.7", default-features = false, features = ["http1", "tokio"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "gzip", "brotli", "deflate", "rustls-tls", "charset", "http2"] }
+rand = "0.8"
+sha1 = "0.10"
+hex = "0.4"
+url = "2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+futures-util = "0.3"
+percent-encoding = "2"
+dirs = "5"
+regex-lite = "0.1"
+md5 = "0.7"
+include_dir = "0.7"
+
+# Windows'ta mpv alt sürecini iş nesnesine (job) bağlamak için: uygulama kapanınca
+# mpv de kesin sonlanır (yetim mpv kalmasın).
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_System_JobObjects",
+    "Win32_Graphics_Dwm",
+] }
+webview2-com = "0.39"
+windows-core = "0.62"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

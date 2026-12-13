@@ -1,0 +1,73 @@
+name: Build Linux
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Tauri Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libsoup-3.0-dev \
+            libssl-dev \
+            pkg-config \
+            mpv \
+            yt-dlp \
+            xvfb
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install frontend CLI
+        working-directory: tauri-desktop
+        run: npm install
+
+      - name: Test (headless check)
+        working-directory: tauri-desktop
+        run: cargo test --locked
+
+      - name: Build AppImage and deb
+        working-directory: tauri-desktop
+        run: npx tauri build --bundles appimage,deb
+
+      - name: Smoke test under xvfb
+        working-directory: tauri-desktop
+        run: |
+          BIN=$(find target/release/bundle -name "*.AppImage" | head -n1)
+          echo "AppImage: $BIN"
+          timeout 25 xvfb-run -a "$BIN" --no-sandbox &
+          PID=$!
+          sleep 12
+          if kill -0 $PID 2>/dev/null; then
+            echo "SMOKE_OK: app still running after 12s"
+            kill $PID || true
+          else
+            wait $PID; CODE=$?
+            echo "SMOKE_FAIL: exited early code=$CODE"
+            exit 1
+          fi
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxmusic-linux
+          path: |
+            tauri-desktop/target/release/bundle/appimage/*.AppImage
+            tauri-desktop/target/release/bundle/deb/*.deb

@@ -1,0 +1,17 @@
+{
+  "bundle": {
+    "resources": []
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Flux Music",
+        "url": "http://127.0.0.1:47615/?t=android-local&mobile=1",
+        "width": 390,
+        "height": 844,
+        "resizable": false
+      }
+    ]
+  }
+}

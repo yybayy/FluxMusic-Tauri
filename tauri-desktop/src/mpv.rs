@@ -1,0 +1,1512 @@
+// Masaüstü oynatıcısı (Kotlin MpvPlayer.kt): sıra mantığı Android'deki ExoPlayer ile aynı,
+// sesi mpv çalıyor (JSON IPC). Durum: 1 boşta, 2 yükleniyor, 3 hazır, 4 bitti;
+// tekrar 0 kapalı, 1 tek şarkı, 2 tüm sıra.
+//
+// Kotlin'de her şey tek bir "player" iş parçacığında dönüyordu; burada durum tek bir
+// Mutex altında tutulur ve ağ işleri (adres çözme) tokio görevlerine atılır.
+use crate::ctx::App;
+use crate::library::{Library, Song};
+use crate::suggestions::Suggestions;
+use crate::util::write_atomic;
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
+use tokio::sync::mpsc::{self, UnboundedSender};
+
+#[cfg(windows)]
+type Conn = tokio::net::windows::named_pipe::NamedPipeClient;
+#[cfg(unix)]
+type Conn = tokio::net::UnixStream;
+
+async fn connect(path: &str) -> std::io::Result<Conn> {
+    #[cfg(windows)]
+    {
+        tokio::net::windows::named_pipe::ClientOptions::new().open(path)
+    }
+    #[cfg(unix)]
+    {
+        tokio::net::UnixStream::connect(path).await
+    }
+}
+
+/// Windows iş nesnesi (job object): mpv alt süreci bu nesneye bağlanır ve
+/// `KILL_ON_JOB_CLOSE` ile uygulama kapanınca (normal ya da zorla) mpv de
+/// kesin sonlanır — arkada yetim mpv kalmaz.
+#[cfg(windows)]
+mod job {
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+
+    static JOB: OnceLock<usize> = OnceLock::new();
+
+    fn handle() -> HANDLE {
+        *JOB.get_or_init(|| unsafe {
+            let h = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if h.is_null() {
+                return 0;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            SetInformationJobObject(
+                h,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const std::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            h as usize
+        }) as HANDLE
+    }
+
+    pub fn assign(child: &std::process::Child) {
+        unsafe {
+            let jh = handle();
+            if jh.is_null() {
+                return;
+            }
+            AssignProcessToJobObject(jh, child.as_raw_handle() as HANDLE);
+        }
+    }
+}
+
+struct Inner {
+    items: Vec<String>,
+    index: i64,
+    want: bool,
+    state: i32,
+    /// Ses motorunda hazır bir parça var mı? Açılışta sıra dosyadan geri yüklenir
+    /// ama motor boştur; bu bayrak yanlışsa "çal" akışı yeniden çözer.
+    started: bool,
+    repeat: i32,
+    next_adds: i64,
+    load_token: i64,
+    history_reported_token: i64,
+    pending_seek_ms: i64,
+    errors_in_row: i32,
+    retried: HashSet<String>,
+    volume: i32,
+}
+
+pub struct MpvPlayer {
+    app: Arc<App>,
+    ipc_path: String,
+    tx: Mutex<Option<UnboundedSender<String>>>,
+    proc: Mutex<Option<std::process::Child>>,
+    inner: Mutex<Inner>,
+    paused: AtomicBool,
+    pos_ms: AtomicI64,
+    dur_ms: AtomicI64,
+    queue_ids: Mutex<Vec<String>>,
+    /// Öneri motorunun eklediği şarkılar (arayüzde "Otomatik" etiketi).
+    auto_ids: Mutex<HashSet<String>>,
+    qrev: AtomicI64,
+    stopped: AtomicBool,
+    pid_file: PathBuf,
+    queue_file: PathBuf,
+    pub suggestions: Arc<Suggestions>,
+}
+
+impl MpvPlayer {
+    pub fn new(app: Arc<App>, ipc_path: String) -> MpvPlayer {
+        let data = app.data_dir.clone();
+        let volume = app.prefs.get("volume").parse::<i32>().unwrap_or(100);
+        MpvPlayer {
+            app,
+            ipc_path,
+            tx: Mutex::new(None),
+            proc: Mutex::new(None),
+            inner: Mutex::new(Inner {
+                items: Vec::new(),
+                index: -1,
+                want: false,
+                state: 1,
+                started: false,
+                repeat: 0,
+                next_adds: 0,
+                load_token: 0,
+                history_reported_token: -1,
+                pending_seek_ms: 0,
+                errors_in_row: 0,
+                retried: HashSet::new(),
+                volume,
+            }),
+            paused: AtomicBool::new(true),
+            pos_ms: AtomicI64::new(0),
+            dur_ms: AtomicI64::new(0),
+            queue_ids: Mutex::new(Vec::new()),
+            auto_ids: Mutex::new(HashSet::new()),
+            qrev: AtomicI64::new(0),
+            stopped: AtomicBool::new(false),
+            pid_file: data.join("mpv.pid"),
+            queue_file: data.join("queue.json"),
+            suggestions: Arc::new(Suggestions::new()),
+        }
+    }
+
+    // --- QueueHost (öneri motoru) ---
+
+    pub fn app(&self) -> &Arc<App> {
+        &self.app
+    }
+
+    pub fn library(&self) -> &Library {
+        &self.app.library
+    }
+
+    pub fn ids(&self) -> Vec<String> {
+        self.inner.lock().unwrap().items.clone()
+    }
+
+    pub fn current_id(&self) -> Option<String> {
+        let g = self.inner.lock().unwrap();
+        if g.index < 0 {
+            None
+        } else {
+            g.items.get(g.index as usize).cloned()
+        }
+    }
+
+    pub fn has_next(&self) -> bool {
+        let g = self.inner.lock().unwrap();
+        g.index + 1 < g.items.len() as i64
+    }
+
+    pub fn repeat_off(&self) -> bool {
+        self.inner.lock().unwrap().repeat == 0
+    }
+
+    pub fn ended(&self) -> bool {
+        self.inner.lock().unwrap().state == 4
+    }
+
+    pub fn append(self: &Arc<Self>, song: Song, start_now: bool) {
+        let idx = {
+            let mut g = self.inner.lock().unwrap();
+            g.items.push(song.id);
+            g.items.len() - 1
+        };
+        self.changed();
+        if start_now {
+            {
+                let mut g = self.inner.lock().unwrap();
+                g.want = true;
+            }
+            self.load(idx, 0);
+        }
+    }
+
+    // --- durum (köprü için) ---
+
+    pub fn qrev(&self) -> i64 {
+        self.qrev.load(Ordering::SeqCst)
+    }
+
+    pub fn queue_ids(&self) -> Vec<String> {
+        self.queue_ids.lock().unwrap().clone()
+    }
+
+    pub fn mark_auto(&self, id: &str) {
+        self.auto_ids.lock().unwrap().insert(id.to_string());
+    }
+
+    pub fn is_auto(&self, id: &str) -> bool {
+        self.auto_ids.lock().unwrap().contains(id)
+    }
+
+    pub fn unmark_auto(&self, id: &str) {
+        self.auto_ids.lock().unwrap().remove(id);
+    }
+
+    fn is_playing(&self) -> bool {
+        let g = self.inner.lock().unwrap();
+        g.state == 3 && g.want && !self.paused.load(Ordering::SeqCst)
+    }
+
+    pub fn build_snapshot(&self) -> Value {
+        let id = self.current_id();
+        let (want, state, index, count, repeat, volume) = {
+            let g = self.inner.lock().unwrap();
+            (
+                g.want,
+                g.state,
+                g.index,
+                g.items.len() as i64,
+                g.repeat,
+                g.volume,
+            )
+        };
+        let cur_song = id.and_then(|i| self.app.library.get(&i));
+        let cur = cur_song
+            .as_ref()
+            .map(|s| s.ui_json())
+            .unwrap_or(Value::Null);
+        // Süre oynatıcıdan gelmediyse (ör. HLS TIME_UNSET) şarkı meta verisinin süresi.
+        let dur_fb = self.dur_ms.load(Ordering::SeqCst);
+        let dur_val = if dur_fb > 0 {
+            dur_fb
+        } else {
+            cur_song.as_ref().map(|s| s.duration_sec * 1000).unwrap_or(0)
+        };
+        json!({
+            "ready": true,
+            "playing": self.is_playing(),
+            "want": want,
+            "state": state,
+            "index": index,
+            "count": count,
+            "pos": self.pos_ms.load(Ordering::SeqCst).max(0),
+            "dur": dur_val,
+            "repeat": repeat,
+            "volume": volume,
+            "cur": cur,
+        })
+    }
+
+    // --- başlat / durdur ---
+
+    fn kill_orphans(&self) {
+        if let Ok(txt) = std::fs::read_to_string(&self.pid_file) {
+            if let Some(pid) = txt
+                .trim()
+                .split(' ')
+                .next()
+                .and_then(|s| s.parse::<u32>().ok())
+            {
+                kill_if_mpv(pid);
+            }
+        }
+        let _ = std::fs::remove_file(&self.pid_file);
+    }
+
+    async fn launch(&self, exe: &Path, more: &[String]) -> Option<Conn> {
+        if !cfg!(windows) {
+            let _ = std::fs::remove_file(&self.ipc_path);
+        }
+        let mut args: Vec<String> = vec![
+            "--idle=yes".into(),
+            "--no-video".into(),
+            "--no-terminal".into(),
+            "--ytdl=no".into(),
+            "--no-config".into(),
+            "--audio-pitch-correction=yes".into(),
+            format!("--input-ipc-server={}", self.ipc_path),
+            "--demuxer-max-bytes=16MiB".into(),
+            "--demuxer-max-back-bytes=4MiB".into(),
+            format!("--user-agent={}", crate::net::UA),
+            "--http-header-fields=Origin: https://www.youtube.com,Referer: https://www.youtube.com/"
+                .into(),
+        ];
+        args.extend(more.iter().cloned());
+        let mut cmd = std::process::Command::new(exe);
+        cmd.args(&args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        crate::util::hide_console(&mut cmd);
+        let child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                self.app
+                    .log
+                    .add("ERR", &format!("mpv açılamadı (kurulu mu?): {e}"));
+                return None;
+            }
+        };
+        #[cfg(windows)]
+        job::assign(&child);
+        *self.proc.lock().unwrap() = Some(child);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            {
+                let mut g = self.proc.lock().unwrap();
+                if let Some(c) = g.as_mut() {
+                    if let Ok(Some(_)) = c.try_wait() {
+                        return None;
+                    }
+                }
+            }
+            if let Ok(c) = connect(&self.ipc_path).await {
+                return Some(c);
+            }
+            if std::time::Instant::now() > deadline {
+                if let Some(mut c) = self.proc.lock().unwrap().take() {
+                    let _ = c.kill();
+                }
+                return None;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    }
+
+    pub fn position_ms(&self) -> i64 {
+        self.pos_ms.load(Ordering::SeqCst)
+    }
+
+    pub fn duration_ms(&self) -> i64 {
+        self.dur_ms.load(Ordering::SeqCst)
+    }
+
+    /// Android: Kotlin Media3'ten gelen durum.
+    #[cfg(target_os = "android")]
+    pub fn mobile_status(&self, pos: i64, dur: i64, playing: bool) {
+        let mut g = self.inner.lock().unwrap();
+        // Yeni parça yüklenirken (state 2) eski parçanın ticker/onEvents
+        // olayları konumu saniyelerce geri yazıyordu; ilerleme çubuğu bu
+        // yüzden eski konumda kalıp geç sıfırlanıyordu. Konum/süre yazılmaz.
+        if g.state != 2 {
+            self.pos_ms.store(pos.max(0), Ordering::SeqCst);
+            if dur > 0 {
+                self.dur_ms.store(dur, Ordering::SeqCst);
+            }
+        }
+        self.paused.store(!playing, Ordering::SeqCst);
+        if g.state != 2 && g.want && (playing || dur > 0) {
+            g.state = 3;
+        }
+    }
+
+    /// Android: player hazır (Media3 STATE_READY). Süre ve konum güncellenir;
+    /// duraklat/çal durumu `want` bayrağında kalır.
+    #[cfg(target_os = "android")]
+    pub fn mobile_ready(&self, pos: i64, dur: i64) {
+        self.pos_ms.store(pos.max(0), Ordering::SeqCst);
+        if dur > 0 {
+            self.dur_ms.store(dur, Ordering::SeqCst);
+        }
+        let (want, seek) = {
+            let mut g = self.inner.lock().unwrap();
+            let s = g.pending_seek_ms;
+            g.pending_seek_ms = 0;
+            g.started = true;
+            if g.want {
+                g.state = 3;
+                g.errors_in_row = 0;
+                g.retried.clear();
+            }
+            (g.want, s)
+        };
+        // Açılışta kaldığı yerden devam: Media3 dosyayı hazırlayınca konuma sar.
+        if want && seek > 1000 {
+            self.send_cmd(json!(["seek", seek as f64 / 1000.0, "absolute"]));
+        }
+    }
+
+    /// Android: player hatası (Media3 onPlayerError).
+    #[cfg(target_os = "android")]
+    pub fn mobile_error(self: &Arc<Self>, msg: &str) {
+        self.on_error(msg);
+    }
+
+    /// Android: parça bitti (Media3 STATE_ENDED).
+    #[cfg(target_os = "android")]
+    pub fn mobile_ended(self: &Arc<Self>) {
+        // Yükleme sırasında gelen ENDED eski parçanındır (yeni akış hazırlanıyor);
+        // kabul edilirse sıra yanlış ilerler / oynatma durur. Yok say.
+        if self.inner.lock().unwrap().state == 2 {
+            return;
+        }
+        self.on_ended();
+    }
+
+    pub async fn start(self: &Arc<Self>) -> Result<(), String> {
+        #[cfg(target_os = "android")]
+        {
+            crate::mobile::bind(self);
+            crate::mobile::bind_app(&self.app);
+            self.restore();
+            let _ = self.build_snapshot();
+            self.spawn_loops();
+            return Ok(());
+        }
+        #[cfg(not(target_os = "android"))]
+        self.kill_orphans();
+        let exe = crate::desktop::tool("mpv").ok_or_else(|| {
+            if cfg!(windows) {
+                "mpv bulunamadı. Kur: winget install mpv-player.mpv-CI.MSVC".to_string()
+            } else {
+                "mpv bulunamadı (kurulu mu?)".to_string()
+            }
+        })?;
+        // FLUX_MPV_ARGS: ek mpv ayarları (ör. ses kartı olmayan test makinesinde --ao=null).
+        let extra: Vec<String> = std::env::var("FLUX_MPV_ARGS")
+            .unwrap_or_default()
+            .split(' ')
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .collect();
+        // Windows'ta mpv kendini sistem medya denetimlerine yazmasın (eski mpv'de bu ayar yok).
+        let own: Vec<String> = if cfg!(windows) {
+            vec!["--media-controls=no".into()]
+        } else {
+            Vec::new()
+        };
+        let mut first = own.clone();
+        first.extend(extra.iter().cloned());
+        let conn = match self.launch(&exe, &first).await {
+            Some(c) => c,
+            None => {
+                if !own.is_empty() {
+                    self.launch(&exe, &extra)
+                        .await
+                        .ok_or_else(|| format!("mpv açılamadı ({})", exe.display()))?
+                } else {
+                    return Err(format!("mpv açılamadı ({})", exe.display()));
+                }
+            }
+        };
+        let pid = self
+            .proc
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|c| c.id())
+            .unwrap_or(0);
+        write_atomic(&self.pid_file, format!("{pid} 0").as_bytes());
+        self.attach(conn);
+        self.send_cmd(json!(["observe_property", 1, "pause"]));
+        self.send_cmd(json!(["observe_property", 2, "time-pos"]));
+        self.send_cmd(json!(["observe_property", 3, "duration"]));
+        let vol = self.inner.lock().unwrap().volume;
+        self.send_cmd(json!(["set_property", "volume", vol]));
+        self.restore();
+        let _ = self.build_snapshot();
+        self.spawn_loops();
+        Ok(())
+    }
+
+    fn spawn_loops(self: &Arc<Self>) {
+        // Saniyede bir: Last.fm + öneri motoru.
+        let me = self.clone();
+        crate::spawn(async move {
+            let mut t = tokio::time::interval(std::time::Duration::from_secs(1));
+            t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            t.tick().await; // ilk anlık tıkı atla (Kotlin: 1 sn gecikme)
+            let mut warmed = String::new();
+            loop {
+                t.tick().await;
+                let playing = me.is_playing();
+                let pos = me.pos_ms.load(Ordering::SeqCst);
+                let dur = me.dur_ms.load(Ordering::SeqCst);
+                let cur = me.current_id().and_then(|id| me.app.library.get(&id));
+                crate::lastfm::tick(&me.app, cur, playing, pos, dur);
+                me.suggestions.near_end(playing, dur, pos);
+                // Sıradaki 1-2 şarkı: çalma başlar başlamaz ve biteceğine yakın
+                // önceden çözülür. Aynı şarkı için bir kez yapılır (veri/pil).
+                let cid = me.current_id().unwrap_or_default();
+                if playing && dur > 0 && (pos < 3_000 || dur - pos <= 15_000) && cid != warmed {
+                    warmed = cid;
+                    me.prefetch_next();
+                }
+            }
+        });
+        // 30 saniyede bir çalarken sıra konumunu kaydet.
+        let me2 = self.clone();
+        crate::spawn(async move {
+            let mut t = tokio::time::interval(std::time::Duration::from_secs(30));
+            t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            t.tick().await;
+            loop {
+                t.tick().await;
+                if me2.is_playing() {
+                    me2.save();
+                }
+            }
+        });
+    }
+
+    /// IPC bağlantısını tak: yazıcı ve okuyucu görevlerini başlat.
+    fn attach(self: &Arc<Self>, conn: Conn) {
+        let (rd, wr) = tokio::io::split(conn);
+        let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+        *self.tx.lock().unwrap() = Some(tx);
+        tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            let mut wr = wr;
+            while let Some(line) = rx.recv().await {
+                if wr.write_all(line.as_bytes()).await.is_err() {
+                    break;
+                }
+                let _ = wr.flush().await;
+            }
+        });
+        let me = self.clone();
+        tokio::spawn(async move {
+            use tokio::io::AsyncBufReadExt;
+            let mut rd = tokio::io::BufReader::new(rd);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match rd.read_line(&mut line).await {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        if let Ok(o) = serde_json::from_str::<Value>(line.trim()) {
+                            me.handle_event(o);
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            me.app.log.add("ERR", "mpv bağlantısı kapandı");
+        });
+    }
+
+    pub fn stop(self: &Arc<Self>) {
+        if self.stopped.swap(true, Ordering::SeqCst) {
+            return; // zaten durduruldu (birden çok kapanış olayı)
+        }
+        #[cfg(target_os = "android")]
+        {
+            self.save();
+            crate::mobile::command(&json!({"cmd": "stop"}));
+            return;
+        }
+        self.save();
+        self.send_cmd(json!(["quit"]));
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        if let Some(mut c) = self.proc.lock().unwrap().take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        *self.tx.lock().unwrap() = None;
+        if !cfg!(windows) {
+            let _ = std::fs::remove_file(&self.ipc_path);
+        }
+        let _ = std::fs::remove_file(&self.pid_file);
+    }
+
+    // --- mpv IPC ---
+
+    fn send_cmd(&self, cmd: Value) {
+        #[cfg(target_os = "android")]
+        {
+            self.mobile_send(&cmd);
+            return;
+        }
+        #[allow(unreachable_code)]
+        let line = format!("{}\n", json!({ "command": cmd }));
+        if let Some(tx) = self.tx.lock().unwrap().as_ref() {
+            let _ = tx.send(line);
+        }
+    }
+
+    pub fn set_speed(&self, speed: f64) {
+        if (0.5..=2.0).contains(&speed) {
+            self.send_cmd(json!(["set_property", "speed", speed]));
+        }
+    }
+
+    /// Android: mpv IPC komutlarını Kotlin komutlarına çevir.
+    #[cfg(target_os = "android")]
+    fn mobile_send(&self, cmd: &Value) {
+        let arr = match cmd.as_array() {
+            Some(a) => a,
+            None => return,
+        };
+        let name = arr.first().and_then(|x| x.as_str()).unwrap_or("");
+        match name {
+            "loadfile" => {
+                let url = arr.get(1).and_then(|x| x.as_str()).unwrap_or("");
+                let (title, artist, art, dur_ms) = self
+                    .current_id()
+                    .and_then(|id| self.app.library.get(&id))
+                    .map(|s| (s.title, s.artist, s.thumb, s.duration_sec * 1000))
+                    .unwrap_or_default();
+                let want = self.inner.lock().map(|g| g.want).unwrap_or(true);
+                crate::mobile::command(&json!({
+                    "cmd": "load", "url": url, "title": title, "artist": artist, "art": art,
+                    "play": want, "durMs": dur_ms
+                }));
+            }
+            "set_property" => {
+                let prop = arr.get(1).and_then(|x| x.as_str()).unwrap_or("");
+                let v = arr.get(2).cloned().unwrap_or(Value::Null);
+                match prop {
+                    "pause" => {
+                        let pause = v.as_bool().unwrap_or(true);
+                        crate::mobile::command(&json!({
+                            "cmd": if pause { "pause" } else { "play" }
+                        }));
+                    }
+                    "volume" => crate::mobile::command(
+                        &json!({"cmd": "volume", "v": v.as_i64().unwrap_or(100)}),
+                    ),
+                    "speed" => crate::mobile::command(
+                        &json!({"cmd": "speed", "v": v.as_f64().unwrap_or(1.0)}),
+                    ),
+                    _ => {}
+                }
+            }
+            "seek" => {
+                let sec = arr.get(1).and_then(|x| x.as_f64()).unwrap_or(0.0);
+                crate::mobile::command(&json!({"cmd": "seek", "ms": (sec * 1000.0) as i64}));
+            }
+            "stop" | "quit" => crate::mobile::command(&json!({"cmd": "stop"})),
+            _ => {}
+        }
+    }
+
+    fn handle_event(self: &Arc<Self>, o: Value) {
+        let ev = o.get("event").and_then(|x| x.as_str()).unwrap_or("");
+        match ev {
+            "property-change" => match o.get("name").and_then(|x| x.as_str()).unwrap_or("") {
+                "pause" => {
+                    let v = o.get("data").and_then(|x| x.as_bool()).unwrap_or(true);
+                    self.paused.store(v, Ordering::SeqCst);
+                }
+                "time-pos" => {
+                    if let Some(d) = o.get("data").and_then(|x| x.as_f64()) {
+                        // Yeni parça yüklenirken (state 2) eski parçanın konum
+                        // güncellemelerini yoksay; konum yeni parçanın başlangıcında kalsın.
+                        if self.inner.lock().unwrap().state != 2 {
+                            self.pos_ms.store((d * 1000.0) as i64, Ordering::SeqCst);
+                        }
+                    }
+                }
+                "duration" => {
+                    if let Some(d) = o.get("data").and_then(|x| x.as_f64()) {
+                        self.dur_ms.store((d * 1000.0) as i64, Ordering::SeqCst);
+                    }
+                }
+                _ => {}
+            },
+            "file-loaded" => self.on_loaded(),
+            "playback-restart" => {
+                {
+                    let mut g = self.inner.lock().unwrap();
+                    if g.state == 2 {
+                        g.state = 3;
+                    }
+                }
+                self.report_yt_history();
+            }
+            "end-file" => {
+                let reason = o
+                    .get("reason")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let err = o
+                    .get("file_error")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                self.on_end_file(&reason, &err);
+            }
+            _ => {}
+        }
+    }
+
+    // --- çalma ---
+
+    /// i. şarkıyı yükle; adresi arka planda çözülür (indirilmişse dosya, değilse akış).
+    fn load(self: &Arc<Self>, i: usize, start_ms: i64) {
+        // Atlama tespiti: çalan bir şarkıdan ilk 30 sn içinde başka şarkıya geçildiyse
+        // zevk profilinde eksi puan ver (bitmesine yakın geçişler atlama sayılmaz).
+        let (prev_id, prev_pos) = {
+            let g = self.inner.lock().unwrap();
+            if g.state == 3 && g.want && !self.paused.load(Ordering::SeqCst) {
+                (
+                    g.items.get(g.index.max(0) as usize).cloned(),
+                    self.pos_ms.load(Ordering::SeqCst),
+                )
+            } else {
+                (None, 0)
+            }
+        };
+        let (id, tok) = {
+            let mut g = self.inner.lock().unwrap();
+            if i >= g.items.len() {
+                return;
+            }
+            g.index = i as i64;
+            g.next_adds = 0;
+            g.state = 2;
+            g.started = false;
+            g.load_token += 1;
+            g.pending_seek_ms = start_ms;
+            (g.items[i].clone(), g.load_token)
+        };
+        if prev_pos > 500 && prev_pos < 30_000 {
+            if let Some(prev) = prev_id.filter(|p| p != &id) {
+                if let Some(s) = self.app.library.get(&prev) {
+                    self.app.taste.record_skip(&prev, &s.artist);
+                }
+            }
+        }
+        if let Some(s) = self.app.library.get(&id) {
+            self.app.taste.record_start(&s);
+        }
+        self.pos_ms.store(start_ms, Ordering::SeqCst);
+        // Yeni parçanın adresi çözülene kadar önceki sesi hemen sustur: böylece
+        // ilerleme çubuğu yeni parçayı gösterirken eski parça çalmaya devam etmez.
+        self.send_cmd(json!(["set_property", "pause", true]));
+        let dur = self
+            .app
+            .library
+            .get(&id)
+            .map(|s| s.duration_sec * 1000)
+            .unwrap_or(0);
+        self.dur_ms.store(dur, Ordering::SeqCst);
+        self.app.library.mark_played(&id);
+        self.kick_suggestions();
+        self.save();
+        let me = self.clone();
+        println!("FLUX çözümleme başladı: {id}");
+        crate::spawn(async move {
+            let res = me.resolve(&id).await;
+            let cur = me.inner.lock().unwrap().load_token;
+            if cur != tok {
+                println!("FLUX çözümleme bitti ama sıra değişti: {id}");
+                return;
+            }
+            match res {
+                Ok(u) => {
+                    println!("FLUX akış adresi alındı: {}", u.chars().take(70).collect::<String>());
+                    let want = me.inner.lock().unwrap().want;
+                    // Önce yeni dosyayı yükle (eski ses kesilir), sonra istenen
+                    // duraklat/çal durumunu uygula — eski parça arada duyulmaz.
+                    me.send_cmd(json!(["loadfile", u, "replace"]));
+                    me.send_cmd(json!(["set_property", "pause", !want]));
+                    // Android: 15 sn içinde ses başlamazsa hata göster; arayüz sonsuz
+                    // "yükleniyor" durumunda kalmasın.
+                    #[cfg(target_os = "android")]
+                    {
+                        let me2 = me.clone();
+                        crate::spawn(async move {
+                            tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                            let (st, pos) = {
+                                let g = me2.inner.lock().unwrap();
+                                (g.state, me2.position_ms())
+                            };
+                            if st == 2 && pos < 500 {
+                                println!("FLUX zaman aşımı: şarkı 15 sn içinde başlamadı");
+                                me2.app().log.add("ERR", "çalma: şarkı 15 saniye içinde başlamadı");
+                                me2.on_error("şarkı 15 saniye içinde başlamadı");
+                            }
+                        });
+                    }
+                }
+                Err(e) => {
+                    println!("FLUX çözümleme hatası: {e}");
+                    me.on_error(&e);
+                }
+            }
+        });
+    }
+
+    /// SADECE bir sonraki parçanın akış adresini çöz ve önbelleğe al. Şarkının
+    /// bitmesine yakın çağrılır: geçiş anında hazır olur, akış adresi erken dolmaz.
+    pub fn prefetch_next(self: &Arc<Self>) {
+        let i = {
+            let g = self.inner.lock().unwrap();
+            g.index.max(0) as usize
+        };
+        self.prefetch_ahead(i);
+    }
+
+    /// Verilen şarkının akış adresini hemen çöz (dokunma başlarken ısıtma).
+    pub fn warm(self: &Arc<Self>, id: &str) {
+        if !crate::net::online() {
+            return;
+        }
+        let Some(s) = self.app.library.get(id) else {
+            return;
+        };
+        if s.offline() {
+            return;
+        }
+        let high = self.app.prefs.high();
+        if s.is_yt() {
+            let vid = s.video_id();
+            let t0 = std::time::Instant::now();
+            crate::spawn(async move {
+                let _ = crate::ytmusic::audio_url(&vid, high).await;
+                println!("FLUX ısıtma: {} ms", t0.elapsed().as_millis());
+            });
+        } else if s.is_sc() {
+            let app = self.app.clone();
+            let sc_id = s.sc_id();
+            crate::spawn(async move {
+                if crate::sc::stream(&app, &sc_id).await.is_err() {
+                    if let Ok(vid) = crate::sc::video_for(&app, Some(&s)).await {
+                        let _ = crate::ytmusic::audio_url(&vid, high).await;
+                    }
+                }
+            });
+        }
+    }
+
+    fn prefetch_ahead(self: &Arc<Self>, i: usize) {
+        if !crate::net::online() {
+            return;
+        }
+        let upcoming: Vec<Song> = {
+            let g = self.inner.lock().unwrap();
+            g.items
+                .iter()
+                .skip(i + 1)
+                .take(2)
+                .filter_map(|id| self.app.library.get(id))
+                .filter(|s| !s.offline())
+                .collect()
+        };
+        let high = self.app.prefs.high();
+        for s in upcoming {
+            if s.is_yt() {
+                let vid = s.video_id();
+                crate::spawn(async move {
+                    let _ = crate::ytmusic::audio_url(&vid, high).await;
+                });
+            } else if s.is_sc() {
+                let app = self.app.clone();
+                let sc_id = s.sc_id();
+                crate::spawn(async move {
+                    // Tam akışı önceden çöz (önbelleğe). Başarısızsa YouTube yedeği ısıtılır.
+                    if crate::sc::stream(&app, &sc_id).await.is_err() {
+                        if let Ok(vid) = crate::sc::video_for(&app, Some(&s)).await {
+                            let _ = crate::ytmusic::audio_url(&vid, high).await;
+                        }
+                    }
+                });
+            }
+        }
+    }
+
+    async fn resolve(&self, id: &str) -> Result<String, String> {
+        let s = self
+            .app
+            .library
+            .get(id)
+            .ok_or_else(|| "şarkı kitaplıkta yok".to_string())?;
+        if let Some(f) = &s.file {
+            if Path::new(f).exists() {
+                return Ok(f.clone());
+            }
+        }
+        if !s.is_remote() {
+            return Err("dosya bulunamadı".into());
+        }
+        if !crate::net::online() {
+            return Err("çevrimdışı ve indirilmemiş".into());
+        }
+        if !s.is_sc() {
+            #[cfg(target_os = "android")]
+            {
+                return crate::mobile::resolve_yt(&s.video_id())
+                    .ok_or_else(|| "YouTube akışı çözülemedi".to_string());
+            }
+            #[cfg(not(target_os = "android"))]
+            return crate::ytmusic::audio_url(&s.video_id(), self.app.prefs.high()).await;
+        }
+        // SoundCloud'da tam çalınamıyorsa (ülke engeli / DRM) aynı şarkı YouTube'dan.
+        match crate::sc::stream(&self.app, &s.sc_id()).await {
+            Ok(st) => Ok(st.url),
+            Err(_) => {
+                let vid = crate::sc::video_for(&self.app, Some(&s)).await?;
+                crate::ytmusic::audio_url(&vid, self.app.prefs.high()).await
+            }
+        }
+    }
+
+    fn on_loaded(self: &Arc<Self>) {
+        self.inner.lock().unwrap().started = true;
+        let pending = {
+            let mut g = self.inner.lock().unwrap();
+            let p = g.pending_seek_ms;
+            g.pending_seek_ms = 0;
+            p
+        };
+        if pending > 0 {
+            self.send_cmd(json!(["seek", pending as f64 / 1000.0, "absolute"]));
+        }
+        let mut g = self.inner.lock().unwrap();
+        g.state = 3;
+        g.errors_in_row = 0;
+        g.retried.clear();
+    }
+
+    /// mpv yalnızca ses akışını çeker; başlayan parçayı YT Music'e açıkça bildir.
+    fn report_yt_history(self: &Arc<Self>) {
+        if !crate::net::online() || !self.app.account.logged_in() {
+            return;
+        }
+        let (want, token) = {
+            let g = self.inner.lock().unwrap();
+            (g.want, g.load_token)
+        };
+        if !want {
+            return;
+        }
+        if self.inner.lock().unwrap().history_reported_token == token {
+            return;
+        }
+        let id = match self.current_id() {
+            Some(i) if i.starts_with("yt:") => i,
+            _ => return,
+        };
+        self.inner.lock().unwrap().history_reported_token = token;
+        let app = self.app.clone();
+        let video_id = id.trim_start_matches("yt:").to_string();
+        crate::spawn(async move {
+            crate::ytmusic::report_playback(&app, &video_id).await;
+        });
+    }
+
+    fn on_end_file(self: &Arc<Self>, reason: &str, err: &str) {
+        match reason {
+            "eof" => self.on_ended(),
+            "error" => {
+                let m = if err.is_empty() { "çalınamadı" } else { err };
+                self.on_error(m);
+            }
+            // "stop": yeni şarkı yüklenince öncekinin bitişi — yok say
+            _ => {}
+        }
+    }
+
+    fn on_ended(self: &Arc<Self>) {
+        if let Some(id) = self.current_id() {
+            if let Some(s) = self.app.library.get(&id) {
+                self.app.taste.record_finish(&id, &s.artist);
+            }
+        }
+        let (repeat, index, empty) = {
+            let g = self.inner.lock().unwrap();
+            (g.repeat, g.index, g.items.is_empty())
+        };
+        if repeat == 1 {
+            self.load(index as usize, 0);
+        } else if self.has_next() {
+            self.load((index + 1) as usize, 0);
+        } else if repeat == 2 && !empty {
+            self.load(0, 0);
+        } else {
+            self.inner.lock().unwrap().state = 4;
+            let _ = self.build_snapshot();
+            self.kick_suggestions();
+        }
+    }
+
+    fn on_error(self: &Arc<Self>, msg: &str) {
+        let id = match self.current_id() {
+            Some(i) => i,
+            None => return,
+        };
+        let s = self.app.library.get(&id);
+        let title = s
+            .as_ref()
+            .map(|x| x.title.clone())
+            .unwrap_or_else(|| id.clone());
+        self.app.log.add("ERR", &format!("{title}: {msg}"));
+        if !self.inner.lock().unwrap().want {
+            let mut g = self.inner.lock().unwrap();
+            g.state = 1;
+            g.started = false;
+            return;
+        }
+        let retry_ok = s
+            .as_ref()
+            .map(|x| x.is_remote() && !x.offline())
+            .unwrap_or(false)
+            && crate::net::online();
+        if retry_ok {
+            let first = self.inner.lock().unwrap().retried.insert(id.clone());
+            if first {
+                if let Some(x) = &s {
+                    if x.is_yt() {
+                        crate::ytmusic::forget_audio(&x.video_id());
+                    } else if x.is_sc() {
+                        crate::sc::forget_stream(&x.sc_id());
+                    }
+                }
+                // Açılışta ağ/çözümleyici henüz hazır olmayabilir: hemen ikinci
+                // denemek de boş dönebiliyordu. 1 sn sonra bir kez daha dene.
+                let me = self.clone();
+                self.app
+                    .log
+                    .add("ERR", "çalma hatası, 1 sn sonra yeniden denenecek");
+                crate::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                    let (want, index) = {
+                        let g = me.inner.lock().unwrap();
+                        (g.want, g.index)
+                    };
+                    if want {
+                        let pos = me.pos_ms.load(Ordering::SeqCst).max(0);
+                        me.load(index.max(0) as usize, pos);
+                    }
+                });
+                return;
+            }
+        }
+        let (errs, next, skip_offline) = {
+            let mut g = self.inner.lock().unwrap();
+            g.errors_in_row += 1;
+            (
+                g.errors_in_row,
+                g.index + 1 < g.items.len() as i64,
+                self.app.prefs.skip_offline(),
+            )
+        };
+        if errs < self.inner.lock().unwrap().items.len() as i32 && next && skip_offline {
+            let index = self.inner.lock().unwrap().index;
+            self.load((index + 1) as usize, 0);
+        } else {
+            let mut g = self.inner.lock().unwrap();
+            g.errors_in_row = 0;
+            g.state = 1;
+            g.started = false;
+            g.want = false;
+        }
+    }
+
+    // --- kontroller (köprüden) ---
+
+    pub fn play(self: &Arc<Self>) {
+        let (index, state, started) = {
+            let mut g = self.inner.lock().unwrap();
+            if g.items.is_empty() {
+                return;
+            }
+            g.want = true;
+            if g.index < 0 {
+                g.index = 0;
+            }
+            (g.index, g.state, g.started)
+        };
+        // Motor boşsa (uygulama kapanıp açıldı, sıra geri yüklendi) yalnız
+        // "duraklatmayı kaldır" göndermek hiçbir şey çalmıyordu: akış yeniden çözülür.
+        if !started || state == 1 || state == 4 {
+            // Kaldığı saniyeden devam et (parça bittiyse baştan).
+            let start = if state == 4 {
+                0
+            } else {
+                self.pos_ms.load(Ordering::SeqCst).max(0)
+            };
+            self.load(index as usize, start);
+        } else {
+            self.send_cmd(json!(["set_property", "pause", false]));
+        }
+    }
+
+    pub fn pause(&self) {
+        self.inner.lock().unwrap().want = false;
+        self.send_cmd(json!(["set_property", "pause", true]));
+    }
+
+    pub fn toggle(self: &Arc<Self>) {
+        let (want, state) = {
+            let g = self.inner.lock().unwrap();
+            (g.want, g.state)
+        };
+        if want && state != 4 {
+            self.pause();
+        } else {
+            self.play();
+        }
+    }
+
+    pub fn next(self: &Arc<Self>) {
+        let (next, repeat, empty, index) = {
+            let g = self.inner.lock().unwrap();
+            (
+                g.index + 1 < g.items.len() as i64,
+                g.repeat,
+                g.items.is_empty(),
+                g.index,
+            )
+        };
+        if next {
+            self.inner.lock().unwrap().want = true;
+            self.load((index + 1) as usize, 0);
+        } else if repeat == 2 && !empty {
+            self.inner.lock().unwrap().want = true;
+            self.load(0, 0);
+        }
+    }
+
+    pub fn prev(self: &Arc<Self>) {
+        let (pos, index) = {
+            let g = self.inner.lock().unwrap();
+            (self.pos_ms.load(Ordering::SeqCst), g.index)
+        };
+        if pos > 3000 || index <= 0 {
+            self.seek(0);
+        } else {
+            self.load((index - 1) as usize, 0);
+        }
+    }
+
+    pub fn seek(&self, ms: i64) {
+        self.pos_ms.store(ms, Ordering::SeqCst);
+        let state = self.inner.lock().unwrap().state;
+        if state == 3 || state == 2 {
+            self.send_cmd(json!(["seek", ms as f64 / 1000.0, "absolute"]));
+        } else {
+            self.inner.lock().unwrap().pending_seek_ms = ms;
+        }
+    }
+
+    pub fn jump(self: &Arc<Self>, i: i64) {
+        let ok = {
+            let mut g = self.inner.lock().unwrap();
+            if i >= 0 && (i as usize) < g.items.len() {
+                g.want = true;
+                true
+            } else {
+                false
+            }
+        };
+        if ok {
+            self.load(i as usize, 0);
+        }
+    }
+
+    pub fn set_volume(&self, v: i32) {
+        self.inner.lock().unwrap().volume = v;
+        self.send_cmd(json!(["set_property", "volume", v]));
+    }
+
+    pub fn cycle_repeat(self: &Arc<Self>) {
+        let r = {
+            let mut g = self.inner.lock().unwrap();
+            g.repeat = match g.repeat {
+                0 => 2,
+                2 => 1,
+                _ => 0,
+            };
+            g.repeat
+        };
+        let _ = r;
+        self.save();
+        self.kick_suggestions();
+    }
+
+    /// mode: replace | shuffle | now | next | end | suggest (Android'deki doEnqueue ile aynı).
+    pub fn enqueue(self: &Arc<Self>, ids: Vec<String>, mode: &str, start: i64) {
+        if ids.is_empty() {
+            return;
+        }
+        match mode {
+            "replace" | "shuffle" => {
+                let list = if mode == "shuffle" {
+                    use rand::seq::SliceRandom;
+                    let mut v = ids.clone();
+                    v.shuffle(&mut rand::thread_rng());
+                    v
+                } else {
+                    ids.clone()
+                };
+                {
+                    let mut g = self.inner.lock().unwrap();
+                    g.items = list;
+                    g.want = true;
+                }
+                self.changed();
+                let idx = if mode == "shuffle" {
+                    0
+                } else {
+                    let n = self.inner.lock().unwrap().items.len() as i64;
+                    start.clamp(0, (n - 1).max(0))
+                };
+                self.load(idx as usize, 0);
+            }
+            "now" => {
+                let count = self.inner.lock().unwrap().items.len();
+                if count == 0 {
+                    {
+                        let mut g = self.inner.lock().unwrap();
+                        g.items.extend(ids.clone());
+                        g.want = true;
+                    }
+                    self.changed();
+                    self.load(0, 0);
+                } else {
+                    let at = {
+                        let mut g = self.inner.lock().unwrap();
+                        let cur = g.index.max(0) as usize;
+                        let at = (cur + 1).min(g.items.len());
+                        g.items.splice(at..at, ids.clone());
+                        g.want = true;
+                        at
+                    };
+                    self.changed();
+                    self.load(at, 0);
+                }
+            }
+            "next" => {
+                let count = self.inner.lock().unwrap().items.len();
+                if count == 0 {
+                    {
+                        let mut g = self.inner.lock().unwrap();
+                        g.items.extend(ids.clone());
+                        g.index = 0;
+                        g.next_adds = ids.len() as i64 - 1;
+                    }
+                    self.changed();
+                } else {
+                    {
+                        let mut g = self.inner.lock().unwrap();
+                        let cur = g.index.max(0) as i64;
+                        let at = (cur + 1 + g.next_adds).min(count as i64) as usize;
+                        g.items.splice(at..at, ids.clone());
+                        g.next_adds += ids.len() as i64;
+                    }
+                    self.changed();
+                }
+            }
+            _ => {
+                // end, suggest
+                {
+                    let mut g = self.inner.lock().unwrap();
+                    g.items.extend(ids.clone());
+                    if count_zero(&g) {
+                        g.index = 0;
+                    }
+                }
+                self.changed();
+            }
+        }
+    }
+
+    pub fn move_item(self: &Arc<Self>, from: i64, to: i64) {
+        {
+            let mut g = self.inner.lock().unwrap();
+            let n = g.items.len() as i64;
+            if from < 0 || to < 0 || from >= n || to >= n {
+                return;
+            }
+            let it = g.items.remove(from as usize);
+            g.items.insert(to as usize, it);
+            let index = g.index;
+            g.index = if from == index {
+                to
+            } else if from < index && to >= index {
+                index - 1
+            } else if from > index && to <= index {
+                index + 1
+            } else {
+                index
+            };
+        }
+        self.changed();
+    }
+
+    pub fn remove(self: &Arc<Self>, i: i64) {
+        enum Act {
+            Clear,
+            Load(usize),
+            Changed,
+        }
+        let act = {
+            let mut g = self.inner.lock().unwrap();
+            if i < 0 || i as usize >= g.items.len() {
+                return;
+            }
+            let iu = i as usize;
+            g.items.remove(iu);
+            if i < g.index {
+                g.index -= 1;
+                Act::Changed
+            } else if i == g.index {
+                if g.items.is_empty() {
+                    Act::Clear
+                } else {
+                    Act::Load((iu).min(g.items.len() - 1))
+                }
+            } else {
+                Act::Changed
+            }
+        };
+        match act {
+            Act::Clear => self.clear(),
+            Act::Load(at) => {
+                self.changed();
+                self.load(at, 0);
+            }
+            Act::Changed => self.changed(),
+        }
+    }
+
+    pub fn clear_upcoming(self: &Arc<Self>) {
+        let changed = {
+            let mut g = self.inner.lock().unwrap();
+            if g.index + 1 < g.items.len() as i64 {
+                let from = (g.index + 1) as usize;
+                g.items.truncate(from);
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.changed();
+        }
+    }
+
+    pub fn clear(self: &Arc<Self>) {
+        self.inner.lock().unwrap().load_token += 1;
+        self.send_cmd(json!(["stop"]));
+        self.auto_ids.lock().unwrap().clear();
+        {
+            let mut g = self.inner.lock().unwrap();
+            g.items.clear();
+            g.index = -1;
+            g.state = 1;
+            g.want = false;
+        }
+        self.pos_ms.store(0, Ordering::SeqCst);
+        self.dur_ms.store(0, Ordering::SeqCst);
+        self.changed();
+    }
+
+    pub fn shuffle_upcoming(self: &Arc<Self>) {
+        let changed = {
+            let mut g = self.inner.lock().unwrap();
+            let from = (g.index + 1).max(0) as usize;
+            if g.items.len().saturating_sub(from) < 2 {
+                false
+            } else {
+                use rand::seq::SliceRandom;
+                let mut rest: Vec<String> = g.items.split_off(from);
+                rest.shuffle(&mut rand::thread_rng());
+                g.items.extend(rest);
+                true
+            }
+        };
+        if changed {
+            self.changed();
+        }
+    }
+
+    // --- durum, kayıt ---
+
+    fn changed(self: &Arc<Self>) {
+        self.qrev.fetch_add(1, Ordering::SeqCst);
+        let ids = self.inner.lock().unwrap().items.clone();
+        *self.queue_ids.lock().unwrap() = ids;
+        self.save();
+        self.kick_suggestions();
+    }
+
+    fn kick_suggestions(self: &Arc<Self>) {
+        let me = self.clone();
+        crate::spawn(async move {
+            me.suggestions.on_queue_changed();
+        });
+    }
+
+    fn save(&self) {
+        let (ids, index, repeat, volume) = {
+            let g = self.inner.lock().unwrap();
+            (g.items.clone(), g.index, g.repeat, g.volume)
+        };
+        let pos = self.pos_ms.load(Ordering::SeqCst).max(0);
+        let o = json!({
+            "ids": ids, "index": index, "pos": pos, "repeat": repeat, "volume": volume,
+        });
+        write_atomic(&self.queue_file, o.to_string().as_bytes());
+    }
+
+    fn restore(self: &Arc<Self>) {
+        let txt = match std::fs::read_to_string(&self.queue_file) {
+            Ok(t) => t,
+            Err(_) => return,
+        };
+        let o: Value = match serde_json::from_str(&txt) {
+            Ok(v) => v,
+            Err(_) => return,
+        };
+        let ids = match o.get("ids").and_then(|x| x.as_array()) {
+            Some(a) => a.clone(),
+            None => return,
+        };
+        let mut idx = o.get("index").and_then(|x| x.as_i64()).unwrap_or(0);
+        let mut items: Vec<String> = Vec::new();
+        for (i, it) in ids.iter().enumerate() {
+            let id = match it.as_str() {
+                Some(s) => s,
+                None => continue,
+            };
+            if self.app.library.get(id).is_none() {
+                if (i as i64) < idx {
+                    idx -= 1;
+                }
+                continue;
+            }
+            items.push(id.to_string());
+        }
+        if items.is_empty() {
+            return;
+        }
+        let n = items.len() as i64;
+        let pos = o.get("pos").and_then(|x| x.as_i64()).unwrap_or(0);
+        let repeat = o.get("repeat").and_then(|x| x.as_i64()).unwrap_or(0) as i32;
+        let volume = o.get("volume").and_then(|x| x.as_i64()).unwrap_or(100) as i32;
+        {
+            let mut g = self.inner.lock().unwrap();
+            g.items = items;
+            g.index = idx.clamp(0, n - 1);
+            g.started = false;
+            g.repeat = repeat;
+            g.volume = volume;
+        }
+        self.pos_ms.store(pos.max(0), Ordering::SeqCst);
+        self.qrev.fetch_add(1, Ordering::SeqCst);
+        let ids = self.inner.lock().unwrap().items.clone();
+        *self.queue_ids.lock().unwrap() = ids;
+        self.app
+            .log
+            .add("SYS", &format!("sıra geri yüklendi: {n} şarkı"));
+    }
+}
+
+fn count_zero(g: &Inner) -> bool {
+    g.items.len() == 0
+}
+
+/// Yetim kalmış mpv sürecini kapat (yalnızca gerçekten mpv ise).
+fn kill_if_mpv(pid: u32) {
+    if cfg!(windows) {
+        let filter = format!("PID eq {pid}");
+        let mut tl = std::process::Command::new("tasklist");
+        tl.args(["/FI", &filter, "/FO", "CSV", "/NH"]);
+        crate::util::hide_console(&mut tl);
+        let out = tl.output();
+        let is_mpv = out
+            .ok()
+            .map(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .to_lowercase()
+                    .contains("mpv")
+            })
+            .unwrap_or(false);
+        if is_mpv {
+            let mut tk = std::process::Command::new("taskkill");
+            tk.args(["/PID", &pid.to_string(), "/T", "/F"]);
+            crate::util::hide_console(&mut tk);
+            let _ = tk.output();
+        }
+    } else {
+        let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        let text = String::from_utf8_lossy(&cmdline);
+        if text.contains("mpv") {
+            let _ = std::process::Command::new("kill")
+                .args(["-9", &pid.to_string()])
+                .output();
+        }
+    }
+}
+
+/// Oturum kurulduktan sonra öneri motoruna geri bağlan.
+pub fn wire(player: &Arc<MpvPlayer>) {
+    player.suggestions.set_player(Arc::downgrade(player));
+    let _: Weak<MpvPlayer> = Arc::downgrade(player);
+}

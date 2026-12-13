@@ -1,0 +1,534 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>Flux Music</title>
+  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="ytm.css" />
+  <link rel="stylesheet" href="mob.css" />
+  <link rel="stylesheet" href="bg.css" />
+  <link rel="icon" href="icon.png" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="modesw" id="modesw" role="tablist" aria-label="mod">
+        <button type="button" role="tab" data-mode="yt" title="YouTube Music"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="5.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.4 9.4v5.2l4.4-2.6z" fill="currentColor"/></svg></button>
+        <button type="button" role="tab" data-mode="sc" title="SoundCloud"><svg viewBox="0 0 34 16" aria-hidden="true"><g fill="currentColor"><rect x="0" y="9" width="1.6" height="6"/><rect x="2.6" y="7" width="1.6" height="8"/><rect x="5.2" y="5" width="1.6" height="10"/><rect x="7.8" y="6" width="1.6" height="9"/><rect x="10.4" y="3" width="1.6" height="12"/><path d="M13 15V3.2A6.6 6.6 0 0 1 25.4 5.6 4.7 4.7 0 1 1 29 15z"/></g></svg></button>
+      </div>
+      <button class="me" type="button" id="me" aria-label="profil"><span class="art" id="me-art"></span></button>
+      <span class="brand">FLUX<b>::</b>MUSIC</span>
+      <div class="histnav only-desktop" id="histnav"><button type="button" id="nav-back" title="geri">←</button><button type="button" id="nav-fwd" title="ileri">→</button></div>
+      <nav class="topnav only-desktop" id="topnav">
+        <button type="button" data-tab="home">Ana Sayfa</button>
+        <button type="button" data-tab="feed">Akış</button>
+        <button type="button" data-tab="lib">Kitaplık</button>
+      </nav>
+      <span class="conn" id="conn" hidden><i></i><span></span></span>
+      <button class="gear" type="button" id="gear" aria-label="ayarlar">⚙</button>
+    </header>
+
+    <!-- ANA SAYFA -->
+    <section class="view is-active" data-view="home">
+      <div class="page home-page" id="home-page">
+        <div class="chips-row" id="chips">
+          <button type="button" data-chip="shuffle">⤮ KARIŞIK</button>
+          <button type="button" data-chip="dl">↓ İNDİRİLENLER</button>
+          <button type="button" data-chip="liked">♥ BEĞENİLENLER</button>
+          <button type="button" data-chip="local">◆ YEREL</button>
+          <button type="button" data-chip="refresh">↻ YENİLE</button>
+        </div>
+        <div class="spinner" id="home-spin"></div>
+        <div id="home"></div>
+      </div>
+    </section>
+
+    <!-- AKIŞ (masaüstü, SoundCloud modu) -->
+    <section class="view" data-view="feed">
+      <div class="page feed-page">
+        <div class="feed-head"><h2>Akış</h2><span class="muted mono">takip ettiklerinin yeni paylaşımları</span><button class="btn btn-ghost" type="button" id="feed-refresh">↻ YENİLE</button></div>
+        <div class="spinner" id="feed-spin"></div>
+        <div id="feed"></div>
+      </div>
+    </section>
+
+    <!-- ARA -->
+    <section class="view" data-view="search">
+      <div class="page">
+        <form class="search" id="s-form" autocomplete="off">
+          <span class="ic" aria-hidden="true">&gt;</span>
+          <input id="s-q" type="search" placeholder="YouTube Music'te ara ya da link yapıştır" spellcheck="false" enterkeyhint="search" />
+          <button type="submit">ARA</button>
+        </form>
+        <div class="seg" id="s-filter">
+          <button type="button" data-f="all" class="sf-all" aria-pressed="false">TÜMÜ</button>
+          <button type="button" data-f="songs" aria-pressed="true">ŞARKI</button>
+          <button type="button" data-f="videos" aria-pressed="false">VİDEO</button>
+          <button type="button" data-f="albums" aria-pressed="false">ALBÜM</button>
+          <button type="button" data-f="artists" aria-pressed="false">SANATÇI</button>
+          <button type="button" data-f="playlists" aria-pressed="false">LİSTE</button>
+        </div>
+        <div class="spinner" id="s-spin"></div>
+        <div class="panel" id="s-offline" hidden>
+          <div class="panel-head"><h2>ÇEVRİMDIŞI</h2></div>
+          <p class="panel-desc">İnternet yok. YouTube'da arama yapılamaz ama indirdiğin şarkılarla sıra kurmaya, listeleri düzenlemeye devam edebilirsin.</p>
+          <button class="btn" type="button" data-go="lib">KİTAPLIĞA GİT →</button>
+        </div>
+        <div class="sec" id="s-sec"></div>
+        <div class="list" id="s-list"></div>
+      </div>
+    </section>
+
+    <!-- KİTAPLIK -->
+    <section class="view" data-view="lib">
+      <div class="page">
+        <div class="lib-top">
+          <button class="lib-mode" type="button" id="lib-mode" title="dokun: sonraki görünüm"><span id="lib-mode-name">LİSTELER</span><i>⇄</i></button>
+          <button class="ib" type="button" id="lib-find" aria-label="ara">⌕</button>
+          <button class="ib" type="button" id="lib-new" aria-label="yeni">＋</button>
+          <div class="lib-view only-desktop" id="lib-view">
+            <input type="range" id="lib-size" min="0.7" max="1.8" step="0.05" value="1" aria-label="boyut" title="boyut" />
+            <button class="ib" type="button" data-v="list" aria-label="liste görünümü" title="liste">☰</button>
+            <button class="ib" type="button" data-v="grid" aria-label="kart görünümü" title="kartlar">▦</button>
+          </div>
+        </div>
+        <label class="search" id="lib-search" hidden>
+          <span class="ic" aria-hidden="true">&gt;</span>
+          <input id="lib-q" type="search" placeholder="ara (internetsiz çalışır)" spellcheck="false" autocomplete="off" />
+          <button type="button" id="lib-q-x">✕</button>
+        </label>
+        <div class="bar" id="lib-bar">
+          <button class="btn btn-solid grow" type="button" id="lib-play">▶ HEPSİNİ ÇAL</button>
+          <button class="btn" type="button" id="lib-shuf">⤮ KARIŞIK</button>
+          <button class="btn" type="button" id="lib-add">＋ SIRAYA</button>
+        </div>
+        <div class="sec" id="lib-sec"></div>
+        <div class="list" id="lib-list"></div>
+        <!-- masaüstü SoundCloud modu: soundcloud.com kitaplığı gibi -->
+        <div class="sclib" id="sclib" hidden>
+          <nav class="sclib-tabs" id="sclib-tabs">
+            <button type="button" data-t="overview">Genel bakış</button>
+            <button type="button" data-t="likes">Beğeniler</button>
+            <button type="button" data-t="playlists">Listeler</button>
+            <button type="button" data-t="albums">Albümler</button>
+            <button type="button" data-t="following">Takip edilenler</button>
+            <button type="button" data-t="history">Geçmiş</button>
+          </nav>
+          <div class="sclib-body" id="sclib-body"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- mini çalar: dokun → tam ekran çalar + sıra -->
+    <div class="mini" id="mini" hidden>
+      <i class="prog" id="mini-prog"></i>
+      <input type="range" class="pb-seek only-desktop" id="pb-seek" min="0" max="1000" step="1" value="0" aria-label="konum" />
+      <div class="mini-now">
+        <div class="art" id="mini-art"></div>
+        <div class="t"><div class="nm" id="mini-title"><span id="mini-title-text"></span></div><div class="ar" id="mini-artist"></div><span class="mini-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>
+      </div>
+      <output class="pb-bubble" id="pb-bubble" hidden></output>
+      <div class="pb-ctl only-desktop">
+        <button type="button" class="pb-b" id="pb-back10" title="10 saniye geri sar">↶ 10</button>
+        <button type="button" class="pb-b" id="pb-prev" title="önceki">|◀</button>
+        <button type="button" class="pb-b pb-big" id="pb-play" title="çal / duraklat">▶</button>
+        <button type="button" class="pb-b" id="pb-next" title="sonraki">▶|</button>
+        <button type="button" class="pb-b" id="pb-forward10" title="10 saniye ileri sar">10 ↷</button>
+        <span class="pb-time mono" id="pb-time">0:00 / 0:00</span>
+        <button type="button" class="pb-b pb-speed" id="pb-speed" title="oynatma hızı (1x varsayılan)">1×</button>
+        <button type="button" class="pb-b pb-speed-reset" id="pb-speed-reset" title="hızı 1× yap">1× sıfırla</button>
+      </div>
+      <div class="pb-mobile">
+        <button class="b" type="button" id="mini-play">▶</button>
+        <button class="b" type="button" id="mini-next">▶|</button>
+      </div>
+      <div class="mini-side">
+        <div class="pb-acts only-desktop">
+          <button type="button" class="pb-b" id="pb-like" title="beğen">♡</button>
+          <button type="button" class="pb-b" id="pb-more" title="diğer">⋯</button>
+        </div>
+        <div class="pb-right only-desktop">
+          <span class="pb-vol"><button type="button" class="pb-b" id="pb-mute" title="ses">🔈</button><input type="range" id="pb-vol" min="0" max="130" step="1" value="100" aria-label="ses" /></span>
+          <button type="button" class="pb-b" id="pb-rep" title="tekrar">↻</button>
+          <button type="button" class="pb-b" id="pb-shuf" title="sıradakileri karıştır">⤮</button>
+          <button type="button" class="pb-b" id="pb-open" title="şu an çalıyor / sıra">▲</button>
+          <button type="button" class="pb-b pb-size" id="pb-size" title="oynatıcı boyutu" aria-label="oynatıcı boyutu: kompakt">↕</button>
+        </div>
+      </div>
+    </div>
+
+    <nav class="bnav" role="tablist">
+      <button type="button" role="tab" data-tab="home" aria-selected="true"><span class="g">⌂</span>ANA SAYFA</button>
+      <button type="button" role="tab" data-tab="feed" aria-selected="false" class="bn-feed"><span class="g">≋</span>AKIŞ</button>
+      <button type="button" role="tab" data-tab="search" aria-selected="false"><span class="g">⌕</span>ARA</button>
+      <button type="button" role="tab" data-tab="lib" aria-selected="false"><span class="g">≡</span>KİTAPLIK</button>
+      <div class="side-extra only-desktop">
+        <button type="button" class="side-new" id="side-new">＋ Yeni liste</button>
+        <div class="side-lists" id="side-lists"></div>
+      </div>
+    </nav>
+  </div>
+
+  <!-- ŞU AN ÇALAN + SIRA (tam ekran) -->
+  <div class="over" id="player" hidden>
+    <div class="over-head">
+      <button class="btn btn-ghost" type="button" id="player-close">⌄</button>
+      <h3>ŞU AN ÇALIYOR</h3>
+      <button class="btn btn-ghost" type="button" id="player-more">⋯</button>
+    </div>
+    <div class="page" id="now-page">
+        <!-- SoundCloud modu: parça sayfası -->
+        <div class="sc-hero" id="sc-hero" hidden>
+          <div class="sc-main">
+            <div class="sc-top">
+              <button type="button" class="sc-play" id="sc-play" title="çal / duraklat">▶</button>
+              <div class="sc-head">
+                <h1 id="sc-title">—</h1>
+                <div class="sc-meta"><button type="button" class="sc-user-link" id="sc-artist">—</button><span id="sc-tsub"></span></div>
+              </div>
+            </div>
+            <div class="sc-wave" id="sc-wave">
+              <canvas id="sc-canvas"></canvas>
+              <div class="sc-cmarks" id="sc-cmarks"></div>
+              <span class="sc-t sc-t-pos mono" id="sc-pos">0:00</span>
+              <span class="sc-t sc-t-dur mono" id="sc-dur">0:00</span>
+              <div class="sc-bubble" id="sc-bubble" hidden></div>
+            </div>
+            <div class="sc-acts">
+              <button type="button" class="sc-pill" id="sc-like">♡ <span id="sc-likes">0</span></button>
+              <button type="button" class="sc-round" id="sc-lyrics" title="Sözleri aç">♫</button>
+              <form class="sc-cform" id="sc-cform" autocomplete="off">
+                <span class="art sc-me" id="sc-me"></span>
+                <input id="sc-cin" type="text" maxlength="1000" placeholder="0:00'da yorum yap" spellcheck="false" />
+                <button type="submit" title="gönder">➤</button>
+              </form>
+              <button type="button" class="sc-round" id="sc-copy" title="bağlantıyı kopyala">⧉</button>
+              <button type="button" class="sc-round" id="sc-add" title="listeye ekle">＋</button>
+              <button type="button" class="sc-round" id="sc-more" title="diğer">⋯</button>
+            </div>
+          </div>
+          <div class="sc-art" id="sc-art"></div>
+        </div>
+        <div class="sc-comments" id="sc-comments" hidden>
+          <div class="sc-chead"><b id="sc-ccount">0 YORUM</b><span class="muted">en yeni</span></div>
+          <div class="spinner" id="sc-cspin"></div>
+          <div id="sc-clist"></div>
+        </div>
+        <div class="sc-side" id="sc-side" hidden>
+          <div class="sc-user">
+            <div class="art sc-avatar" id="sc-uav"></div>
+            <div><div class="sc-uname" id="sc-uname">—</div><div class="sc-usub muted" id="sc-usub"></div></div>
+          </div>
+          <div class="sc-stats">
+            <div><b id="sc-plays">0</b><span>DİNLENME</span></div>
+            <div><b id="sc-likes2">0</b><span>BEĞENİ</span></div>
+            <div><b id="sc-reposts">0</b><span>REPOST</span></div>
+          </div>
+          <p class="sc-desc" id="sc-desc" hidden></p>
+        </div>
+        <div class="panel np" id="np">
+          <div class="np-tabs" role="tablist" aria-label="Çalar görünümü">
+            <button type="button" data-now-view="track" aria-selected="true">PARÇA</button>
+            <button type="button" data-now-view="lyrics" aria-selected="false">SÖZLER</button>
+          </div>
+          <div class="np-track" id="np-track">
+          <div class="np-cover"><div class="art" id="np-art"></div></div>
+          <div class="np-meta">
+            <div class="np-title" id="np-title">sıra boş</div>
+            <div class="np-artist" id="np-artist">kitaplıktan ya da aramadan şarkı ekle</div>
+            <div class="np-badges" id="np-badges"></div>
+          </div>
+          <div class="np-seek">
+            <input type="range" class="seek" id="np-seek" min="0" max="1000" step="1" value="0" />
+            <div class="np-times"><span class="dot" id="np-pos">0:00</span><span class="dot" id="np-dur">0:00</span></div>
+          </div>
+          <div class="ctl">
+            <button class="sm" type="button" id="c-shuf" title="sıradakileri karıştır">⤮</button>
+            <button type="button" id="c-prev" title="önceki">|◀</button>
+            <button class="big" type="button" id="c-play" title="çal / duraklat">▶</button>
+            <button type="button" id="c-next" title="sonraki">▶|</button>
+            <button class="sm" type="button" id="c-rep" aria-pressed="false" title="tekrar">↻</button>
+          </div>
+          </div>
+          <div class="np-lyrics" id="np-lyrics" hidden>
+            <div class="lyrics-head"><span id="lyrics-provider">Söz bulununca burada görünür</span><button class="btn btn-ghost" type="button" id="lyrics-refresh" title="Sözleri yeniden ara">↻</button></div>
+            <div class="lyrics-lines" id="lyrics-lines"><div class="lyric-empty">Bir şarkı çalmaya başlayınca sözler aranır.</div></div>
+            <div class="lyrics-credit" id="lyrics-credit"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <h2>SIRA</h2>
+            <span class="badge" id="q-count">0</span>
+            <div class="right">
+              <button class="btn btn-ghost" type="button" id="q-save">KAYDET</button>
+              <button class="btn btn-danger" type="button" id="q-clear">TEMİZLE</button>
+            </div>
+          </div>
+          <div class="opt q-radio">
+            <div class="txt"><div class="n">Otomatik oynat</div><div class="sub">Sıra bitince benzer şarkılar eklenir</div></div>
+            <button class="switch" type="button" role="switch" data-pref-switch="radio" aria-checked="false"></button>
+          </div>
+          <div class="list" id="queue"></div>
+        </div>
+
+        <div class="panel" id="qs-panel" hidden>
+          <div class="panel-head"><h2>ÖNERİLEN</h2><div class="right"><button class="btn btn-ghost" type="button" id="qs-refresh">↻</button></div></div>
+          <div class="chips-row qs-chips" id="qs-chips"></div>
+          <div class="spinner" id="qs-spin"></div>
+          <div class="list" id="qs-list"></div>
+        </div>
+      </div>
+  </div>
+
+  <!-- AYARLAR (tam ekran, sağ üstteki ⚙) -->
+  <div class="over" id="settings" hidden>
+    <div class="over-head">
+      <button class="btn btn-ghost" type="button" id="settings-close">←</button>
+      <h3 id="settings-title">AYARLAR</h3>
+      <span class="ver" id="ver"></span>
+    </div>
+      <div class="page">
+        <div class="set-menu" id="set-menu">
+          <button type="button" data-open="acct"><span class="g">◉</span><span class="t"><b>Hesap</b><small id="sm-acct">YouTube Music girişi, eşitleme</small></span><i>›</i></button>
+          <button type="button" data-open="lyrics"><span class="g">♫</span><span class="t"><b>Sözler</b><small>Senkron sözler ve sağlayıcı sırası</small></span><i>›</i></button>
+          <button type="button" data-open="lastfm"><span class="g">◉</span><span class="t"><b>Last.fm</b><small id="sm-lastfm">Dinleme geçmişini gönder</small></span><i>›</i></button>
+          <button type="button" data-open="play"><span class="g">▶</span><span class="t"><b>Çalma</b><small>ses kalitesi, dokununca ne olsun</small></span><i>›</i></button>
+          <button type="button" data-open="look"><span class="g">◐</span><span class="t"><b>Görünüm</b><small>arayüz stili ve renk paleti</small></span><i>›</i></button>
+          <button type="button" data-open="dl"><span class="g">↓</span><span class="t"><b>İndirme</b><small id="sm-dl">otomatik indirme, depolama</small></span><i>›</i></button>
+          <button type="button" data-open="local"><span class="g">◆</span><span class="t"><b>Yerel müzik</b><small id="sm-local"><span class="only-mobile">telefondaki dosyalar</span><span class="only-desktop">bilgisayardaki müzik klasörü</span></small></span><i>›</i></button>
+          <button type="button" data-open="anim"><span class="g">≈</span><span class="t"><b>Animasyonlar</b><small>sayfa, menü, pencere geçişleri</small></span><i>›</i></button>
+          <button type="button" data-open="upd"><span class="g">⇡</span><span class="t"><b>Güncelleme</b><small id="sm-upd">GitHub'dan yeni sürüm</small></span><i>›</i></button>
+          <button type="button" data-open="how"><span class="g">?</span><span class="t"><b>Nasıl çalışır</b><small>sıra, indirme, internetsiz kullanım</small></span><i>›</i></button>
+          <button type="button" data-open="log"><span class="g">&gt;_</span><span class="t"><b>Olaylar</b><small>hata kayıtları</small></span><i>›</i></button>
+        </div>
+        <div class="set-boy" aria-hidden="true"><img src="fluxboy.webp" alt="" width="256" height="256" loading="lazy" decoding="async"></div>
+        <div class="panel sp" data-sp="acct" hidden id="acct-panel">
+          <div class="panel-head"><h2><span class="only-mobile">HESAP</span><span class="only-desktop">YOUTUBE MUSIC</span></h2><div class="right"><span class="badge" id="acct-badge">GİRİŞ YOK</span></div></div>
+          <div id="acct-out">
+            <p class="panel-desc">YouTube Music hesabınla giriş yap: kitaplığındaki listeler ve beğendiğin şarkılar buraya gelsin, indirip internetsiz dinle.
+              Giriş Google'ın kendi sayfasında olur, şifren uygulamaya gelmez.<span class="only-desktop"> Giriş sayfası varsayılan tarayıcında açılır; orada zaten girişliysen hemen bağlanır.</span></p>
+            <button class="btn btn-solid" type="button" id="acct-login">GİRİŞ YAP</button>
+          </div>
+          <div id="acct-in" hidden>
+            <div class="acct">
+              <div class="art" id="acct-photo"></div>
+              <div class="t"><div class="nm" id="acct-name">—</div><div class="ar" id="acct-sub"></div></div>
+            </div>
+            <div class="spinner" id="acct-spin"></div>
+            <div class="row-btns">
+              <button class="btn btn-solid" type="button" id="acct-sync">↻ KİTAPLIĞI EŞİTLE</button>
+              <button class="btn btn-danger" type="button" id="acct-logout">ÇIKIŞ</button>
+            </div>
+            <p class="note" style="margin-top:.8rem">Eşitleme YT Music'teki listelerini ve beğenilenleri KİTAPLIK → LİSTELER'e getirir (tekrar eşitleyince günceller, kopyalamaz). İnternetsiz dinlemek için listede ↓ İNDİR.</p>
+          </div>
+        </div>
+
+        <div class="panel sp" data-sp="acct" hidden id="sc-panel">
+          <div class="panel-head"><h2>SOUNDCLOUD</h2><div class="right"><span class="badge" id="sc-badge">GİRİŞ YOK</span></div></div>
+          <div id="sc-out">
+            <p class="panel-desc">SoundCloud hesabınla giriş yap: beğendiğin parçalar ve kitaplığındaki listeler buraya gelsin, indirip internetsiz dinle.
+              Giriş SoundCloud'un kendi sayfasında olur<span class="only-desktop">, varsayılan tarayıcında (orada girişliysen hemen bağlanır)</span>; şifren uygulamaya gelmez.</p>
+            <button class="btn btn-solid" type="button" id="sc-login">GİRİŞ YAP</button>
+          </div>
+          <div id="sc-in" hidden>
+            <div class="acct">
+              <div class="art" id="sc-photo"></div>
+              <div class="t"><div class="nm" id="sc-name">—</div><div class="ar" id="sc-sub"></div></div>
+            </div>
+            <div class="spinner" id="sc-spin"></div>
+            <div class="row-btns">
+              <button class="btn btn-solid" type="button" id="sc-sync">↻ KİTAPLIĞI EŞİTLE</button>
+              <button class="btn btn-danger" type="button" id="sc-logout">ÇIKIŞ</button>
+            </div>
+            <p class="note" style="margin-top:.8rem">Eşitleme beğenilenleri ve SoundCloud listelerini KİTAPLIK → LİSTELER'e getirir (tekrar eşitleyince günceller, kopyalamaz).</p>
+          </div>
+        </div>
+
+        <div class="panel sp" data-sp="lyrics" hidden>
+          <div class="panel-head"><h2>SÖZLER</h2></div>
+          <div class="opt"><div class="txt"><div class="n">Senkron sözleri etkinleştir</div><div class="d">Şarkı değişince sözleri sağlayıcılarda ara.</div></div><button class="switch" type="button" role="switch" data-pref-switch="lyricsEnabled" aria-checked="true"></button></div>
+          <div class="opt"><div class="txt"><div class="n">Yeni şarkıda Sözler sekmesini aç</div></div><button class="switch" type="button" role="switch" data-pref-switch="lyricsAutoOpen" aria-checked="false"></button></div>
+          <div class="opt col"><div class="head"><div class="n">Satır vurgusu</div></div><div class="seg" data-pref="lyricsHighlight"><button type="button" data-v="highlight">SATIR</button><button type="button" data-v="textfill">KELİME</button><button type="button" data-v="progress">İLERLEME</button></div></div>
+          <p class="panel-desc">Sağlayıcıları açıp kapatabilir ve arama sırasını değiştirebilirsin.</p>
+          <div id="lyr-provider-list"></div>
+        </div>
+
+        <div class="panel sp" data-sp="lastfm" hidden>
+          <div class="panel-head"><h2>LAST.FM</h2></div>
+          <div class="opt"><div class="txt"><div class="n">Last.fm scrobble</div><div class="d">Yeterince dinlediğin şarkıları Last.fm geçmişine ekler.</div></div><button class="switch" type="button" role="switch" data-pref-switch="lastFmEnabled" aria-checked="false"></button></div>
+          <div class="opt col"><div class="head"><div class="n">Hesap</div></div><div class="d" id="lastfm-status">Bağlı değil</div><div class="row-btns"><button class="btn btn-solid" type="button" id="lastfm-authorize">LAST.FM'E BAĞLA</button><button class="btn" type="button" id="lastfm-finish" hidden>İZİN VERDİM</button><button class="btn btn-danger" type="button" id="lastfm-disconnect" hidden>BAĞLANTIYI KALDIR</button></div></div>
+          <div class="opt col"><div class="head"><div class="n">Uygulama API bilgileri</div></div><div class="d">Last.fm hesabı giriş bilgilerini değil, uygulamaya ait API key ve secret değerlerini gir. Secret işletim sisteminin güvenli kasasında saklanır; olay kayıtlarına yazılmaz.</div><label class="field"><span>API key</span><input id="lastfm-key" type="text" autocomplete="off" spellcheck="false" /></label><label class="field"><span>Secret</span><input id="lastfm-secret" type="password" autocomplete="new-password" /></label></div>
+          <p class="note">Last.fm tarayıcısında uygulamaya izin verip buraya dönünce “İzin verdim” düğmesine bas.</p>
+        </div>
+
+        <div class="panel sp" data-sp="play" hidden>
+          <div class="panel-head"><h2>ÇALMA</h2></div>
+          <div class="opt col"><div class="head"><div class="n">Oynatıcı vurgu rengi</div></div><div class="d">Albüm kapağından renk al ya da uygulamanın sabit vurgu rengini kullan.</div><div class="seg" data-pref="playerAccent"><button type="button" data-v="cover">ALBÜMDEN</button><button type="button" data-v="fixed">SABİT RENK</button></div></div>
+          <div class="opt col">
+            <div class="head"><div class="n">Ses kalitesi</div></div>
+            <div class="d" style="margin-top:-.35rem">İnternetten çalma ve indirme akışının bit hızı. YÜKSEK daha iyi ses, DÜŞÜK daha az veri.</div>
+            <div class="seg" data-pref="quality">
+              <button type="button" data-v="high">YÜKSEK</button>
+              <button type="button" data-v="low">DÜŞÜK · AZ YER</button>
+            </div>
+          </div>
+          <div class="opt col" id="opt-start">
+            <div class="head"><div class="n">Açılışta</div></div>
+            <div class="d" style="margin-top:-.35rem">Program açılınca hangi uygulama gelsin.</div>
+            <div class="seg" data-pref="startMode">
+              <button type="button" data-v="last">EN SON KULLANILAN</button>
+              <button type="button" data-v="yt">YOUTUBE MUSIC</button>
+              <button type="button" data-v="sc">SOUNDCLOUD</button>
+            </div>
+          </div>
+          <div class="opt col">
+            <div class="head"><div class="n">Şarkıya dokununca</div></div>
+            <div class="d" style="margin-top:-.35rem">Hiçbiri mevcut sırayı silmez. ⋯ menüsünden her zaman diğerleri de seçilebilir.</div>
+            <div class="seg" data-pref="tap">
+              <button type="button" data-v="now">HEMEN ÇAL</button>
+              <button type="button" data-v="next">SIRADAKİ</button>
+              <button type="button" data-v="end">SONA EKLE</button>
+            </div>
+          </div>
+          <div class="opt">
+            <div class="txt"><div class="n">İnternetsizken atla</div><div class="d">İnternet yokken indirilmemiş şarkıya gelince sessizce sıradakine geç.</div></div>
+            <button class="switch" type="button" role="switch" data-pref-switch="skipOffline" aria-checked="true"></button>
+          </div>
+        </div>
+
+        <div class="panel sp" data-sp="look" hidden>
+          <div class="panel-head"><h2>GÖRÜNÜM</h2></div>
+          <div class="opt col">
+            <div class="head"><div class="n">Arayüz stili</div></div>
+            <div class="d" style="margin-top:-.35rem">Uygulamanın malzeme ve şekil dili. Seçtiğinde anında uygulanır.</div>
+            <div class="styles" data-pref="style">
+              <button type="button" data-v="liquid"><i class="sw"></i><span>Liquid Glass</span></button>
+              <button type="button" data-v="macos"><i class="sw"></i><span>macOS</span></button>
+              <button type="button" data-v="glass"><i class="sw"></i><span>Cam</span></button>
+              <button type="button" data-v="minimal"><i class="sw"></i><span>Minimalist</span></button>
+              <button type="button" data-v="retro"><i class="sw"></i><span>Retro XP/Aero</span></button>
+              <button type="button" data-v="cyber"><i class="sw"></i><span>Cyberpunk</span></button>
+            </div>
+          </div>
+          <div class="opt col">
+            <div class="head"><div class="n">Renk paleti</div></div>
+            <div class="d" style="margin-top:-.35rem">Uygulamanın renk teması. Arayüz stiliyle birlikte çalışır.</div>
+            <div class="themes" data-pref="theme">
+              <button type="button" data-v="midnight"><i class="sw"></i><span>Gece mavisi</span></button>
+              <button type="button" data-v="aurora"><i class="sw"></i><span>Aurora</span></button>
+              <button type="button" data-v="graphite"><i class="sw"></i><span>Grafit</span></button>
+              <button type="button" data-v="ember"><i class="sw"></i><span>Kehribar</span></button>
+              <button type="button" data-v="lavender"><i class="sw"></i><span>Lavanta</span></button>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel sp" data-sp="dl" hidden>
+          <div class="panel-head"><h2>İNDİRME</h2><div class="right"><span class="badge" id="st-bytes">0 MB</span></div></div>
+          <div class="opt col">
+            <div class="head"><div class="n">Otomatik indir</div></div>
+            <div class="d" style="margin-top:-.35rem">Sıraya ya da bir listeye eklediğin şarkılar kendiliğinden indirilsin: sonra internetsiz de çalar.</div>
+            <div class="seg" data-pref="autoDl">
+              <button type="button" data-v="off">KAPALI</button>
+              <button type="button" data-v="wifi" class="only-mobile">SADECE WI-FI</button>
+              <button type="button" data-v="always">HER ZAMAN</button>
+            </div>
+          </div>
+          <div class="opt only-desktop">
+            <div class="txt"><div class="n">İndirme klasörü</div><div class="d mono path" id="dl-dir">—</div></div>
+            <button class="btn" type="button" id="dl-dir-pick">DEĞİŞTİR</button>
+          </div>
+          <div class="opt only-mobile">
+            <div class="txt"><div class="n">Elle indirmeler de sadece Wi-Fi</div><div class="d">Mobil veride indirme yapılmaz.</div></div>
+            <button class="switch" type="button" role="switch" data-pref-switch="dlWifiOnly" aria-checked="false"></button>
+          </div>
+          <div class="excl">
+            <div class="excl-head"><div class="n">İndirmeler</div><span class="val" id="dl-count">0</span></div>
+            <div id="dl-list"></div>
+            <div class="row-btns">
+              <button class="btn btn-ghost" type="button" id="dl-clear">BİTENLERİ TEMİZLE</button>
+              <button class="btn btn-danger" type="button" id="dl-cancel">HEPSİNİ DURDUR</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel sp" data-sp="local" hidden>
+          <div class="panel-head"><h2>YEREL MÜZİK</h2><div class="right"><span class="badge" id="st-local">0</span></div></div>
+          <p class="panel-desc"><span class="only-mobile">Telefondaki</span><span class="only-desktop">Seçtiğin klasördeki (alt klasörler dahil)</span> mp3 / flac / m4a dosyalarını kitaplığa ekler. Bunlar her zaman internetsiz çalar.</p>
+          <div class="opt only-desktop">
+            <div class="txt"><div class="n">Müzik klasörü</div><div class="d mono path" id="local-dir">—</div></div>
+          </div>
+          <div class="row-btns">
+            <button class="btn only-desktop btn-solid" type="button" id="local-pick">KLASÖR SEÇ</button>
+            <button class="btn" type="button" id="scan"><span class="only-mobile">TELEFONU TARA</span><span class="only-desktop">YENİDEN TARA</span></button>
+          </div>
+        </div>
+
+        <div class="panel sp" data-sp="anim" hidden>
+          <div class="panel-head"><h2>ANİMASYONLAR</h2><div class="right"><button class="btn btn-ghost" type="button" id="anim-reset">VARSAYILAN</button></div></div>
+          <p class="panel-desc">Her birini ayrı aç / kapat, hızını ayarla. Sadece bu <span class="only-mobile">telefonda</span><span class="only-desktop">bilgisayarda</span> saklanır.</p>
+          <div id="anim-list"></div>
+        </div>
+
+        <div class="panel sp" data-sp="upd" hidden id="upd-panel">
+          <div class="panel-head"><h2>GÜNCELLEME</h2><div class="right"><span class="badge red" id="upd-badge" hidden>YENİ</span></div></div>
+          <p class="panel-desc" id="upd-info">kurulu sürüm: —</p>
+          <div class="upd-bar" id="upd-bar" hidden><i id="upd-fill"></i></div>
+          <pre class="upd-notes" id="upd-notes" hidden></pre>
+          <div class="row-btns">
+            <button class="btn btn-ghost" type="button" id="upd-check">GÜNCELLEMELERİ KONTROL ET</button>
+            <button class="btn btn-solid" type="button" id="upd-install" hidden>İNDİR VE KUR</button>
+          </div>
+          <p class="note" style="margin-top:.8rem">Yeni sürüm GitHub'dan çekilir ve mevcut uygulamanın üstüne kurulur: kitaplık, listeler, sıra ve indirilen şarkılar yerinde kalır.</p>
+        </div>
+
+        <div class="panel sp" data-sp="how" hidden>
+          <div class="panel-head"><h2>NASIL ÇALIŞIR</h2></div>
+          <ul class="how">
+            <li data-n="01">Sıra, listeler ve kitaplık tamamen telefonda tutulur. İnternet olmadan da sıraya ekleyip çıkarabilir, sürükleyip sıralayabilirsin.</li>
+            <li data-n="02">Şarkıya dokunmak sırayı <b>silmez</b>. Çalan şarkının arkasına eklenir.</li>
+            <li data-n="03">"Sıradaki" ile art arda eklenenler eklediğin sırayla çalar.</li>
+            <li data-n="04">İndirilen şarkılar kapağıyla birlikte saklanır. Sıradayken indirilen şarkı otomatik olarak dosyadan çalar.</li>
+            <li data-n="05">Uygulamayı kapatıp açınca sıra aynı şarkıdan, aynı saniyeden devam eder.</li>
+          </ul>
+        </div>
+
+        <div class="panel sp" data-sp="log" hidden>
+          <div class="panel-head"><h2>OLAYLAR</h2><div class="right"><button class="btn btn-ghost" type="button" id="log-clear">TEMİZLE</button></div></div>
+          <div class="term term-mini" id="term"></div>
+        </div>
+      </div>
+  </div>
+
+  <!-- Liste / albüm ayrıntısı (tam ekran) -->
+  <div class="sheet" id="sheet" hidden>
+    <div class="sheet-head">
+      <button class="btn btn-ghost" type="button" id="sheet-back">←</button>
+      <h3 id="sheet-title">LİSTE</h3>
+      <button class="btn btn-ghost" type="button" id="sheet-more">⋯</button>
+    </div>
+    <div class="sheet-body" id="sheet-body">
+    <div class="sheet-hero" id="sheet-hero"></div>
+    <div class="sec" style="padding:.8rem 1rem .5rem" id="sheet-sec"></div>
+    <div class="bar" id="sheet-bar">
+      <button class="btn btn-solid grow" type="button" id="sh-play">▶ ÇAL</button>
+      <button class="btn" type="button" id="sh-shuf">⤮</button>
+      <button class="btn" type="button" id="sh-add">＋ SIRAYA</button>
+      <button class="btn" type="button" id="sh-dl">↓ İNDİR</button>
+    </div>
+    <div class="spinner" id="sheet-spin"></div>
+    <div class="sheet-list list" id="sheet-list"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <div class="jserr" id="jserr" hidden></div>
+
+  <script src="app.js"></script>
+  <script src="ytm.js"></script>
+  <script src="mob.js"></script>
+</body>
+</html>

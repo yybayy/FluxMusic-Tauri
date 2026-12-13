@@ -1,0 +1,49 @@
+/* Masaüstü köprüsü: Android'deki window.FM ile aynı adlar, çağrılar yerel sunucuya gider.
+ * Android'de köprü eşzamanlı (sonucu hemen döner) olduğu için burada da eşzamanlı XHR;
+ * uzun işler (arama vb.) arka planda yapılır ve sonuç FMcb(req, …) ile verilir. */
+(function () {
+  "use strict";
+  const ASYNC = new Set(["search", "searchAll", "importLink", "openList", "openYt", "home", "similar", "artist",
+    "syncAccount", "syncList", "scanLocal", "login", "scLogin", "scSync", "pickDlDir", "pickLocalDir",
+    "scTrack", "scListCard", "scMore", "scLibrary", "scFollow", "scComments", "scWave", "scLike", "scComment", "scFeed",
+    "lyrics", "lastFmBegin", "lastFmFinish"]);
+
+  function post(name, args, async) {
+    const x = new XMLHttpRequest();
+    x.open("POST", "/fm/" + name, async);
+    x.setRequestHeader("X-FM-Token", window.FM_TOKEN);
+    x.setRequestHeader("Content-Type", "application/json");
+    return { x, send: () => x.send(JSON.stringify(args)) };
+  }
+
+  function decode(x) {
+    if (x.status === 404) return undefined; // masaüstünde olmayan fonksiyon
+    if (x.status !== 200) throw new Error("FM " + x.status + ": " + x.responseText);
+    switch (x.getResponseHeader("X-FM-Type")) {
+      case "n": return Number(x.responseText);
+      case "b": return x.responseText === "true";
+      case "v": return undefined;
+      default: return x.responseText;
+    }
+  }
+
+  window.FM = new Proxy({}, {
+    get(_, name) {
+      if (typeof name !== "string") return undefined;
+      return (...args) => {
+        if (ASYNC.has(name)) {
+          const req = args[0];
+          const p = post(name, args, true);
+          p.x.onload = () => window.FMcb && window.FMcb(req, p.x.status === 200 ? p.x.responseText
+            : JSON.stringify({ ok: false, error: "FM " + p.x.status }));
+          p.x.onerror = () => window.FMcb && window.FMcb(req, JSON.stringify({ ok: false, error: "bağlantı yok" }));
+          p.send();
+          return undefined;
+        }
+        const p = post(name, args, false);
+        p.send();
+        return decode(p.x);
+      };
+    },
+  });
+})();
