@@ -56,10 +56,9 @@ then open the APK. The app targets arm64-v8a devices (Android 7+ / minSdk 24).
 
 ### Linux
 
-Not released yet. The build is experimental and is only published after
-the checks in `.github/workflows/build-linux.yml` pass on a real run
-(build, `cargo test`, xvfb smoke start). Until then there is no Linux
-download in Releases.
+Experimental. CI checks passed on 2026-12-13 (build, `cargo test`,
+xvfb smoke start without crash), but audio playback and account
+login were **not** tested on a real Linux desktop. Use at your own risk.
 
 When published, Linux needs the system packages `mpv` and `yt-dlp`:
 

@@ -58,10 +58,10 @@ sonra APK'yı aç. Uygulama arm64-v8a cihazları hedefler (Android 7+, minSdk 24
 
 ### Linux
 
-Henüz yayınlanmadı. Derleme deneyseldir ve yalnızca
-`.github/workflows/build-linux.yml` içindeki kontroller (derleme,
-`cargo test`, xvfb altında başlangıç) gerçek bir koşuda geçince
-yayınlanır. O zamana kadar Releases içinde Linux dosyası yoktur.
+Deneyseldir. 2026-12-13 tarihinde CI kontrolleri geçti (derleme,
+`cargo test`, xvfb altında çökmeden başlangıç) ama ses oynatma ve
+hesap girişi gerçek bir Linux masaüstünde **test edilmedi**. Kendi
+riskinizle kullanın.
 
 Yayınlandığında Linux, sistem paketleri `mpv` ve `yt-dlp` gerektirir:
 
