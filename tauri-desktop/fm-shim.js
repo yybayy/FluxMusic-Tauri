@@ -27,6 +27,15 @@
     }
   }
 
+  // Sunucuya ulaşılamazsa ham İngilizce XMLHttpRequest hatası yerine anlaşılır,
+  // tek satırlık bir mesaj ver. (Uygulama kapalıyken arayüz açık kalırsa olur.)
+  class BağlantıYok extends Error {
+    constructor(ad) {
+      super("uygulama kapal\u0131 veya ba\u011flant\u0131 koptu (" + ad + ")");
+      this.bağlantıyok = true;
+    }
+  }
+
   window.FM = new Proxy({}, {
     get(_, name) {
       if (typeof name !== "string") return undefined;
@@ -40,9 +49,15 @@
           p.send();
           return undefined;
         }
-        const p = post(name, args, false);
-        p.send();
-        return decode(p.x);
+        try {
+          const p = post(name, args, false);
+          p.send();
+          return decode(p.x);
+        } catch (e) {
+          // Sunucu yoksa tarayıcının ürettiği ham mesajı geçirme.
+          if (e && /XMLHttpRequest|Failed to load|NetworkError/i.test(e.message || "")) throw new BağlantıYok(name);
+          throw e;
+        }
       };
     },
   });
