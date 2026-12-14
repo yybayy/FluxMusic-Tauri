@@ -967,8 +967,14 @@ impl MpvPlayer {
         if !crate::net::online() {
             return;
         }
-        let Some(s) = self.app.library.get(id) else {
-            return;
+        // Isıtma dokunma anında gelir; parça henüz kitaplığa yazılmamış olabilir
+        // (ör. ana sayfa önerisi). O hâlde kimlikten minimal kayıtla çözümü başlat.
+        let s = match self.app.library.get(id) {
+            Some(s) => s,
+            None => {
+                let vid = id.trim_start_matches("yt:").to_string();
+                Song::new(id.to_string(), String::new(), String::new(), 0, crate::thumbs::video_thumb(&vid))
+            }
         };
         if s.offline() {
             return;
