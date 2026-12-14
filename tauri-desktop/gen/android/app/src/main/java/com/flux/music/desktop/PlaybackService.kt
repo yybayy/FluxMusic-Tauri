@@ -249,12 +249,16 @@ class PlaybackService : MediaSessionService() {
         expectedDurMs = r.durMs
         Log.d(TAG, "FLUX player hazır: ${r.title} — ${r.artist} (beklenen süre ${r.durMs} ms)")
         val headers = headersFor(r.url)
-        val ds = DefaultHttpDataSource.Factory()
+        // OkHttp veri kaynağı: ExoPlayer'ın dahili HttpURLConnection isteği bazı
+        // adreslerde 403 veriyordu; OkHttp ile aynı adresler indirilebiliyor.
+        val okClient = okhttp3.OkHttpClient.Builder()
+            .connectTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+        val ds = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(okClient)
             .setUserAgent(headers["User-Agent"] ?: UA)
             .setDefaultRequestProperties(headers)
-            .setConnectTimeoutMs(20000)
-            .setReadTimeoutMs(30000)
-            .setAllowCrossProtocolRedirects(true)
         val meta = MediaMetadata.Builder()
             .setTitle(r.title)
             .setArtist(r.artist)

@@ -905,7 +905,7 @@ impl MpvPlayer {
             .map(|s| s.duration_sec * 1000)
             .unwrap_or(0);
         self.dur_ms.store(dur, Ordering::SeqCst);
-        self.app.library.mark_played(&id);
+        self.app.library.mark_played_nowrite(&id);
         self.kick_suggestions();
         self.save();
         let me = self.clone();
@@ -964,6 +964,22 @@ impl MpvPlayer {
 
     /// Verilen şarkının akış adresini hemen çöz (dokunma başlarken ısıtma).
     pub fn warm(self: &Arc<Self>, id: &str) {
+        // Sıraya ekleme çağrısından önce gelen ısıtma: kaydedilen sıradaki
+        // bir sonraki parçaları da çöz ki "sonraki" geçişi anında olsun.
+        {
+            let g = self.inner.lock().unwrap();
+            if let Some(pos) = g.items.iter().position(|x| x == id) {
+                let ahead: Vec<String> = g.items.iter().skip(pos + 1).take(2).cloned().collect();
+                drop(g);
+                for nxt in ahead {
+                    self.warm_one(&nxt);
+                }
+            }
+        }
+        self.warm_one(id);
+    }
+
+    fn warm_one(self: &Arc<Self>, id: &str) {
         if !crate::net::online() {
             return;
         }
