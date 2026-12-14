@@ -605,8 +605,10 @@
     transform: translateY(105%);
     transition: transform 0.26s cubic-bezier(0.22, 0.8, 0.3, 1);
     box-shadow: 0 -18px 44px -22px rgba(0, 0, 0, 0.95);
+    /* Kapalıyken ekran dışında: dokunmayı yutmasın (mini çalar/alt menü tıklanabilir kalsın). */
+    pointer-events: none;
   }
-  body.sheet-open .psheet { transform: translateY(0); }
+  body.sheet-open .psheet { transform: translateY(0); pointer-events: auto; }
   .pgrab { position: sticky; top: 0; display: grid; place-items: center; height: 1.6rem; background: #141418; z-index: 1; }
   .pgrab::before { content: ""; width: 2.6rem; height: 0.28rem; border-radius: 999px; background: #3a3a44; }
   .psheet .panel { background: transparent; }

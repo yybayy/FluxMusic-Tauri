@@ -3056,7 +3056,7 @@ html:not(.desktop) {
    görünür olur, sabit sayfalar klavyenin arkasına gizlenmez. */
 html:not(.desktop) body { padding-bottom: var(--kb); }
 html:not(.desktop) .over,
-html:not(.desktop) .sheet { bottom: var(--kb); }
+html:not(.desktop) .sheet { bottom: calc(var(--chrome, 0px) + var(--kb, 0px)); }
 html:not(.desktop) .scrim { bottom: var(--kb); }
 html:not(.desktop) .menu { bottom: var(--kb); }
 

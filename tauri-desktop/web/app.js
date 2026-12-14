@@ -4165,7 +4165,7 @@
 
   renderPrefs();
   renderAccount();
-  try { poll(); } catch (e) { showErr(e.message + " (ilk yükleme)"); }
+  try { poll(); } catch (e) { if (!e.bağlantıyok) showErr(e.message + " (ilk yükleme)"); }
   let pollTimer = 0;
   function schedulePoll() {
     clearTimeout(pollTimer);
@@ -4174,7 +4174,8 @@
     if (document.hidden) return;
     const delay = S.playing ? 500 : 2000;
     pollTimer = setTimeout(() => {
-      try { poll(); } catch (e) { showErr(e.message); }
+      // Sunucu uykuda/kapalıysa kırmızı şerit çıkarma; sonraki turda sessizce dene.
+      try { poll(); } catch (e) { if (!e.bağlantıyok) showErr(e.message); }
       schedulePoll();
     }, delay);
   }
@@ -4182,7 +4183,7 @@
     $("#mini").dataset.pageHidden = String(document.hidden);
     if (document.hidden) { clearTimeout(pollTimer); return; }
     clearTimeout(pollTimer);
-    try { poll(); } catch (e) { showErr(e.message); }
+    try { poll(); } catch (e) { if (!e.bağlantıyok) showErr(e.message); }
     schedulePoll();
   });
   schedulePoll();
