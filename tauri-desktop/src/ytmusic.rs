@@ -2068,7 +2068,29 @@ pub async fn import_link(url: &str) -> Result<Value, String> {
 /// Çalınacak ses akış adresi (yt-dlp). Sonuç kısa süreliğine önbelleğe alınır:
 /// aynı parçaya dönüş ve sıradaki parça önceden çözüldüğünde (prefetch) yt-dlp
 /// yeniden çalışmaz, geçiş anında olur.
+/// Aynı parçaya eşzamanlı çözümlemeleri tek uçuşta birleştir: ısınma (warm)
+/// ile tıklama çözümü çakışırsa ikinci istek önbellek sonucunu bekler,
+/// visitorData/sayfa + player + yoklama iki kez gitmez.
+fn flight_lock(key: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    static MAP: OnceLock<Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let m = MAP.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut g = m.lock().unwrap();
+    if g.len() > 512 {
+        g.clear();
+    }
+    g.entry(key.to_string())
+        .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
 pub async fn audio_url(video_id: &str, high: bool) -> Result<String, String> {
+    let key = format!("{video_id}|{high}");
+    let lock = flight_lock(&key);
+    let _g = lock.lock().await;
+    audio_url_inner(video_id, high).await
+}
+
+async fn audio_url_inner(video_id: &str, high: bool) -> Result<String, String> {
     #[cfg(target_os = "android")]
     {
         let _ = high;
@@ -2118,6 +2140,39 @@ pub fn forget_audio(video_id: &str) {
 const VISIONOS_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 const YT_PLAYER_KEY: &str = "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w";
 
+/// visitorData önbelleği: değer ziyaretçiye bağlıdır, videoya değil; sayfa
+/// istemi (~300-600 ms) parça başına yeniden yapılmaz. 10 dk TTL; VISIONOS
+/// reddederse bir kez taze değerle yeniden denenir (aşağıda).
+fn vd_cache() -> &'static Mutex<Option<(String, Instant)>> {
+    static C: OnceLock<Mutex<Option<(String, Instant)>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(None))
+}
+
+fn vd_cached() -> Option<String> {
+    let g = vd_cache().lock().unwrap();
+    match &*g {
+        Some((vd, at)) if at.elapsed() < Duration::from_secs(600) => Some(vd.clone()),
+        _ => None,
+    }
+}
+
+fn vd_store(vd: &str) {
+    *vd_cache().lock().unwrap() = Some((vd.to_string(), Instant::now()));
+}
+
+fn vd_clear() {
+    *vd_cache().lock().unwrap() = None;
+}
+
+/// Açılışta arka planda bir kez sayfadan visitorData al; ilk tıklama bunu beklemez.
+pub async fn prewarm_visitor_data() {
+    if vd_cached().is_none() {
+        if let Some(vd) = fetch_visitor_data("dQw4w9WgXcQ").await {
+            vd_store(&vd);
+        }
+    }
+}
+
 /// Sayfadan taze `visitorData` al (VISIONOS bot duvarına takılmasın diye).
 /// Çerez kullanılmaz; PC'de 12.2026'da doğrulandı.
 async fn fetch_visitor_data(video_id: &str) -> Option<String> {
@@ -2142,9 +2197,35 @@ async fn fetch_visitor_data(video_id: &str) -> Option<String> {
 /// (yt-dlp'nin düşük kalite seçimine yakın). Adres Range ile yoklanır;
 /// 206/200 değilse reddedilir (kota 403'ü erken yakala).
 async fn visionos_audio_url(video_id: &str, high: bool) -> Result<String, String> {
-    let vd = fetch_visitor_data(video_id)
-        .await
-        .ok_or_else(|| "visitorData alınamadı".to_string())?;
+    match visionos_audio_url_once(video_id, high, false).await {
+        Ok(u) => Ok(u),
+        Err(e) => {
+            // Önbellekteki visitorData bayatlamış olabilir: bir kez taze sayfayla dene.
+            vd_clear();
+            visionos_audio_url_once(video_id, high, true).await.map_err(|_| e)
+        }
+    }
+}
+
+async fn visionos_audio_url_once(video_id: &str, high: bool, fresh: bool) -> Result<String, String> {
+    let vd = if fresh {
+        let v = fetch_visitor_data(video_id)
+            .await
+            .ok_or_else(|| "visitorData alınamadı".to_string())?;
+        vd_store(&v);
+        v
+    } else {
+        match vd_cached() {
+            Some(v) => v,
+            None => {
+                let v = fetch_visitor_data(video_id)
+                    .await
+                    .ok_or_else(|| "visitorData alınamadı".to_string())?;
+                vd_store(&v);
+                v
+            }
+        }
+    };
     let body = json!({
         "context": {"client": {
             "clientName": "VISIONOS",
@@ -2219,7 +2300,7 @@ async fn visionos_audio_url(video_id: &str, high: bool) -> Result<String, String
         Duration::from_secs(10),
         net::client()
             .get(&u)
-            .header("Range", "bytes=0-1048575")
+            .header("Range", "bytes=0-0")
             .header("User-Agent", VISIONOS_UA)
             .send(),
     )

@@ -350,14 +350,19 @@ impl Library {
     }
 
     pub fn mark_played(&self, id: &str) {
-        {
-            let mut songs = self.songs.lock().unwrap();
-            if let Some(s) = songs.get_mut(id) {
-                s.played_at = now_ms();
-                s.plays += 1;
-            }
-        }
+        self.mark_played_nowrite(id);
         self.changed();
+    }
+
+    /// Sadece bellek içi sayaçları artır; kitaplığı diske yazma.
+    /// Çalma yolunda gecikme yapmasın diye `load()` bunu kullanır; kalıcı
+    /// yazma sonraki `changed()` çağrısında (iliştirme/sıra değişimi) topluca olur.
+    pub fn mark_played_nowrite(&self, id: &str) {
+        let mut songs = self.songs.lock().unwrap();
+        if let Some(s) = songs.get_mut(id) {
+            s.played_at = now_ms();
+            s.plays += 1;
+        }
     }
 
     pub fn delete_download(&self, id: &str) {

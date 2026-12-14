@@ -313,12 +313,18 @@ async fn resolve_client_id() -> Result<String, String> {
     Err("SoundCloud client_id bulunamadı".into())
 }
 
-async fn client_id(app: &App) -> Result<String, String> {
+pub async fn client_id(app: &App) -> Result<String, String> {
     if let Some(c) = app.sc.client_id.lock().unwrap().clone() {
+        return Ok(c);
+    }
+    // Kalıcı kayıt varsa anasayfa + büyük JS betiği indirilmez (ilk SC tıklamasında ~1 sn kazanç).
+    if let Some(c) = app.sc_store.get("client_id").filter(|s| s.len() == 32) {
+        *app.sc.client_id.lock().unwrap() = Some(c.clone());
         return Ok(c);
     }
     let c = resolve_client_id().await?;
     *app.sc.client_id.lock().unwrap() = Some(c.clone());
+    app.sc_store.put("client_id", Some(&c));
     Ok(c)
 }
 
@@ -1501,7 +1507,26 @@ pub fn forget_stream(sc_id: &str) {
 /// tam HLS akışına düşer — eski sürümün (Kotlin Sc.stream) ülke/DRM engelini aşan davranışı;
 /// yalnızca abr_* uyarlamalı ana listeler ve önizlemeler dışlanır. Hiç tam akış yoksa hata →
 /// çağıran YouTube yedeğine düşer (Kotlin Sc.Limited davranışının Rust karşılığı).
+/// Aynı parçaya eşzamanlı stream() çağrılarını tek uçuşta birleştir.
+fn stream_flight_lock(key: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
+    static MAP: OnceLock<Mutex<HashMap<String, std::sync::Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    let m = MAP.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut g = m.lock().unwrap();
+    if g.len() > 512 {
+        g.clear();
+    }
+    g.entry(key.to_string())
+        .or_insert_with(|| std::sync::Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
+}
+
 pub async fn stream(app: &App, sc_id: &str) -> Result<ScStream, String> {
+    let lock = stream_flight_lock(sc_id);
+    let _g = lock.lock().await;
+    stream_inner(app, sc_id).await
+}
+
+async fn stream_inner(app: &App, sc_id: &str) -> Result<ScStream, String> {
     if let Some(st) = cache_get(sc_id) {
         return Ok(st);
     }

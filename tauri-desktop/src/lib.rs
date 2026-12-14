@@ -354,6 +354,10 @@ fn app() {
             ytmusic::restore(&a).await;
         });
     }
+    // İlk tıklamadan önce bir kez visitorData al (arka planda, tıklamayı bekletmez).
+    spawn(async {
+        crate::ytmusic::prewarm_visitor_data().await;
+    });
     spawn(async {
         net::probe_loop().await;
     });
