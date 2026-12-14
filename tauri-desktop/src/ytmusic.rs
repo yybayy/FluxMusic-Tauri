@@ -837,6 +837,29 @@ fn card(it: &Value, artists: bool) -> Option<Value> {
     Some(json!({"kind":"list","list":list,"title":title,"artist":sub,"thumb":thumb}))
 }
 
+fn header_all_id(head_node: Option<&Value>) -> Option<String> {
+    // musicCarouselShelfBasicHeaderRenderer.moreContentButton.browseEndpoint:
+    // browseId (VL…/MPAD…/U …) ya da watchEndpoint.watchPlaylistEndpoint.playlistId (RD…)
+    let btn = first(head_node?, "moreContentButton")?;
+    let be = first(&btn, "browseEndpoint");
+    if let Some(b) = &be {
+        if let Some(pid) = b.get("browseId").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+            // Sadece gerçek liste/sayfa kimlikleri: VL/MPLA/MPRE/RD ya da UC sanatçı.
+            // FEmusic_* bölümleri liste sayfası değildir (gövde koleksiyonu yok).
+            let ok = pid.starts_with("VL") || pid.starts_with("MPRE") || pid.starts_with("RD") || pid.starts_with("UC") || (pid.starts_with("MP") && pid.len() > 4);
+            if ok { return Some(pid.to_string()); }
+            return None;
+        }
+    }
+    let we = first(&btn, "watchEndpoint");
+    if let Some(w) = &we {
+        if let Some(pid) = w.get("playlistId").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
+            return Some(pid.to_string());
+        }
+    }
+    None
+}
+
 // ---- içerik uç noktaları ----
 
 pub async fn playlist_page(
@@ -1071,6 +1094,60 @@ pub async fn similar(app: &App, video_id: &str) -> Result<Value, String> {
     open_list(app, &format!("RDAMVM{video_id}")).await
 }
 
+/// Ana sayfa rafından "Diğer": gerçek hedefi aç (UC → sanatçı, diğerleri → browse sayfası).
+pub async fn open_section(app: &App, id: &str) -> Result<Value, String> {
+    if id.starts_with("UC") && !id.starts_with("UC.") {
+        let a = artist(app, id).await?;
+        let mut out = Map::new();
+        out.insert("name".into(), a.get("name").cloned().unwrap_or(Value::String("sanatçı".into())));
+        out.insert("songs".into(), a.get("songs").cloned().unwrap_or(json!([])));
+        return Ok(Value::Object(out));
+    }
+    // browse sayfası: musicShelfRenderer / musicCarouselShelfRenderer içindeki tüm şarkı+kartlar
+    let mut r = post(app, "browse", json!({"browseId": id}), "", app.account.logged_in()).await?;
+    let mut songs: Vec<Song> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut pages = 0;
+    loop {
+        for sh in all(&r, "musicShelfRenderer") {
+            for c in sh.get("contents").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+                if let Some(li) = c.get("musicResponsiveListItemRenderer") {
+                    if let Some(s) = song_of(li) {
+                        if seen.insert(s.id.clone()) { songs.push(s); }
+                    }
+                }
+            }
+        }
+        for sh in all(&r, "musicCarouselShelfRenderer") {
+            for c in sh.get("contents").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+                if let Some(li) = c.get("musicResponsiveListItemRenderer") {
+                    if let Some(s) = song_of(li) {
+                        if seen.insert(s.id.clone()) { songs.push(s); }
+                    }
+                }
+            }
+        }
+        if songs.len() >= 500 { break; }
+        let token = first(&r, "nextContinuationData")
+            .and_then(|c| c.get("continuation").and_then(|x| x.as_str()).map(|s| s.to_string()))
+            .filter(|s| !s.is_empty())
+            .or_else(|| first(&r, "continuationCommand").and_then(|c| c.get("token").and_then(|x| x.as_str()).map(|s| s.to_string())))
+            .filter(|s| !s.is_empty());
+        match token {
+            Some(t) if pages < 10 => {
+                pages += 1;
+                r = post(app, "browse", json!({"continuation": t}), &format!("&ctoken={t}&continuation={t}&type=next"), app.account.logged_in()).await?;
+            }
+            _ => break,
+        }
+    }
+    if songs.is_empty() {
+        return Err("bölüm açılamadı ya da boş".into());
+    }
+    let arr: Vec<Value> = songs.iter().map(|s| s.ui_json()).collect();
+    Ok(json!({"name": id, "songs": arr}))
+}
+
 /// Ana sayfa. (Kotlin home)
 pub async fn home(app: &App, params: Option<&str>) -> Result<Value, String> {
     let mut out = Vec::new();
@@ -1130,13 +1207,18 @@ pub async fn home(app: &App, params: Option<&str>) -> Result<Value, String> {
                 }
             }
             if !items.is_empty() {
-                out.push(json!({
+                let all = header_all_id(head.as_ref());
+                let mut obj = json!({
                     "title": title,
                     "strap": text(head.as_ref().and_then(|h| h.get("strapline"))),
                     "avatar": last_thumb(head.as_ref().and_then(|h| h.get("thumbnail"))),
                     "rows": rows * 2 > items.len(),
                     "items": items,
-                }));
+                });
+                if let Some(a) = all {
+                    obj["all"] = json!(a);
+                }
+                out.push(obj);
             }
         }
         // Ana sayfada bazı bölümler karusel değil, tek sütun liste olarak gelir
@@ -1171,13 +1253,18 @@ pub async fn home(app: &App, params: Option<&str>) -> Result<Value, String> {
                 }
             }
             if !items.is_empty() {
-                out.push(json!({
+                let all = header_all_id(Some(&sh));
+                let mut obj = json!({
                     "title": title,
                     "strap": text(sh.get("subtitle")),
                     "avatar": last_thumb(sh.get("thumbnail")),
                     "rows": rows * 2 > items.len(),
                     "items": items,
-                }));
+                });
+                if let Some(a) = all {
+                    obj["all"] = json!(a);
+                }
+                out.push(obj);
             }
         }
         let token = first(&r, "nextContinuationData")
@@ -1836,18 +1923,147 @@ pub async fn audio_url(video_id: &str, high: bool) -> Result<String, String> {
         return Ok(url);
     }
     #[allow(unreachable_code)]
-    if let Some(u) = cache_get(video_id, high) {
-        return Ok(u);
+    {
+        if let Some(u) = cache_get(video_id, high) {
+            return Ok(u);
+        }
+        let t0 = std::time::Instant::now();
+        // Hızlı yol: Innertube VISIONOS + sayfadan visitorData (Android ile aynı,
+        // PC'de 12.2026'da doğrulandı). yt-dlp başlatma maliyetini atlar.
+        // Başarısız olursa aşağıdaki yt-dlp yoluna düşülür.
+        if let Ok(u) = visionos_audio_url(video_id, high).await {
+            println!(
+                "FLUX çözümleme bitti: {video_id} · {} ms",
+                t0.elapsed().as_millis()
+            );
+            cache_put(video_id, high, &u);
+            return Ok(u);
+        }
+        let url = format!("https://www.youtube.com/watch?v={video_id}");
+        let stream = extract::audio_url(&url, high).await?;
+        cache_put(video_id, high, &stream);
+        Ok(stream)
     }
-    let url = format!("https://www.youtube.com/watch?v={video_id}");
-    let stream = extract::audio_url(&url, high).await?;
-    cache_put(video_id, high, &stream);
-    Ok(stream)
 }
 
 /// Kotlin `Yt.forget(videoId)`: başarısız çalmadan sonra o parçanın önbelleğini temizle.
 pub fn forget_audio(video_id: &str) {
     audio_cache().lock().unwrap().remove(video_id);
+}
+
+const VISIONOS_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+const YT_PLAYER_KEY: &str = "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w";
+
+/// Sayfadan taze `visitorData` al (VISIONOS bot duvarına takılmasın diye).
+/// Çerez kullanılmaz; PC'de 12.2026'da doğrulandı.
+async fn fetch_visitor_data(video_id: &str) -> Option<String> {
+    let url = format!("https://music.youtube.com/watch?v={video_id}");
+    let req = net::client()
+        .get(&url)
+        .header("User-Agent", VISIONOS_UA)
+        .header("Accept-Language", "en-US,en;q=0.9");
+    let html = tokio::time::timeout(Duration::from_secs(15), req.send())
+        .await
+        .ok()?
+        .ok()?
+        .text()
+        .await
+        .ok()?;
+    let re = regex_lite::Regex::new(r#"\"visitorData\"\s*:\s*\"([^\"]+)\""#).ok()?;
+    re.captures(&html).map(|c| c[1].to_string())
+}
+
+/// Innertube VISIONOS istemcisiyle en yüksek bitrate'li ses adresi.
+/// `high` true ise en yüksek bitrate; değilse ~128k altı en küçük yeterli akış
+/// (yt-dlp'nin düşük kalite seçimine yakın). Adres Range ile yoklanır;
+/// 206/200 değilse reddedilir (kota 403'ü erken yakala).
+async fn visionos_audio_url(video_id: &str, high: bool) -> Result<String, String> {
+    let vd = fetch_visitor_data(video_id)
+        .await
+        .ok_or_else(|| "visitorData alınamadı".to_string())?;
+    let body = json!({
+        "context": {"client": {
+            "clientName": "VISIONOS",
+            "clientVersion": "1.02",
+            "deviceMake": "Apple",
+            "deviceModel": "RealityDevice17,1",
+            "userAgent": VISIONOS_UA,
+            "osName": "visionOS",
+            "osVersion": "26.5.23O471",
+            "hl": "en",
+            "gl": "US",
+            "visitorData": vd
+        }},
+        "videoId": video_id,
+        "playbackContext": {"contentPlaybackContext": {"vis": 0, "splay": false}},
+        "racyCheckOk": true,
+        "contentCheckOk": true
+    });
+    let url = format!("https://www.youtube.com/youtubei/v1/player?key={YT_PLAYER_KEY}&prettyPrint=false");
+    let req = net::client()
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .header("User-Agent", VISIONOS_UA)
+        .header("X-YouTube-Client-Name", "101")
+        .header("X-YouTube-Client-Version", "1.02")
+        .header("X-Goog-Visitor-Id", &vd)
+        .header("Origin", "https://www.youtube.com")
+        .header("Referer", "https://www.youtube.com/")
+        .json(&body);
+    let v: Value = tokio::time::timeout(Duration::from_secs(15), req.send())
+        .await
+        .map_err(|_| "VISIONOS zaman aşımı".to_string())?
+        .map_err(|e| format!("VISIONOS hata: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("VISIONOS JSON: {e}"))?;
+    let status = v
+        .get("playabilityStatus")
+        .and_then(|p| p.get("status"))
+        .and_then(|x| x.as_str())
+        .unwrap_or("?");
+    if status != "OK" {
+        return Err(format!("VISIONOS durum: {status}"));
+    }
+    let sd = v
+        .get("streamingData")
+        .ok_or_else(|| "streamingData yok".to_string())?;
+    let mut best: Option<(i64, String)> = None;
+    let mut low: Option<(i64, String)> = None;
+    for key in ["adaptiveFormats", "formats"] {
+        if let Some(arr) = sd.get(key).and_then(|x| x.as_array()) {
+            for f in arr {
+                let mime = f.get("mimeType").and_then(|x| x.as_str()).unwrap_or("");
+                let u = f.get("url").and_then(|x| x.as_str()).unwrap_or("");
+                if !mime.starts_with("audio") || u.is_empty() {
+                    continue;
+                }
+                let br = f.get("bitrate").and_then(|x| x.as_i64()).unwrap_or(0);
+                if best.as_ref().map_or(true, |(b, _)| br > *b) {
+                    best = Some((br, u.to_string()));
+                }
+                if low.as_ref().map_or(true, |(b, _)| br < *b) {
+                    low = Some((br, u.to_string()));
+                }
+            }
+        }
+    }
+    let chosen = if high { best } else { low };
+    let u = chosen.map(|(_, s)| s).ok_or_else(|| "ses formatı yok".to_string())?;
+    // Kota 403'ünü erken yakala: adres gerçekten iniyor mu?
+    let code = tokio::time::timeout(
+        Duration::from_secs(10),
+        net::client()
+            .get(&u)
+            .header("Range", "bytes=0-1048575")
+            .header("User-Agent", VISIONOS_UA)
+            .send(),
+    )
+    .await;
+    match code {
+        Ok(Ok(r)) if r.status().as_u16() == 206 || r.status().as_u16() == 200 => Ok(u),
+        _ => Err("VISIONOS adres yoklaması başarısız".to_string()),
+    }
 }
 
 struct CachedStream {

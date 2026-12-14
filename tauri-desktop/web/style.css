@@ -3146,3 +3146,83 @@ html:not(.desktop) .me .art::after {
   color: var(--text-2);
 }
 html:not(.desktop) .bnav > button { font-size: 0.7rem; }
+
+/* Masaüstü raf başlığındaki ▶ Çal hapı (YT web'deki Play all) */
+html.desktop[data-mode="yt"] #home .hs-play {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.5rem 1.1rem;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 600 0.85rem/1 var(--sans);
+  border: 1px solid transparent;
+  transition: filter 140ms ease, transform 120ms ease;
+}
+html.desktop[data-mode="yt"] #home .hs-play:hover { filter: brightness(1.12); }
+html.desktop[data-mode="yt"] #home .hs-play:active { transform: scale(0.95); }
+
+/* ==========================================================================
+   Masaüstü YT Music ana sayfası (Aşama 3): gerçek music.youtube.com home
+   düzeni — yoğun raflar, 4 satırlı şarkı rafları, tip-bazlı kart boyutu.
+   Yalnız `html.desktop` altında; mobil (.card/.row/hscroll) etkilenmez.
+   Genel masaüstü kurallarından SONRA geldiği için onları ezer (aynı özgüllük).
+   ========================================================================== */
+html.desktop[data-mode="yt"] #home {
+  /* Raf aralığı ve kart genişliği (YT'deki ~224px hücre; viewport'a göre ölçek) */
+  --hs-gap: 1.5rem;
+  --hs-card: clamp(10.5rem, 13.5vw, 14rem);
+}
+html.desktop[data-mode="yt"] #home .hscroll {
+  gap: var(--hs-gap);
+  padding-left: 2.5rem;
+  padding-right: 2.5rem;
+  scroll-padding: 0 2.5rem;
+  scroll-snap-type: x proximity;
+}
+html.desktop[data-mode="yt"] #home .hs-cards { grid-auto-columns: var(--hs-card); }
+html.desktop[data-mode="yt"] #home .card .nm {
+  font: 500 0.95rem/1.35 var(--sans);
+  letter-spacing: 0;
+  margin-top: 0.6rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow: hidden;
+}
+html.desktop[data-mode="yt"] #home .card .ar {
+  font: 400 0.85rem/1.35 var(--sans);
+  margin-top: 0.12rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow: hidden;
+}
+html.desktop[data-mode="yt"] #home .card .art { border-radius: 10px; }
+html.desktop[data-mode="yt"] #home .card.is-artist { text-align: center; }
+html.desktop[data-mode="yt"] #home .card.is-artist .nm,
+html.desktop[data-mode="yt"] #home .card.is-artist .ar { text-align: center; }
+html.desktop[data-mode="yt"] #home .card.is-artist .art { margin-left: auto; margin-right: auto; }
+/* 4 satırlı şarkı rafları: geniş kolonlar, yatay kaydırma rafa özel */
+html.desktop[data-mode="yt"] #home .hs-rows {
+  grid-auto-columns: minmax(22rem, 32%);
+  gap: 0 1.5rem;
+}
+html.desktop[data-mode="yt"] #home .hs-rows .row {
+  min-height: 3.6rem;
+  padding: 0.35rem 0.5rem;
+}
+html.desktop[data-mode="yt"] #home .hs-rows .row .art {
+  width: 3rem;
+  height: 3rem;
+  border-radius: 4px;
+}
+html.desktop[data-mode="yt"] #home .hs-rows .row .nm { font: 500 0.92rem/1.3 var(--sans); }
+html.desktop[data-mode="yt"] #home .hs-rows .row .ar { font: 400 0.8rem/1.3 var(--sans); }
+/* Raf başlığı: üstte küçük künye (strap), altında büyük başlık */
+html.desktop[data-mode="yt"] #home .hs-head { margin: 2.2rem 2.5rem 0.9rem; }
+html.desktop[data-mode="yt"] #home .hs-all { margin-top: 1.6rem; }

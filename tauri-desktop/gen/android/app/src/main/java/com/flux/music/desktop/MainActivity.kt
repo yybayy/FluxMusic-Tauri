@@ -10,6 +10,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.WebView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.core.app.ActivityCompat
 import androidx.core.view.ViewCompat
@@ -47,6 +48,31 @@ class MainActivity : TauriActivity() {
       ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
     webView = findWebView(window.decorView)
+    // Geri tuşu: önce web katmanı açık pencereyi kapatsın. Web katmanı işi
+    // yapmadıysa (false) varsayılan davranış sürsün (uygulama kapanır).
+    // JS cevabı gelmezse yine de uygulamayı kapatma; pencere kapanması
+    // (player/sheet) gerçekleşmişse uygulama açık kalmalı. Bu yüzden
+    // yalnızca açıkça "false" cevabı gelirse kapat, zaman aşımında kapatma.
+    onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+      override fun handleOnBackPressed() {
+        // onCreate'teki erken arama WebView'i bulamayabilir; basıldığı anda yeniden ara.
+        val w = webView ?: findWebView(window.decorView)
+        if (w == null) { finish(); return }
+        webView = w
+        val answered = java.util.concurrent.atomic.AtomicBoolean(false)
+        w.post {
+          w.evaluateJavascript("window.onBack && window.onBack() === true") { r ->
+            answered.set(true)
+            if (r != "true") finish()
+          }
+        }
+        // JS yanıt vermezse (örn. sayfa yükleniyor) uygulamayı zorla kapatma:
+        // zaman aşımında hiçbir şey yapma, uygulama açık kalsın.
+        handler.postDelayed({
+          if (!answered.get()) { /* cevapsız: uygulama açık kalır */ }
+        }, 800)
+      }
+    })
     // Kenardan kenara çizim yüzünden sistem çubuklarının yüksekliği arayüze CSS
     // değişkeni olarak verilir: alt menü ve çalar çubuğu çakışmaz.
     ViewCompat.setOnApplyWindowInsetsListener(window.decorView) { _, insets ->

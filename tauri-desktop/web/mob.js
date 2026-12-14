@@ -77,25 +77,37 @@
     } catch (e) { /* gözlemci yoksa tek seferlik yeter */ }
   }
 
-  /* ---- dokunma anında ısıtma: 90 ms bekle, kaydırınca iptal ---- */
+  /* ---- dokunma anında ısıtma: hemen başla, kaydırınca iptal etme (çözüm sürsün) ---- */
   var wT = 0, wId = null, wx = 0, wy = 0;
   function warm(id) {
     if (!id || !window.FM) return;
     try { window.FM.warm(id); } catch (e) { /* masaüstünde yok */ }
   }
   document.addEventListener("pointerdown", function (e) {
-    var row = e.target.closest("[data-sid]");
+    var row = e.target.closest("[data-sid],[data-h],[data-k]");
     if (!row) return;
     wId = row.getAttribute("data-sid");
+    if (!wId) {
+      var items = window.__homeItems;
+      var h = row.getAttribute("data-h");
+      if (items && h != null && items[Number(h)]) wId = items[Number(h)].id;
+    }
     wx = e.clientX; wy = e.clientY;
     clearTimeout(wT);
-    wT = setTimeout(function () { warm(wId); }, 90);
+    if (wId) warm(wId);
   }, { passive: true });
   document.addEventListener("pointermove", function (e) {
     if (!wT) return;
     if (Math.hypot(e.clientX - wx, e.clientY - wy) > 8) { clearTimeout(wT); wT = 0; }
   }, { passive: true });
   document.addEventListener("pointerup", function () { clearTimeout(wT); wT = 0; }, { passive: true });
+  /* Masaüstünde üzerine gelince ısıt: tıklamadan önce çözüm bitsin. */
+  document.addEventListener("mouseover", function (e) {
+    if (e.pointerType === "touch") return;
+    var row = e.target.closest("[data-sid]");
+    if (!row) return;
+    warm(row.getAttribute("data-sid"));
+  }, { passive: true });
 
   /* ---- kaynak geçişi: boş alanda yatay kaydırma (yön kilidi) ---- */
   var gx = 0, gy = 0, gT = 0, gLock = null, gOn = false;

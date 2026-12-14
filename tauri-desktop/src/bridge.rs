@@ -665,6 +665,8 @@ impl Bridge {
                     crate::sc::open_list(app, id.trim_start_matches("sc:")).await
                 } else if id.starts_with("MPRE") {
                     crate::ytmusic::album(app, &id).await
+                } else if id.starts_with("UC") || id.starts_with("VL") || id.starts_with("RD") {
+                    crate::ytmusic::open_section(app, &id).await
                 } else {
                     match crate::ytmusic::open_list(app, &id).await {
                         Ok(v) => Ok(v),

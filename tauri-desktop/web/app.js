@@ -24,6 +24,11 @@
   // Teşhis: Kotlin "başladı / hazır" ve dokunuş sayısını görsün (arayüz açılmazsa teşhis penceresi).
   try { if (FM.boot) FM.boot("start"); } catch (e) { /* yok */ }
   document.addEventListener("pointerdown", () => { try { if (FM.touch) FM.touch(); } catch (e) { /* yok */ } }, true);
+  /* Masaüstü: üzerine gelince akış adresini ısıt (tıklamadan önce çözüm bitsin). */
+  if (DESKTOP) document.addEventListener("mouseover", (e) => {
+    const row = e.target.closest("[data-sid]");
+    if (row) { try { FM.warm(row.dataset.sid); } catch (err) { /* yok */ } }
+  }, { passive: true });
 
   // --- JS hatası: ekranda kırmızı şerit + OLAYLAR'a kayıt (telefonda hata ayıklamak için) ---------
   function showErr(msg) {
@@ -579,8 +584,8 @@
   window.onBack = () => {
     if ($(".modal:not(.a-out)")) { closeModal($(".modal:not(.a-out)")); return true; }
     if ($(".scrim:not(.a-out)")) { closeMenu(); return true; }
-    if (!$("#sheet").hidden) { closeSheet(); return true; }
     if (playerOpen) { closePlayer(); return true; }
+    if (!$("#sheet").hidden) { closeSheet(); return true; }
     if (settingsOpen && setPage) { showSetMenu(true); return true; }
     if (settingsOpen) { closeSettings(); return true; }
     if (tab !== "home") { go("home"); return true; }
@@ -1311,6 +1316,7 @@
   const homes = { yt: J(store.get("fm.home"), null), sc: J(store.get("fm.home.sc"), null) };
   let homeBusy = false;
   let homeItems = [];
+  window.__homeItems = homeItems;
   let homeSecs = [];
 
   /** YT Music ana sayfası (girişliyse sana özel). 20 dk'da bir tazelenir. */
@@ -1407,7 +1413,7 @@
     const secs = [];
     if (!yt.length && top.length) secs.push({ title: "Hızlı seçim", strap: "en çok dinlediklerin", style: DESKTOP ? "cards" : "grid", items: mine(top), src: DEV_UP });
     yt.forEach((sec, i) => secs.push({
-      title: sec.title, strap: sec.strap, avatar: sec.avatar,
+      title: sec.title, strap: sec.strap, avatar: sec.avatar, all: sec.all,
       style: sec.rows ? "rows" : (i === 0 && sec.items.length >= 6 && !DESKTOP && MODE !== "sc" ? "grid" : "cards"),
       items: sec.items.map((x) => (x.kind === "song" ? known(x) : x)), src: SRC,
     }));
@@ -1429,6 +1435,7 @@
     $$(".hscroll", el).forEach((h) => { keep[h.dataset.sec] = h.scrollLeft; });
 
     homeItems = [];
+    window.__homeItems = homeItems;
     if (!secs.length) {
       el.innerHTML = '<div class="panel home-empty"><div class="panel-head"><h2>HOŞ GELDİN</h2></div>' +
         '<p class="panel-desc">Henüz dinlediğin bir şey yok. YouTube Music hesabınla giriş yaparsan sana özel ana sayfa ve listelerin gelir; ' +
@@ -1447,9 +1454,9 @@
     homeSecs = secs;
     el.innerHTML = moodRow + secs.map((sec, si) => {
       const key = sec.src + ":" + sec.title;
-      // YT Music mobilde bölüm başlığının sağında "Play all" hapı durur.
+      // Masaüstü YT: bölüm başlığında ▶ Çal (music.youtube.com'da da var).
       const secSongs = sec.items.filter((x) => x.kind === "song" || !x.kind);
-      const playAll = MODE === "yt" && !DESKTOP && secSongs.length > 2
+      const playAll = MODE === "yt" && secSongs.length > 2
         ? '<button type="button" class="hs-play" data-playall="' + si + '">▶ Çal</button>' : "";
       const cells = sec.items.map((it) => {
         const h = homeItems.push(it) - 1;
@@ -1470,7 +1477,7 @@
           '<button type="button" class="hs-arrow" data-dir="-1">‹</button><button type="button" class="hs-arrow" data-dir="1">›</button></div>' : "") +
         playAll +
         '<span class="src">' + sec.src + "</span></div>" +
-        '<div class="hscroll hs-' + sec.style + '" data-sec="' + esc(key) + '">' + cells + "</div></section>";
+        '<div class="hscroll hs-' + sec.style + '" data-sec="' + esc(key) + '" data-all="' + esc(sec.all || "") + '">' + cells + "</div></section>";
     }).join("");
     $$(".hscroll", el).forEach((h) => { if (keep[h.dataset.sec]) h.scrollLeft = keep[h.dataset.sec]; });
   }
@@ -3937,7 +3944,9 @@
       openPlaylist(b.dataset.pl);
       renderSideLists();
     });
-    // Ana sayfa: ‹ › kaydır, "Diğer" hepsini aç / kapat
+    // Ana sayfa: ‹ › kaydır; "Diğer" rafın gerçek listesini yeni sayfada açar
+    // (music.youtube.com home'daki "Tümünü gör" gibi; masaüstü YT home'da is-all
+    // yerine gerçek liste sayfası). Liste kimliği olmayan raf eski davranışı korur.
     document.addEventListener("click", (e) => {
       const ar = e.target.closest(".hs-arrow");
       const mo = e.target.closest(".hs-more");
@@ -3945,7 +3954,11 @@
       e.stopPropagation();
       const sec = e.target.closest(".hs");
       const hs = $(".hscroll", sec);
-      if (mo) { sec.classList.toggle("is-all"); mo.textContent = sec.classList.contains("is-all") ? "Daralt" : "Diğer"; return; }
+      if (mo) {
+        const all = hs && hs.dataset.all;
+        if (DESKTOP && MODE === "yt" && all) { openYtList(all, sec.querySelector("h2")?.textContent || "Liste"); return; }
+        sec.classList.toggle("is-all"); mo.textContent = sec.classList.contains("is-all") ? "Daralt" : "Diğer"; return;
+      }
       hs.scrollBy({ left: Number(ar.dataset.dir) * hs.clientWidth * 0.9, behavior: "smooth" });
     }, true);
     // Alt çalar çubuğu
