@@ -33,7 +33,10 @@ impl Prefs {
             "lyricsProviders",
             "[{\"id\":\"better\",\"enabled\":true},{\"id\":\"unison\",\"enabled\":true},{\"id\":\"lrclib\",\"enabled\":true},{\"id\":\"youtube\",\"enabled\":true}]",
         );
-        defaults.insert("lastFmEnabled", "false");
+        defaults.insert("smartShuffle", "true");
+        defaults.insert("normalize", "off");
+        defaults.insert("crossfadeSecs", "0");
+        defaults.insert("gapless", "true");
         Prefs { store, defaults }
     }
 

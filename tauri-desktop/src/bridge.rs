@@ -138,6 +138,10 @@ impl Bridge {
                 | "pickDlDir"
                 | "pickLocalDir"
                 | "scTrack"
+                | "scResolve"
+                | "listenStats"
+                | "playHistory"
+                | "clearHistory"
                 | "scListCard"
                 | "scMore"
                 | "scLibrary"
@@ -148,8 +152,6 @@ impl Bridge {
                 | "scComment"
                 | "scFeed"
                 | "lyrics"
-                | "lastFmBegin"
-                | "lastFmFinish"
         )
     }
 
@@ -383,12 +385,19 @@ impl Bridge {
                     .collect();
                 auto_download(app, &ids);
                 let add = ids.clone();
+                let mut added: Vec<String> = Vec::new();
                 lib.edit_playlist(&s(0), |p| {
-                    p.songs.extend(add.iter().cloned());
+                    // Aynı şarkı iki kez eklenmesin (Yinelenen kayıt olmasın).
+                    for id in add.iter() {
+                        if !p.songs.contains(id) {
+                            p.songs.push(id.clone());
+                            added.push(id.clone());
+                        }
+                    }
                     true
                 });
-                crate::remote::added(app, &s(0), &ids);
-                num(ids.len() as i64)
+                crate::remote::added(app, &s(0), &added);
+                num(added.len() as i64)
             }
             "plRemove" => {
                 let idx = n(1) as usize;
@@ -517,22 +526,20 @@ impl Bridge {
             // ayarlar
             "prefs" => text(app.prefs.json().to_string()),
             "setPref" => {
-                app.prefs.set(&s(0), &s(1));
-                void()
-            }
-            "lastFmStatus" => text(crate::lastfm::status(app).to_string()),
-            "lastFmDisconnect" => {
-                crate::lastfm::disconnect(app);
-                void()
-            }
-            "lastFmOpenAuth" => {
-                let url = s(0);
-                if !url.starts_with("https://www.last.fm/api/auth/") {
-                    return Err(());
+                let k = s(0);
+                let v = s(1);
+                app.prefs.set(&k, &v);
+                if k == "normalize" || k == "gapless" || k == "crossfadeSecs" {
+                    player.apply_audio_prefs();
                 }
-                crate::spawn(async move {
-                    crate::desktop::open_url(&url).await;
-                });
+                void()
+            }
+            "setAb" => {
+                player.set_ab(&s(0), l(1));
+                void()
+            }
+            "applyAudioPrefs" => {
+                player.apply_audio_prefs();
                 void()
             }
 
@@ -767,6 +774,16 @@ impl Bridge {
                 let id = ostr(a, 1);
                 crate::sc::track(app, id.trim_start_matches("sc:")).await
             }
+            "scResolve" => {
+                let u = ostr(a, 1);
+                crate::sc::resolve_track(app, &u).await
+            }
+            "listenStats" => Ok(app.history.stats()),
+            "playHistory" => Ok(app.history.recent(100)),
+            "clearHistory" => {
+                app.history.clear();
+                Ok(json!({"ok": true}))
+            }
             "scListCard" => {
                 let id = ostr(a, 1);
                 crate::sc::list_card(app, id.trim_start_matches("sc:")).await
@@ -812,14 +829,6 @@ impl Bridge {
                 let ms = af64(a, 4) as i64;
                 Ok(crate::lyrics::fetch(app, &id, &title, &artist, ms).await)
             }
-            "lastFmBegin" => {
-                let k = ostr(a, 1);
-                let sec = ostr(a, 2);
-                crate::lastfm::begin_auth(app, &k, &sec)
-                    .await
-                    .map(|u| json!({"url": u}))
-            }
-            "lastFmFinish" => crate::lastfm::finish_auth(app).await,
             _ => Err(format!("bilinmeyen: {name}")),
         };
         match r {

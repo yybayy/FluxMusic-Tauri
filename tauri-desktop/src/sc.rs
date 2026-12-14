@@ -194,6 +194,7 @@ fn song_from(t: &Value) -> Option<Song> {
         id: format!("sc:{id}"),
         title,
         artist,
+        album: String::new(),
         duration_sec: dur,
         thumb: big(&art),
         file: None,
@@ -1101,6 +1102,25 @@ pub async fn library(app: &App) -> Result<Value, String> {
 // ---- parça sayfası ----
 
 /// Parça sayfası: başlık, sanatçı kartı, sayılar, dalga formu adresi.
+/// soundcloud.com bağlantısını parçaya çöz. /resolve sayacı olmadan da çalışır
+/// (client_id gerekir). Parça değilse (liste/kullanıcı) hata döner.
+pub async fn resolve_track(app: &App, url: &str) -> Result<Value, String> {
+    if !url.contains("soundcloud.com") {
+        return Err("geçerli bir SoundCloud bağlantısı değil".into());
+    }
+    let v = req(app, "GET", &format!("{API}/resolve?url={url}"), None).await?;
+    let kind = v.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+    match kind {
+        "track" => track(app, &v.get("id").and_then(|x| x.as_i64()).unwrap_or(0).to_string()).await,
+        "playlist" => {
+            // Liste: ilk parçayı oynatmak için liste açılışı kullanılır.
+            let id = v.get("id").and_then(|x| x.as_i64()).unwrap_or(0);
+            open_list(app, &id.to_string()).await
+        }
+        _ => Err("bu bağlantı bir parça ya da liste değil".into()),
+    }
+}
+
 pub async fn track(app: &App, id: &str) -> Result<Value, String> {
     let t = get(app, &format!("/tracks/{id}")).await?;
     let u = user_of(&t);

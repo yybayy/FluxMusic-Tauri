@@ -92,6 +92,10 @@ struct Inner {
     errors_in_row: i32,
     retried: HashSet<String>,
     volume: i32,
+    ab_a: i64,
+    ab_b: i64,
+    fade_out_at: i64,
+    fade_token: i64,
 }
 
 pub struct MpvPlayer {
@@ -136,6 +140,10 @@ impl MpvPlayer {
                 errors_in_row: 0,
                 retried: HashSet::new(),
                 volume,
+                ab_a: -1,
+                ab_b: -1,
+                fade_out_at: -1,
+                fade_token: 0,
             }),
             paused: AtomicBool::new(true),
             pos_ms: AtomicI64::new(0),
@@ -265,6 +273,8 @@ impl MpvPlayer {
             "dur": dur_val,
             "repeat": repeat,
             "volume": volume,
+            "abA": self.inner.lock().unwrap().ab_a,
+            "abB": self.inner.lock().unwrap().ab_b,
             "cur": cur,
         })
     }
@@ -475,14 +485,142 @@ impl MpvPlayer {
         self.send_cmd(json!(["observe_property", 3, "duration"]));
         let vol = self.inner.lock().unwrap().volume;
         self.send_cmd(json!(["set_property", "volume", vol]));
+        self.apply_audio_prefs();
         self.restore();
         let _ = self.build_snapshot();
         self.spawn_loops();
         Ok(())
     }
 
+    /// Ayarlara göre mpv ses özelliklerini uygula. ReplayGain yalnızca etiket
+    /// taşıyan dosyalarda (yerel/albüm) etki eder; YouTube/SoundCloud akışında
+    /// etiket yoktur, bu yüzden sessizce etkisiz kalır (sahte uygulama yok).
+    /// Clipping koruması için --replaygain-clip=no ve preamp -6 dB kullanılır.
+    pub fn apply_audio_prefs(&self) {
+        let (norm, gapless) = {
+            let p = &self.app.prefs;
+            (p.get("normalize"), p.get("gapless") != "false")
+        };
+        match norm.as_str() {
+            "track" => {
+                self.send_cmd(json!(["set_property", "replaygain", "track"]));
+                self.send_cmd(json!(["set_property", "replaygain-preamp", -6.0]));
+                self.send_cmd(json!(["set_property", "replaygain-clip", false]));
+                self.send_cmd(json!(["set_property", "replaygain-fallback", 0.0]));
+            }
+            "album" => {
+                self.send_cmd(json!(["set_property", "replaygain", "album"]));
+                self.send_cmd(json!(["set_property", "replaygain-preamp", -6.0]));
+                self.send_cmd(json!(["set_property", "replaygain-clip", false]));
+                self.send_cmd(json!(["set_property", "replaygain-fallback", 0.0]));
+            }
+            _ => {
+                self.send_cmd(json!(["set_property", "replaygain", "no"]));
+            }
+        }
+        self.send_cmd(json!([
+            "set_property",
+            "gapless-audio",
+            if gapless { "yes" } else { "no" }
+        ]));
+    }
+
+    /// Bitişe yakın, sıradaki parça varsa sesi yumuşakça azalt; yükleme
+    /// sırasında mpv sesi aniden kesmesin diye önceden başla. Android'de
+    /// (Media3) ses geçişi desteklenmez; güvenle atlanır.
+    fn tick_crossfade(self: &Arc<Self>) {
+        #[cfg(target_os = "android")]
+        {
+            return;
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let secs: i64 = self.app.prefs.get("crossfadeSecs").parse().unwrap_or(0);
+            if secs <= 0 || !self.has_next() {
+                return;
+            }
+            let dur = self.dur_ms.load(Ordering::SeqCst);
+            let pos = self.pos_ms.load(Ordering::SeqCst);
+            if dur <= secs * 1000 + 1000 {
+                return;
+            }
+            if dur - pos <= secs * 1000 && dur - pos > 0 {
+                let (already, token) = {
+                    let mut g = self.inner.lock().unwrap();
+                    if g.fade_out_at >= 0 {
+                        (true, g.fade_token)
+                    } else {
+                        g.fade_token += 1;
+                        g.fade_out_at = dur - secs * 1000;
+                        (false, g.fade_token)
+                    }
+                };
+                if already {
+                    return;
+                }
+                let base = self.inner.lock().unwrap().volume;
+                let me = self.clone();
+                crate::spawn(async move {
+                    // Saniyede bir, 1 sn'lik adımlarla sesi azalt.
+                    for step in 1..=secs {
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                        let cur_tok = me.inner.lock().unwrap().fade_token;
+                        if cur_tok != token || !me.is_playing() {
+                            return;
+                        }
+                        let v = (base as i64 * (secs - step) / secs).max(0) as i32;
+                        me.send_cmd(json!(["set_property", "volume", v]));
+                    }
+                });
+            }
+        }
+    }
+
+    /// Parça değişince sesi eski seviyesine geri getir.
+    fn restore_volume_after_fade(&self) {
+        let (fade_at, base) = {
+            let mut g = self.inner.lock().unwrap();
+            let was = g.fade_out_at >= 0;
+            if was {
+                g.fade_out_at = -1;
+                g.fade_token += 1;
+            }
+            (was, g.volume)
+        };
+        if fade_at {
+            self.send_cmd(json!(["set_property", "volume", base]));
+        }
+    }
+
+    /// A-B aralığı: B noktasından sonra A'ya dön (yalnız aynı parça, çalarken).
+    fn tick_ab(&self) {
+        let (a, b) = {
+            let g = self.inner.lock().unwrap();
+            (g.ab_a, g.ab_b)
+        };
+        if a < 0 || b <= a {
+            return;
+        }
+        let pos = self.pos_ms.load(Ordering::SeqCst);
+        if pos >= b {
+            self.send_cmd(json!(["seek", a as f64 / 1000.0, "absolute"]));
+        }
+    }
+
+    pub fn set_ab(&self, which: &str, ms: i64) {
+        let mut g = self.inner.lock().unwrap();
+        match which {
+            "a" => g.ab_a = ms.max(0),
+            "b" => g.ab_b = ms.max(0),
+            _ => {
+                g.ab_a = -1;
+                g.ab_b = -1;
+            }
+        }
+    }
+
     fn spawn_loops(self: &Arc<Self>) {
-        // Saniyede bir: Last.fm + öneri motoru.
+        // Saniyede bir: oneri motoru ve gecmis kaydi.
         let me = self.clone();
         crate::spawn(async move {
             let mut t = tokio::time::interval(std::time::Duration::from_secs(1));
@@ -495,7 +633,13 @@ impl MpvPlayer {
                 let pos = me.pos_ms.load(Ordering::SeqCst);
                 let dur = me.dur_ms.load(Ordering::SeqCst);
                 let cur = me.current_id().and_then(|id| me.app.library.get(&id));
-                crate::lastfm::tick(&me.app, cur, playing, pos, dur);
+                if playing {
+                    if let Some(c) = &cur {
+                        me.app.history.add_seconds(&c.id, 1, &c.title, &c.artist, &c.album);
+                    }
+                    me.tick_ab();
+                    me.tick_crossfade();
+                }
                 me.suggestions.near_end(playing, dur, pos);
                 // Sıradaki 1-2 şarkı: çalma başlar başlamaz ve biteceğine yakın
                 // önceden çözülür. Aynı şarkı için bir kez yapılır (veri/pil).
@@ -567,6 +711,7 @@ impl MpvPlayer {
             crate::mobile::command(&json!({"cmd": "stop"}));
             return;
         }
+        self.app.history.flush_open();
         self.save();
         self.send_cmd(json!(["quit"]));
         std::thread::sleep(std::time::Duration::from_millis(1500));
@@ -707,6 +852,7 @@ impl MpvPlayer {
 
     /// i. şarkıyı yükle; adresi arka planda çözülür (indirilmişse dosya, değilse akış).
     fn load(self: &Arc<Self>, i: usize, start_ms: i64) {
+        self.app.history.flush_open();
         // Atlama tespiti: çalan bir şarkıdan ilk 30 sn içinde başka şarkıya geçildiyse
         // zevk profilinde eksi puan ver (bitmesine yakın geçişler atlama sayılmaz).
         let (prev_id, prev_pos) = {
@@ -731,6 +877,10 @@ impl MpvPlayer {
             g.started = false;
             g.load_token += 1;
             g.pending_seek_ms = start_ms;
+            g.ab_a = -1;
+            g.ab_b = -1;
+            g.fade_out_at = -1;
+            g.fade_token += 1;
             (g.items[i].clone(), g.load_token)
         };
         if prev_pos > 500 && prev_pos < 30_000 {
@@ -740,6 +890,7 @@ impl MpvPlayer {
                 }
             }
         }
+        self.restore_volume_after_fade();
         if let Some(s) = self.app.library.get(&id) {
             self.app.taste.record_start(&s);
         }
@@ -1196,7 +1347,10 @@ impl MpvPlayer {
         }
         match mode {
             "replace" | "shuffle" => {
-                let list = if mode == "shuffle" {
+                let smart = self.app.prefs.get("smartShuffle") != "false";
+                let list = if mode == "shuffle" && smart {
+                    self.smart_shuffle(ids.clone())
+                } else if mode == "shuffle" {
                     use rand::seq::SliceRandom;
                     let mut v = ids.clone();
                     v.shuffle(&mut rand::thread_rng());
@@ -1367,16 +1521,92 @@ impl MpvPlayer {
         self.changed();
     }
 
+    /// Akıllı karıştırma: yakın zamanda çalınanları (oynatma geçmişi + son
+    /// çalınanlar) arkaya at, aynı sanatçıyı art arda koyma. Kütüphane ve
+    /// çalma listesi dışına çıkılmaz; yalnız verilen sıra karıştırılır.
+    fn smart_shuffle(&self, ids: Vec<String>) -> Vec<String> {
+        use rand::seq::SliceRandom;
+        if ids.len() < 3 {
+            let mut v = ids;
+            v.shuffle(&mut rand::thread_rng());
+            return v;
+        }
+        let now = crate::util::now_ms();
+        let recent: Vec<String> = self
+            .app
+            .history
+            .recent(50)
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|o| {
+                let at = o.get("at").and_then(|x| x.as_i64()).unwrap_or(0);
+                if now - at < 7 * 86_400_000 {
+                    o.get("id").and_then(|x| x.as_str()).map(|s| s.to_string())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        let mut fresh: Vec<String> = Vec::new();
+        let mut stale: Vec<String> = Vec::new();
+        for id in &ids {
+            if recent.iter().any(|r| r == id) {
+                stale.push(id.clone());
+            } else {
+                fresh.push(id.clone());
+            }
+        }
+        let mut rng = rand::thread_rng();
+        fresh.shuffle(&mut rng);
+        stale.shuffle(&mut rng);
+        // Aynı sanatçı art arda gelmesin: ardışık eşleşmeleri bir sonrakilerle değiştir.
+        let artist_of = |id: &str| -> String {
+            self.app.library.get(id).map(|s| s.artist.to_lowercase()).unwrap_or_default()
+        };
+        let mut out: Vec<String> = Vec::with_capacity(ids.len());
+        for id in fresh.into_iter().chain(stale) {
+            if let Some(last) = out.last() {
+                if !artist_of(&id).is_empty() && artist_of(&id) == artist_of(last) {
+                    // Arkadaki farklı sanatçılıyı öne al
+                    if let Some(pos) = out.iter().position(|x| artist_of(x) != artist_of(last)) {
+                        let alt = out.remove(pos);
+                        out.push(id);
+                        out.insert(pos, alt);
+                        continue;
+                    }
+                }
+            }
+            out.push(id);
+        }
+        out
+    }
+
     pub fn shuffle_upcoming(self: &Arc<Self>) {
+        let (from, ids_now) = {
+            let g = self.inner.lock().unwrap();
+            let from = (g.index + 1).max(0) as usize;
+            if g.items.len().saturating_sub(from) < 2 {
+                return;
+            }
+            (from, g.items[from..].to_vec())
+        };
+        let smart = self.app.prefs.get("smartShuffle") != "false";
+        let rest = if smart {
+            self.smart_shuffle(ids_now)
+        } else {
+            use rand::seq::SliceRandom;
+            let mut v = ids_now;
+            v.shuffle(&mut rand::thread_rng());
+            v
+        };
         let changed = {
             let mut g = self.inner.lock().unwrap();
-            let from = (g.index + 1).max(0) as usize;
             if g.items.len().saturating_sub(from) < 2 {
                 false
             } else {
-                use rand::seq::SliceRandom;
-                let mut rest: Vec<String> = g.items.split_off(from);
-                rest.shuffle(&mut rand::thread_rng());
+                g.items.truncate(from);
                 g.items.extend(rest);
                 true
             }

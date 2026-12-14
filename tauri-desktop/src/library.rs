@@ -13,6 +13,7 @@ pub struct Song {
     pub id: String,
     pub title: String,
     pub artist: String,
+    pub album: String,
     pub duration_sec: i64,
     pub thumb: String,
     pub file: Option<String>,
@@ -34,6 +35,7 @@ impl Song {
             id,
             title,
             artist,
+            album: String::new(),
             duration_sec,
             thumb,
             file: None,
@@ -73,7 +75,7 @@ impl Song {
 
     pub fn to_json(&self) -> Value {
         json!({
-            "id": self.id, "title": self.title, "artist": self.artist, "dur": self.duration_sec,
+            "id": self.id, "title": self.title, "artist": self.artist, "album": self.album, "dur": self.duration_sec,
             "thumb": self.thumb, "file": self.file, "addedAt": self.added_at, "liked": self.liked,
             "playedAt": self.played_at, "plays": self.plays,
         })
@@ -81,7 +83,7 @@ impl Song {
 
     pub fn ui_json(&self) -> Value {
         json!({
-            "id": self.id, "title": self.title, "artist": self.artist, "dur": self.duration_sec,
+            "id": self.id, "title": self.title, "artist": self.artist, "album": self.album, "dur": self.duration_sec,
             "thumb": self.thumb, "dl": self.offline(), "av": java_hash(&self.thumb), "local": self.is_local(),
             "sc": self.is_sc(), "liked": self.liked, "addedAt": self.added_at, "playedAt": self.played_at,
             "plays": self.plays,
@@ -101,11 +103,11 @@ impl Song {
                 .and_then(|v| v.as_str())
                 .unwrap_or("?")
                 .to_string(),
-            artist: o
-                .get("artist")
+            artist: o.get("artist")
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string(),
+            album: o.get("album").and_then(|v| v.as_str()).unwrap_or("").to_string(),
             duration_sec: o.get("dur").and_then(|v| v.as_i64()).unwrap_or(0),
             thumb: o
                 .get("thumb")

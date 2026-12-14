@@ -155,14 +155,17 @@
   /* mini çalar: koyu yüzey, turuncu ilerleme */
   html:not(.desktop)[data-mode="sc"] .mini {
     margin: 0.35rem 0.6rem;
-    border: none;
+    border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 14px;
-    background: #1d1d21;
-    box-shadow: 0 10px 24px -14px #000;
+    background: #1b1b20;
+    box-shadow: 0 12px 28px -14px #000;
+    overflow: hidden;
   }
   html:not(.desktop)[data-mode="sc"] .mini .prog { background: var(--accent); height: 2px; }
-  html:not(.desktop)[data-mode="sc"] .mini .nm { color: #fff; }
-  html:not(.desktop)[data-mode="sc"] .mini button.b { background: transparent; color: #fff; }
+  html:not(.desktop)[data-mode="sc"] .mini .art { border-radius: 8px; }
+  html:not(.desktop)[data-mode="sc"] .mini .nm { color: #fff; font-weight: 600; }
+  html:not(.desktop)[data-mode="sc"] .mini button.b { background: transparent; color: #fff; transition: transform 120ms ease; }
+  html:not(.desktop)[data-mode="sc"] .mini button.b:active { transform: scale(0.9); }
 
   /* tam ekran çalar: albüm renginden hafif degrade (blur yok) */
   html:not(.desktop)[data-mode="sc"] #player {
@@ -170,10 +173,11 @@
   }
   html:not(.desktop)[data-mode="sc"] #now-page { background: none; }
   html:not(.desktop)[data-mode="sc"] #np { box-shadow: none; }
-  html:not(.desktop)[data-mode="sc"] #np .ctl .big { background: var(--accent); color: #120600; }
-  html:not(.desktop)[data-mode="sc"] .sc-play { background: rgba(0, 0, 0, 0.5); }
+  html:not(.desktop)[data-mode="sc"] #np .ctl .big { background: var(--accent); color: #120600; box-shadow: 0 10px 26px -8px var(--accent); transition: transform 120ms ease; }
+  html:not(.desktop)[data-mode="sc"] #np .ctl .big:active { transform: scale(0.92); }
+  html:not(.desktop)[data-mode="sc"] .sc-play { background: rgba(0, 0, 0, 0.58); border: 1px solid rgba(255, 255, 255, 0.14); }
   html:not(.desktop)[data-mode="sc"] .sc-pill,
-  html:not(.desktop)[data-mode="sc"] .sc-round { background: rgba(0, 0, 0, 0.55); }
+  html:not(.desktop)[data-mode="sc"] .sc-round { background: rgba(0, 0, 0, 0.62); border-color: rgba(255, 255, 255, 0.12); }
   html:not(.desktop)[data-mode="sc"] .sc-pill.is-on { color: var(--accent); }
   html:not(.desktop)[data-mode="sc"] .sc-stats b { color: #fff; }
   html:not(.desktop)[data-mode="sc"] .sc-chead { font: 700 0.95rem/1.2 var(--sans); }
@@ -391,7 +395,7 @@
   html:not(.desktop) #player .over-head {
     background: transparent; border: none; padding: 0.25rem 0.6rem 0;
   }
-  html:not(.desktop) #player .over-head h3 { display: none; }
+  html:not(.desktop) #player .over-head h3 { display: block; font: 500 0.95rem/1 var(--sans); color: #fff; letter-spacing: .01em; }
   html:not(.desktop) #player .over-head .btn {
     width: 2.6rem; height: 2.6rem; border-radius: 50%;
     background: rgba(255, 255, 255, 0.06); border: none; color: var(--text);
@@ -402,23 +406,179 @@
     background: transparent; border: none; padding: 0;
   }
   html:not(.desktop) #np .np-tabs { display: none; }
-  html:not(.desktop) #np .np-cover .art {
-    width: min(84vw, 21rem); height: min(84vw, 21rem); margin: 0 auto;
-    border-radius: 14px; box-shadow: 0 22px 44px -26px rgba(0, 0, 0, 0.95);
-  }
-  html:not(.desktop) #np .np-title { font: 700 1.3rem/1.3 var(--sans); color: #f2f2f6; margin-top: 1rem; }
+  html:not(.desktop) #np .np-title { font: 700 1.3rem/1.3 var(--sans); color: #f2f2f6; margin-top: 0; }
   html:not(.desktop) #np .np-artist { font: 400 0.92rem/1.4 var(--sans); color: rgba(242, 242, 246, 0.6); }
   html:not(.desktop) #np .np-badges { display: none; }
   html:not(.desktop) #np .ctl { gap: 1.35rem; margin-top: 0.55rem; }
-  html:not(.desktop) #np .ctl #c-shuf,
-  html:not(.desktop) #np .ctl #c-rep { display: none; }
-  html:not(.desktop) #np .ctl .big {
-    width: 4.3rem; height: 4.3rem; border-radius: 50%;
-    background: var(--text); color: #0b0b0d; border: none;
-  }
+  html:not(.desktop) #np .ctl { justify-content: space-between; width: 100%; }
   html:not(.desktop) #np .np-seek { margin-top: 0.4rem; }
   html:not(.desktop) #np .np-times { color: var(--text-2); }
 
+  /* --- tam ekran player: referans tasarimi (yeni.png) birebir --- */
+  /* Arka plan kapak renginden: --player-accent app.js'te kapağın 16x16
+     örneğinden hesaplanır. Renk koyuysa lacivert tabana karıştırılır,
+     böylece referanstaki derin mavi atmosfer korunur. */
+  /* Tam ekran çalar ekranın tamamını kaplar: alt gezinme payı (--chrome)
+     player'da boş şerit bırakıyordu. */
+  /* Tam ekran çalar: kesin yükseklikli flex kolon. Böylece sayfa ve panel
+     kalan yüksekliği doldurur; altta boş şerit kalmaz. */
+  html:not(.desktop) #player {
+    bottom: 0; display: flex; flex-direction: column; height: 100dvh;
+  }
+  html:not(.desktop) #player > .over-head { flex: none; }
+  /* Panel sayfanın tamamını kaplar: flex yükseklik zinciri bazı WebView
+     sürümlerinde kopup altta şerit bırakıyordu. */
+  html:not(.desktop) #player:not(.is-sc) #now-page { position: relative; }
+  html:not(.desktop) #player:not(.is-sc) #np {
+    position: absolute; inset: 0; flex: none;
+    display: flex; flex-direction: column;
+    padding: 0 1.05rem calc(0.55rem + var(--sab, 0px));
+    overflow-y: auto; overscroll-behavior: contain;
+  }
+  html:not(.desktop) #player:not(.is-sc) {
+    background-color: #08152f;
+    background-image: radial-gradient(44% 33% at 50% 31%, rgba(12, 78, 175, .60) 0%, rgba(12, 78, 175, .45) 58%, transparent 100%);
+    background: 
+      radial-gradient(46% 34% at 50% 31%,
+        color-mix(in srgb, var(--player-accent, #0c4eaf) 85%, #1b4d94) 0%,
+        color-mix(in srgb, var(--player-accent, #0c4eaf) 60%, transparent) 58%,
+        transparent 100%),
+      linear-gradient(180deg,
+        color-mix(in srgb, var(--player-accent, #0c4eaf) 40%, #08152f) 0%,
+        color-mix(in srgb, var(--player-accent, #0c4eaf) 30%, #091733) 30%,
+        color-mix(in srgb, var(--player-accent, #0c4eaf) 27%, #0a1a38) 55%,
+        color-mix(in srgb, var(--player-accent, #0c4eaf) 29%, #0b1c3b) 72%,
+        color-mix(in srgb, var(--player-accent, #0c4eaf) 33%, #0c1f3e) 86%,
+        color-mix(in srgb, var(--player-accent, #0c4eaf) 38%, #0d2246) 95%,
+        color-mix(in srgb, var(--player-accent, #0c4eaf) 28%, #091836) 100%);
+  }
+  /* Referans: panel/başlık zeminleri opak değil; oyuncu gradyanı görünür.
+     (mob.css:770/772 bu ikisine !important ile opak renk veriyordu.) */
+  html:not(.desktop)[data-mode="yt"] .np { background: transparent !important; border: none !important; }
+  html:not(.desktop)[data-mode="yt"] #player .over-head { background: transparent !important; border-bottom: none !important; }
+  html:not(.desktop) #player .over-head { padding: calc(0.6rem + var(--sat,0px)) 1rem 0.5rem; }
+  html:not(.desktop) #player .over-head h3 { font: 500 0.95rem/1 var(--sans); letter-spacing: .01em; color: #fff; text-align: center; }
+  html:not(.desktop) #player .over-head button {
+    width: 2.5rem; height: 2.5rem; border-radius: 50%;
+    background: rgba(255,255,255,.10); border: 1px solid rgba(255,255,255,.12); color: #fff;
+    display: grid; place-items: center;
+  }
+  /* --- TEK düzen tanımı: referans (yeni.png) dikey oranları -----------------
+     Referans ölçümü (852x1846): kapak x %6.5-%93.5, y %11.2-%49
+     başlık %55.3 · sanatçı %59.8 · ilerleme %62.5 · süreler %64.7
+     "Sıradaki" %66.7-%72.5 · kontroller %79.7.
+     Kapak genişlikten ölçeklenir; dikey boşluk bölümler arasında eşit dağıtılır,
+     böylece içerik ne tepede sıkışır ne de altta tek parça boşluk kalır. */
+  html:not(.desktop) #now-page {
+    flex: 1 1 0; min-height: 0; display: flex; flex-direction: column;
+    padding: 0 1.05rem calc(0.55rem + var(--sab,0px));
+    overflow-x: hidden; overflow-y: auto;
+    -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+  }
+  html:not(.desktop) #np {
+    flex: 1 1 0; min-height: 0; display: flex; flex-direction: column;
+    justify-content: flex-start; padding: 0;
+  }
+  html:not(.desktop) #np .np-track {
+    flex: 1 1 auto; min-height: 0; width: 100%;
+    display: flex; flex-direction: column; align-items: stretch;
+    justify-content: space-between;
+  }
+  /* Kapak: referans genisligi (~%87) ve konumu, 24px kose */
+  html:not(.desktop) #np .np-cover {
+    flex: none; width: min(88vw, 400px, calc((100dvh - 26rem) * 1.02));
+    max-width: none; aspect-ratio: 1 / 1; margin: 5.2dvh auto 0;
+  }
+  html:not(.desktop) #np .np-cover .art {
+    width: 100%; height: auto; aspect-ratio: 1;
+    border-radius: 24px; border: 1px solid rgba(255,255,255,.20); overflow: hidden;
+    box-shadow: 0 22px 55px -20px rgba(0,0,0,.75), 0 0 44px -12px color-mix(in srgb, var(--player-accent, #2b4a8a) 55%, transparent);
+  }
+  html:not(.desktop) #np .np-cover::before { display: none; }
+  /* Baslik + kalp */
+  html:not(.desktop) #np .np-meta { position: relative; text-align: left; width: 100%; margin-top: 0.6rem; padding: 0 0.1rem; }
+  html:not(.desktop) #np .np-title { font: 700 1.55rem/1.2 var(--sans); color: #fff; padding-right: 3.1rem; letter-spacing: -.01em; }
+  html:not(.desktop) #np .np-artist { font: 400 1rem/1.35 var(--sans); color: rgba(255,255,255,.62); margin-top: .25rem; }
+  /* Referansta sanatçı düz metin: link altı çizgisi ve vurgu rengi kapalı */
+  html:not(.desktop) #np .np-artist.is-link { text-decoration: none; color: rgba(255,255,255,.62); }
+  html:not(.desktop) #np .np-fav {
+    position: absolute; right: 0; top: 1.1rem;
+    width: 2.6rem; height: 2.6rem; border-radius: 50%;
+    background: transparent; border: none; color: #fff;
+    display: grid; place-items: center;
+  }
+  html:not(.desktop) #np .np-fav.is-on { color: #ff5f7e; }
+  html:not(.desktop) #np .np-fav .ico { width: 1.55rem; height: 1.55rem; }
+  /* Progress: referanstaki ince cizgi + beyaz topuz */
+  html:not(.desktop) #np .np-seek { margin: 0.6rem 0 0; width: 100%; }
+  html:not(.desktop) #np .np-seek input[type="range"] { height: 1.7rem; }
+  html:not(.desktop) #np .np-seek input[type="range"]::-webkit-slider-runnable-track {
+    height: 4px; border-radius: 999px;
+    background: linear-gradient(color-mix(in srgb, var(--player-accent, #6db3ff) 50%, #6db3ff), color-mix(in srgb, var(--player-accent, #6db3ff) 50%, #6db3ff)) 0 / var(--p, 0%) 100% no-repeat,
+                rgba(255,255,255,.16);
+    background: linear-gradient(oklch(from var(--player-accent, #6db3ff) 0.8 calc(c * 2.2) h), oklch(from var(--player-accent, #6db3ff) 0.8 calc(c * 2.2) h)) 0 / var(--p, 0%) 100% no-repeat,
+                rgba(255,255,255,.16);
+  }
+  html:not(.desktop) #np .np-seek input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 15px; height: 15px; border-radius: 50%; background: #fff; border: none;
+    margin-top: -5.5px; box-shadow: 0 1px 6px rgba(0,0,0,.45);
+  }
+  /* Süreler: ince, modern yazı. Geçen süre parlak ve yarı kalın, kalan
+     süre sönük; rakam genişlikleri sabit olduğu için süre sayarken kaymaz. */
+  html:not(.desktop) #player:not(.is-sc) #np .np-times {
+    font: 500 .84rem/1 var(--sans);
+    letter-spacing: .05em;
+    color: rgba(255,255,255,.52);
+    margin-top: .38rem;
+    align-items: center;
+  }
+  /* .dot sınıfı eski noktalı (Doto) yazıyı kullanıyordu; süreler düz yazıya geçti. */
+  html:not(.desktop) #player:not(.is-sc) #np .np-times .dot {
+    font-family: var(--sans); font-weight: 500; letter-spacing: .05em;
+    font-variant-numeric: tabular-nums;
+  }
+  html:not(.desktop) #player:not(.is-sc) #np .np-times .dot:first-child { font-weight: 650; color: rgba(255,255,255,.94); }
+  /* A-B kontrolleri gizli (fonksiyon korundu, UI referansta yok) */
+  html:not(.desktop) #np .np-abctl, html:not(.desktop) #np .np-ab { display: none !important; }
+  /* Siradaki hapi: referenstaki kapsul */
+  html:not(.desktop) #np .mnext {
+    margin: 0.6rem 0 0; width: 100%;
+    display: flex; align-items: center; gap: 0.65rem;
+    padding: 0.95rem 1.1rem; border-radius: 16px;
+    background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.08);
+    color: rgba(255,255,255,.72); font: 400 .95rem/1.3 var(--sans); text-align: left;
+  }
+  html:not(.desktop) #np .mnext::before { content: "☰"; opacity: .85; font-size: 1.05rem; flex: none; }
+  html:not(.desktop) #np .mnext::after { content: "›"; margin-left: auto; font-size: 1.6rem; line-height: 1; opacity: .85; flex: none; }
+  html:not(.desktop) #np .mnext b { color: #fff; font-weight: 600; }
+  /* Kontroller: shuffle / prev / play / next / repeat */
+  html:not(.desktop) #np .ctl { margin: 0; padding: 0 0 0.2rem; justify-content: space-between; width: 100%; }
+  /* Kontroller ekranın dibine yapışmasın: alt pay kadar yukarı kayar. */
+  html:not(.desktop) #player:not(.is-sc) #np .ctl { padding-bottom: 1.75rem; }
+  html:not(.desktop) #np .ctl button {
+    width: 2.9rem; height: 2.9rem; border-radius: 50%;
+    background: transparent; border: none; color: #fff;
+    display: grid; place-items: center;
+  }
+  html:not(.desktop) #np .ctl button .ico { width: 1.55rem; height: 1.55rem; }
+  html:not(.desktop) #np .ctl .sm { width: 2.9rem; height: 2.9rem; color: rgba(255,255,255,.9); }
+  /* Referans: parlak ince rim/halka, disarida belirgin glow yok */
+  /* Play butonu kapak renginden: parlak mavi ile karıştırılır ki koyu
+     kapaklarda da okunur kalsın. */
+  html:not(.desktop) #np .ctl .big {
+    width: 4.4rem; height: 4.4rem; border-radius: 50%;
+    background: color-mix(in srgb, var(--player-accent, #3c68a6) 68%, #6ea6f5); color: #fff; border: none;
+    /* Renk tonu kapaktan, doygunluk ve parlaklık sabit: koyu/soluk kapakta da okunur. */
+    background: oklch(from var(--player-accent, #3c68a6) 0.6 calc(c * 2.2) h);
+    box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--player-accent, #73aff5) 45%, #e6f0ff), 0 0 14px 0 rgba(90,150,235,.20);
+  }
+  html:not(.desktop) #np .ctl .big .ico { width: 2rem; height: 2rem; }
+  html:not(.desktop) #np .ctl .big.is-on { background: rgba(70,110,190,.42); }
+  html:not(.desktop) #np .ctl button[aria-pressed="true"] { color: #fff; }
+  html:not(.desktop) #np .ctl .sm[aria-pressed="true"] { color: color-mix(in srgb, var(--player-accent, #6db3ff) 50%, #6db3ff); }
+  /* Alttaki dort yardimci buton gizli (islevler ana siraya tasindi) */
+  html:not(.desktop) #np .msec { display: none !important; }
   /* ikincil işlemler: tek hafif satır (JS ekler) */
   .msec { display: flex; align-items: center; justify-content: center; gap: 1.6rem; margin-top: 0.55rem; }
   .msec button { background: none; border: 0; color: var(--text-2); font-size: 1.1rem; padding: 0.35rem; }
@@ -426,12 +586,14 @@
 
   /* "Sıradaki: …" hapı */
   .mnext {
-    display: block; width: 100%; margin: 0.9rem 0 0; padding: 0.62rem 0.9rem;
-    border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.07); min-height: 2.9rem;
+    display: block; width: 100%; margin: 0.9rem 0 0; padding: 0.62rem 1rem;
+    border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 999px; background: rgba(255, 255, 255, 0.07); min-height: 2.9rem;
     position: relative; z-index: 4;
     color: var(--text-2); font: 500 0.8rem/1.2 var(--sans);
     text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    transition: transform 120ms ease, background-color 140ms ease;
   }
+  .mnext:active { transform: scale(0.985); background: rgba(255, 255, 255, 0.11); }
   .mnext b { color: var(--text); font-weight: 600; }
 
   /* alt sayfa (kuyruk + önerilen): alttan açılır */
@@ -619,12 +781,15 @@
     border-radius: 50% !important; background: #1a1a24 !important;
     border: 1px solid transparent !important; color: var(--text-2) !important;
     display: grid; place-items: center; font-size: 1.05rem;
+    transition: transform 120ms ease;
   }
+  html:not(.desktop) .topbar .me:active,
+  html:not(.desktop) .topbar .gear:active { transform: scale(0.92); }
 
   /* --- tam ekran çalar kapağı: sabit kare, ortalı (iki kaynak da) --- */
-  html:not(.desktop) #np { align-items: center !important; }
+  html:not(.desktop) #np { align-items: stretch !important; }
   html:not(.desktop) #np .np-cover {
-    width: min(94vw, 58vh, 34rem) !important; aspect-ratio: 1 / 1 !important;
+    width: min(88vw, 400px, calc((100dvh - 20.5rem) * 1.05)) !important; aspect-ratio: 1 / 1 !important;
     margin-inline: auto !important; flex: none !important;
   }
   html:not(.desktop) #np .np-cover .art {
@@ -698,4 +863,397 @@
 
   /* Kapak resimleri: boyama sınırı, kaydırma sırasında daha az iş. */
   html:not(.desktop) .art { contain: paint; }
+
+  /* ==========================================================================
+   Tur 10: mobil üst çubuk / mini çalar / alt gezinme (iki modda da ortak).
+   OLED siyah zemin, #151519 yüzey, #25252B ince çizgi; aksan yalnız aktif
+   kaynak ve seçili sekmede: YT kırmızı, SC turuncu (var(--accent)).
+   Yalnız görünüm değişir: düğme handler'ları ve mod geçiş mantığı aynı.
+   ========================================================================== */
+  html:not(.desktop) { --mob-line: #25252b; --mob-surface: #151519; }
+
+  /* YT mobilde aksan platform kırmızısı (tema cyan'ı kalıp üst çubuk göstergesini,
+     mini ilerlemeyi ve alt gezinmeyi boyamasın). SC mobilde turuncu zaten tanımlı. */
+  html:not(.desktop)[data-mode="yt"] {
+    --accent: #ff3b30; --accent-dim: #d92c23;
+    --accent-soft: rgba(255, 59, 48, 0.14); --accent-line: rgba(255, 59, 48, 0.5);
+    --red: #ff3b30; --on-accent: #ffffff;
+  }
+
+  /* --- üst çubuk: kompakt; solda arama + profil, ortada marka, sağda
+     segmented kaynak anahtarı + tema/ayarlar düğmesi --- */
+  html:not(.desktop) .topbar {
+    position: relative !important;
+    gap: 0.45rem !important;
+    padding: calc(0.4rem + var(--sat, 0px)) calc(0.6rem + var(--sar, 0px)) 0.4rem calc(0.6rem + var(--sal, 0px)) !important;
+    background: #080809 !important;
+    border-bottom: 1px solid var(--mob-line) !important;
+  }
+  html:not(.desktop) .topbar .brand {
+    position: absolute !important; left: 50% !important; top: 50% !important;
+    transform: translate(-50%, -50%) !important;
+    flex: none !important; width: auto !important; white-space: nowrap;
+    font-size: 0.92rem !important; letter-spacing: 0.05em !important;
+    pointer-events: none !important;
+  }
+  html:not(.desktop) .topbar .me {
+    width: 2.15rem !important; height: 2.15rem !important;
+    min-width: 2.15rem !important; min-height: 2.15rem !important;
+    background: var(--mob-surface) !important;
+    border: 1px solid var(--mob-line) !important;
+  }
+  html:not(.desktop) .topbar .modesw {
+    margin-left: auto !important;
+    background: var(--mob-surface) !important;
+    border: 1px solid var(--mob-line) !important;
+    border-radius: 999px !important; padding: 2px !important;
+  }
+  html:not(.desktop) .topbar .modesw::before {
+    top: 2px !important; left: 2px !important;
+    width: calc(50% - 2px) !important; height: calc(100% - 4px) !important;
+  }
+  html:not(.desktop) .topbar .modesw button {
+    width: 2rem !important; height: 1.65rem !important;
+  }
+  html:not(.desktop) .topbar .gear {
+    width: 2.15rem !important; height: 2.15rem !important;
+    min-width: 2.15rem !important; min-height: 2.15rem !important;
+    background: var(--mob-surface) !important;
+    border: 1px solid var(--mob-line) !important; border-radius: 10px !important;
+  }
+
+  /* --- mini çalar: alt gezinmenin üstünde yüzen kompakt kart --- */
+  html:not(.desktop) .mini {
+    margin: 0.45rem 0.6rem !important;
+    background: var(--mob-surface) !important;
+    border: 1px solid var(--mob-line) !important;
+    border-radius: 14px !important;
+    padding: 0.5rem 0.6rem !important;
+    gap: 0.6rem !important;
+    overflow: hidden !important;
+    box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.85) !important;
+  }
+  html:not(.desktop) .mini .art {
+    width: 2.5rem !important; height: 2.5rem !important; flex: none !important;
+    border-radius: 8px !important; border: none !important; overflow: hidden !important;
+  }
+  html:not(.desktop) .mini .nm {
+    font: 600 0.85rem/1.25 var(--sans) !important; color: #fff !important;
+  }
+  html:not(.desktop) .mini .ar {
+    font: 400 0.72rem/1.25 var(--sans) !important; color: var(--text-3) !important;
+  }
+  html:not(.desktop) .mini .prog {
+    top: 0 !important; height: 2px !important; opacity: 1 !important;
+    background: var(--accent) !important;
+  }
+  html:not(.desktop) .mini button.b {
+    width: 2.2rem !important; height: 2.2rem !important; flex: none !important;
+    border: none !important; background: transparent !important; color: #fff !important;
+  }
+  html:not(.desktop) .mini button.b:active { transform: scale(0.92); }
+  html:not(.desktop) .mini #mini-play.is-on { color: var(--accent) !important; }
+
+  /* --- alt gezinme: sade ve kompakt; aktif sekme aksan rengiyle --- */
+  html:not(.desktop) .bnav {
+    background: #080809 !important;
+    border-top: 1px solid var(--mob-line) !important;
+    padding-bottom: var(--sab, 0px) !important;
+  }
+  html:not(.desktop) .bnav > button {
+    position: relative !important;
+    gap: 0.18rem !important;
+    padding: 0.45rem 0 0.5rem !important;
+    font: 600 0.62rem/1 var(--sans) !important;
+    letter-spacing: 0.03em !important;
+    color: var(--text-3) !important;
+    border-top: none !important; margin-top: 0 !important;
+  }
+  html:not(.desktop) .bnav > button .g {
+    height: 1.35rem !important;
+    display: flex !important; align-items: center !important; justify-content: center !important;
+    font-size: 1.15rem !important; line-height: 0 !important; color: inherit !important;
+  }
+  html:not(.desktop) .bnav > button[aria-selected="true"] { color: #fff !important; }
+  html:not(.desktop) .bnav > button[aria-selected="true"] .g { color: var(--accent) !important; }
+  html:not(.desktop) .bnav > button[aria-selected="true"]::after {
+    content: "" !important; position: absolute !important;
+    top: 0 !important; left: 50% !important; transform: translateX(-50%) !important;
+    width: 1.5rem !important; height: 2px !important;
+    border-radius: 0 0 2px 2px !important; background: var(--accent) !important;
+  }
+}
+
+/* ==========================================================================
+   Tur 11: player tam genişlik + responsive. .over üzerindeki 720px tavan
+   siyah şerit yapıyordu; kapak 58vh ile sandıktan küçük kalıyordu. Kapak
+   artık genişlikten ölçeklenir, dikey alan yetmezse sayfa kayar.
+   ========================================================================== */
+@media (max-width: 899px) {
+  /* --- siyah şeritleri kaldır: kaplayıcı ekranı tam kaplar --- */
+  html:not(.desktop) .over { max-width: none !important; margin: 0 !important; }
+  html:not(.desktop) #player { width: 100% !important; }
+  /* yatay taşma yok: sayfa yatay kaydırmaz */
+
+  /* --- iç yarıçapı kaldır: içerik kenardan kenara --- */
+  /* YT: yan boşluk yok (ytm.css belirler). SC kuralı yukarıda kalır. */
+  html:not(.desktop)[data-mode="yt"] #now-page { padding-left: 1.05rem !important; padding-right: 1.05rem !important; }
+  /* YT alt boşluğu ytm.css belirler (sekme çubuğu yok) */
+  html:not(.desktop) #player .over-head {
+    padding-left: calc(0.6rem + var(--sal, 0px)) !important;
+    padding-right: calc(0.6rem + var(--sar, 0px)) !important;
+  }
+
+  /* --- gurur: kapak genişlikten ölçeklenir, tavan yok --- */
+  html:not(.desktop) #player.is-sc .sc-art {
+    width: 100% !important; max-width: none !important; margin: 0 !important;
+  }
+  html:not(.desktop) #player.is-sc #sc-hero { padding: 0 !important; }
+
+  /* --- dikey boşlukları azalt, kontroller sığsın --- */
+  html:not(.desktop) #np { gap: 0 !important; }
+
+  /* --- dikey denge: başlık kapaktan hemen sonra, kontroller alta yapışık.
+     Önceki denetim boşluğu yutuyordu; artık kapak altı tam doluyor. --- */
+  /* SC: hero karta yapışık, alt blok alta (önceki ortalama kalktı) */
+  /* SC: hero kendi oranında, alt blok doğal yükseklikte; sayfa gerekirse kayar.
+     (YT'nin ekranı dolduran flex düzeni SC hero'yu sıkıştırıyordu.) */
+  html:not(.desktop) #player.is-sc #now-page { justify-content: flex-start !important; overflow-y: auto !important; }
+  html:not(.desktop) #player.is-sc #np { flex: none !important; min-height: auto !important; margin-top: 0 !important; }
+  html:not(.desktop) #player.is-sc #np .mnext { margin: 0.6rem 0 0 !important; }
+  html:not(.desktop) #player.is-sc #np .ctl { margin: 0.6rem 0 0 !important; padding-top: 0 !important; }
+  html:not(.desktop) #player.is-sc #sc-hero { flex: none !important; margin-bottom: 0 !important; }
+  html:not(.desktop) #np .np-abctl { margin-top: 0.25rem !important; }
+  html:not(.desktop) #np .np-abctl .btn {
+    min-height: 2.25rem !important; padding: 0.3rem 0.55rem !important;
+    font-size: 0.68rem !important; white-space: nowrap !important;
+  }
+  html:not(.desktop) #np .ctl { width: 100% !important; max-width: 100% !important; }
+  /* sıradaki parça alanı tam genişlik, iç kenar boşluğu yok */
+  html:not(.desktop) #np + .panel,
+  html:not(.desktop) #qs-panel { margin-inline: 0 !important; }
+
+  /* --- dar telefonda plaka butonu küçülmesin (44dp taban) --- */
+  html:not(.desktop) #np .ctl button { min-width: 2.75rem !important; min-height: 2.75rem !important; }
+
+  /* --- wave ve zaman göstergesi tam genişlik --- */
+  html:not(.desktop) #player.is-sc .sc-wave { width: 100% !important; max-width: none !important; }
+}
+
+/* dar telefonda başlık küçülür, taşma olmaz */
+@media (max-width: 380px) {
+  html:not(.desktop) #np .np-title { font-size: 1.15rem !important; }
+  html:not(.desktop)[data-mode="yt"] .np-title { font-size: 1.25rem !important; }
+}
+
+/* --- SC hero: sabit min-height yerine gerçek oran (üst boşluk orada) --- */
+@media (max-width: 899px) {
+  html:not(.desktop) #player.is-sc .sc-hero {
+    min-height: 0 !important; aspect-ratio: 1 / 1 !important; margin: 0 !important;
+  }
+  html:not(.desktop) #player.is-sc .sc-main { min-height: 0 !important; height: 100% !important; }
+  html:not(.desktop) #player.is-sc .sc-art {
+    position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important;
+  }
+}
+
+/* ==========================================================================
+   Tur 12: söz ekranı — TEK ekran. Sözler üstte, altta kompakt çalar kartı.
+   Ayrı pencere/üst üste binme yok: aynı #np paneli, aynı kontroller.
+   Yapı: üst başlık (.over-head) → sekmeler → sözler (esnek, kayar) → kart.
+   ========================================================================== */
+@media (max-width: 899px) {
+  /* Söz modunda sayfa kaymaz; tüm yüksekliği panel doldurur. */
+  html:not(.desktop) #player.lyrics-open #now-page {
+    overflow: hidden !important;
+    padding-bottom: calc(0.35rem + var(--sab, 0px)) !important;
+  }
+  html:not(.desktop) #np.lyric-mode {
+    flex: 1 1 0 !important; min-height: 0 !important;
+    display: flex !important; flex-direction: column !important;
+    justify-content: flex-start !important; gap: 0.25rem !important;
+  }
+
+  /* --- sekmeler: kapsül segment --- */
+  html:not(.desktop) #np.lyric-mode .np-tabs {
+    display: grid !important; grid-template-columns: 1fr 1fr;
+    order: 0; flex: none;
+    margin: 0.15rem 0 0.35rem; padding: 4px;
+    border: 1px solid rgba(255,255,255,.12) !important;
+    border-radius: 999px; background: rgba(255,255,255,.07);
+    overflow: hidden;
+  }
+  html:not(.desktop) #np.lyric-mode .np-tabs button {
+    border: none !important; border-radius: 999px;
+    padding: 0.6rem 0.5rem;
+    color: rgba(255,255,255,.66);
+    font: 600 0.84rem/1 var(--sans); letter-spacing: 0;
+    background: transparent;
+  }
+  html:not(.desktop) #np.lyric-mode .np-tabs button[aria-selected="true"] {
+    background: rgba(255,255,255,.17); color: #fff;
+  }
+
+  /* --- söz alanı: esnek, taşmaz, kendi içinde kayar --- */
+  html:not(.desktop) #np.lyric-mode .np-lyrics {
+    order: 1; flex: 1 1 auto; min-height: 0;
+    width: 100%; display: flex; flex-direction: column;
+    padding: 0 !important;
+  }
+  html:not(.desktop) #np.lyric-mode .lyrics-head {
+    flex: none; min-height: 0; margin: 0 0 0.3rem; padding: 0 0.35rem;
+    font: 500 0.68rem/1.2 var(--sans); letter-spacing: 0;
+    color: rgba(255,255,255,.42);
+  }
+  html:not(.desktop) #np.lyric-mode #lyrics-provider { padding-left: 0; }
+  html:not(.desktop) #np.lyric-mode #lyrics-provider::before { display: none; }
+  html:not(.desktop) #np.lyric-mode #lyrics-refresh {
+    width: 1.7rem; height: 1.7rem; font-size: 0.8rem; color: rgba(255,255,255,.55);
+  }
+  html:not(.desktop) #np.lyric-mode .lyrics-lines {
+    flex: 1 1 auto; min-height: 0; height: auto !important;
+    padding: 0.6rem 0.2rem 1.2rem;
+    border: none !important; border-radius: 0;
+    background: none !important; box-shadow: none !important;
+    text-align: center;
+    mask-image: linear-gradient(transparent, #000 10%, #000 88%, transparent);
+    -webkit-mask-image: linear-gradient(transparent, #000 10%, #000 88%, transparent);
+  }
+  html:not(.desktop) #np.lyric-mode .lyric-line {
+    margin: 0.06rem 0; padding: 0.62rem 0.85rem;
+    border-radius: 14px;
+    font: 600 clamp(1.02rem, 4.5vw, 1.4rem)/1.45 var(--sans);
+    color: rgba(255,255,255,.42);
+    opacity: 1; transform: none;
+    transition: color 200ms ease, background-color 200ms ease;
+  }
+  html:not(.desktop) #np.lyric-mode .lyric-line::before {
+    left: 0.15rem; top: 0.55rem; bottom: 0.55rem;
+    background: #8ab4ff;
+  }
+  html:not(.desktop) #np.lyric-mode .lyric-line.is-current {
+    color: #fff; transform: none;
+    background: rgba(255,255,255,.13);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,.08);
+  }
+  html:not(.desktop) #np.lyric-mode .lyrics-lines[data-highlight="highlight"] .lyric-line.is-current {
+    color: #fff !important; background: rgba(255,255,255,.13) !important;
+  }
+
+  /* --- alt kompakt çalar kartı: aynı .np-track, küçültülmüş --- */
+  html:not(.desktop) #np.lyric-mode .np-track {
+    order: 2; flex: none;
+    display: grid !important;
+    grid-template-columns: 3.2rem minmax(0, 1fr);
+    grid-template-areas: "art meta" "seek seek" "ctl ctl";
+    align-items: center; gap: 0.2rem 0.75rem;
+    width: 100%;
+    margin: 0.35rem 0 0; padding: 0.7rem 0.85rem 0.35rem;
+    border: 1px solid rgba(255,255,255,.10);
+    border-radius: 18px; background: rgba(255,255,255,.07);
+    align-content: start;
+  }
+  /* Kapak kuralı yukarıda "88vw" olarak !important ile sabit; burada açıkça ezer. */
+  html:not(.desktop) #np.lyric-mode .np-cover {
+    grid-area: art; width: 3.2rem !important; height: 3.2rem !important;
+    margin: 0 !important; aspect-ratio: 1/1 !important; flex: none !important;
+  }
+  html:not(.desktop) #np.lyric-mode .np-cover .art {
+    width: 100% !important; height: 100% !important; border-radius: 10px;
+    border: 1px solid rgba(255,255,255,.12);
+    box-shadow: none !important;
+  }
+  html:not(.desktop) #np.lyric-mode .np-meta {
+    grid-area: meta; margin: 0; padding: 0 2.4rem 0 0; text-align: left;
+    min-width: 0;
+  }
+  html:not(.desktop) #np.lyric-mode .np-title {
+    font: 600 0.98rem/1.3 var(--sans); color: #fff;
+    padding-right: 0; margin: 0;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  html:not(.desktop) #np.lyric-mode .np-artist {
+    font: 400 0.78rem/1.3 var(--sans); color: rgba(255,255,255,.58); margin-top: 0.1rem;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  html:not(.desktop) #np.lyric-mode #np-album { display: none; }
+  html:not(.desktop) #np.lyric-mode .np-fav {
+    top: 50%; right: 0.15rem; transform: translateY(-50%);
+    width: 2.2rem; height: 2.2rem;
+  }
+  html:not(.desktop) #np.lyric-mode .np-fav .ico { width: 1.35rem; height: 1.35rem; }
+  html:not(.desktop) #np.lyric-mode .np-seek { grid-area: seek; margin: 0.5rem 0 0; }
+  html:not(.desktop) #np.lyric-mode .np-times { margin-top: 0.1rem; font-size: 0.7rem; }
+  html:not(.desktop) #np.lyric-mode .np-abctl,
+  html:not(.desktop) #np.lyric-mode .np-ab,
+  html:not(.desktop) #np.lyric-mode .mnext,
+  html:not(.desktop) #np.lyric-mode .msec { display: none !important; }
+  html:not(.desktop) #np.lyric-mode .ctl {
+    grid-area: ctl; width: 100%;
+    margin: 0.25rem 0 0; padding: 0 0 0.1rem !important;
+    justify-content: space-between;
+  }
+  html:not(.desktop) #np.lyric-mode .ctl button { width: 2.4rem; height: 2.4rem; }
+  html:not(.desktop) #np.lyric-mode .ctl .sm { width: 2.4rem; height: 2.4rem; }
+  html:not(.desktop) #np.lyric-mode .ctl .big { width: 3.5rem; height: 3.5rem; }
+  html:not(.desktop) #np.lyric-mode .ctl .big .ico { width: 1.6rem; height: 1.6rem; }
+  html:not(.desktop) #np.lyric-mode .ctl .ico { width: 1.3rem; height: 1.3rem; }
+}
+
+/* çok kısa ekranlarda söz alanı küçülür, kart küçülmez */
+@media (max-width: 899px) and (max-height: 700px) {
+  html:not(.desktop) #np.lyric-mode .lyric-line { font-size: 0.95rem; padding: 0.45rem 0.7rem; }
+  html:not(.desktop) #np.lyric-mode .lyrics-head { display: none; }
+}
+
+/* Tur 13: Parça / Şarkı sözleri anahtarı her iki görünümde de üstte kalır.
+   Menüden seçim kaldırıldı; geçiş anahtar ve yatay kaydırma ile yapılır. */
+@media (max-width: 899px) {
+  html:not(.desktop) #player:not(.is-sc) #np .np-tabs {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr;
+    flex: none; width: 100%;
+    margin: 0.1rem 0 0.55rem;
+    padding: 4px;
+    border: 1px solid rgba(255,255,255,.12) !important;
+    border-radius: 999px;
+    background: rgba(255,255,255,.07);
+    overflow: hidden;
+  }
+  html:not(.desktop) #player:not(.is-sc) #np .np-tabs button {
+    border: none !important; border-radius: 999px;
+    padding: 0.6rem 0.5rem;
+    color: rgba(255,255,255,.66);
+    font: 600 0.84rem/1 var(--sans); letter-spacing: 0;
+    background: transparent;
+  }
+  html:not(.desktop) #player:not(.is-sc) #np .np-tabs button[aria-selected="true"] {
+    background: rgba(255,255,255,.17); color: #fff;
+  }
+  /* Anahtar görünürken kapak biraz yukarıdan başlasın. */
+  html:not(.desktop) #player:not(.is-sc) #np:not(.lyric-mode) .np-cover { margin-top: 1.2dvh; }
+}
+
+/* Tur 14: Parça ↔ Şarkı sözleri geçişi yumuşak (ani kesme yok). */
+@media (max-width: 899px) {
+  html:not(.desktop) #np .np-track.np-fade-out,
+  html:not(.desktop) #np .np-lyrics.np-fade-out {
+    opacity: 0;
+    transform: scale(0.985);
+    transition: opacity 120ms ease, transform 120ms ease;
+  }
+  html:not(.desktop) #np .np-track.np-in-left {
+    animation: np-in-left 340ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  }
+  html:not(.desktop) #np .np-lyrics.np-in-right {
+    animation: np-in-right 340ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  }
+}
+@keyframes np-in-right {
+  from { opacity: 0; transform: translateX(30px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes np-in-left {
+  from { opacity: 0; transform: translateX(-30px); }
+  to { opacity: 1; transform: none; }
 }

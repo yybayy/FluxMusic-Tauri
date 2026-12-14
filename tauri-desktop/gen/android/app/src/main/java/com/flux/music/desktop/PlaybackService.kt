@@ -18,6 +18,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import org.json.JSONObject
@@ -34,6 +35,7 @@ class PlaybackService : MediaSessionService() {
     private val main = Handler(Looper.getMainLooper())
     private var player: ExoPlayer? = null
     private var session: MediaSession? = null
+    private lateinit var provider: DefaultMediaNotificationProvider
 
     data class Req(
         val url: String,
@@ -81,6 +83,14 @@ class PlaybackService : MediaSessionService() {
                         emit("state", isPlaying)
                     }
 
+                    override fun onPositionDiscontinuity(
+                        oldPosition: Player.PositionInfo,
+                        newPosition: Player.PositionInfo,
+                        reason: Int
+                    ) {
+                        emitPos()
+                    }
+
                     override fun onPlaybackStateChanged(state: Int) {
                         Log.d(TAG, "FLUX player hazırlık durumu: ${stateName(state)}")
                         emitState(state)
@@ -103,6 +113,11 @@ class PlaybackService : MediaSessionService() {
                 })
             }
         player = p
+        val openApp = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val next = CommandButtonNext()
         val prev = CommandButtonPrev()
         session = MediaSession.Builder(this, p)
@@ -120,7 +135,7 @@ class PlaybackService : MediaSessionService() {
                                 .add(prev.command)
                                 .build()
                         )
-                        .setCustomLayout(listOf(next.button, prev.button))
+                        .setCustomLayout(listOf(prev.button, next.button))
                         .build()
                 }
 
@@ -139,7 +154,18 @@ class PlaybackService : MediaSessionService() {
                     )
                 }
             })
+            .setSessionActivity(openApp)
             .build()
+        // Bildirim: önceki/sonraki düğmeleri + sistemin çalma çubuğu (seek).
+        // İlerleme, geçen/toplam süre ve kapak MediaSession üzerinden senkron olur.
+        provider = DefaultMediaNotificationProvider(this).apply {
+            setSmallIcon(android.R.drawable.ic_media_play)
+        }
+        setMediaNotificationProvider(provider)
+        // KRİTİK: Oturumu hizmete kaydet. MediaNotificationManager ancak addSession
+        // sonrası bildirim denetleyicisini bağlar; kayıt yoksa bildirim hiç oluşmaz
+        // (denetleyici listesinde oturum görünür ama bildirim mesajı çıkmaz).
+        session?.let { addSession(it) }
         // Hizmet açılmadan gelen yükleme isteği varsa şimdi uygula.
         pending?.let {
             pending = null
@@ -195,7 +221,7 @@ class PlaybackService : MediaSessionService() {
     /** Akış adresine göre başlıklar: YouTube ve SoundCloud farklı başlık ister. */
     private fun headersFor(url: String): Map<String, String> {
         val yt = url.contains("googlevideo") || url.contains("youtube")
-        Log.d(TAG, "FLUX akış adresi alındı: ${url.take(60)}… headers=${if (yt) "youtube" else "soundcloud"}")
+        Log.d(TAG, "FLUX akış adresi alındı: ${url.take(60)}… headers=${if (yt) "youtube" else "soundcloud"} potVar=${url.contains("&pot=")} uzunluk=${url.length}")
         return if (yt) mapOf(
             "User-Agent" to UA,
             "Origin" to "https://www.youtube.com",
@@ -232,6 +258,8 @@ class PlaybackService : MediaSessionService() {
         val meta = MediaMetadata.Builder()
             .setTitle(r.title)
             .setArtist(r.artist)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+            .setIsBrowsable(false)
             .apply { if (r.art.isNotEmpty()) setArtworkUri(Uri.parse(r.art)) }
             .build()
         val item = MediaItem.Builder().setUri(r.url).setMediaMetadata(meta).build()

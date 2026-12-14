@@ -40,7 +40,7 @@ class MainActivity : TauriActivity() {
     }
     hideSystemBars()
 
-    PlayerBridge.init(applicationContext)
+    PlayerBridge.init(this)
     if (Build.VERSION.SDK_INT >= 33 &&
       checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     ) {
