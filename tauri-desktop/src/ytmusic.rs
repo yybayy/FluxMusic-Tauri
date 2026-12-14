@@ -837,9 +837,39 @@ fn card(it: &Value, artists: bool) -> Option<Value> {
     Some(json!({"kind":"list","list":list,"title":title,"artist":sub,"thumb":thumb}))
 }
 
-fn header_all_id(head_node: Option<&Value>) -> Option<String> {
+fn pct_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            let h = std::str::from_utf8(&b[i + 1..i + 3]).unwrap_or("");
+            if let Ok(v) = u8::from_str_radix(h, 16) { out.push(v); i += 3; continue; }
+        }
+        out.push(b[i]); i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+/// Raf öğelerindeki liste kimliklerini virgüllü tek metinde toplar.
+fn shelf_list_ids(items: &[Value]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for it in items {
+        if it.get("kind").and_then(|x| x.as_str()) == Some("list") {
+            if let Some(lst) = it.get("list").and_then(|x| x.as_str()) {
+                if !lst.is_empty() && !out.iter().any(|x| x == lst) {
+                    out.push(lst.to_string());
+                }
+            }
+        }
+    }
+    out.join(",")
+}
+
+
+fn header_all(head_node: Option<&Value>) -> Option<(String, String)> {
     // musicCarouselShelfBasicHeaderRenderer.moreContentButton.browseEndpoint:
     // browseId (VL…/MPAD…/U …) ya da watchEndpoint.watchPlaylistEndpoint.playlistId (RD…)
+    // UC kanallarında browseId + params birlikte hedef sekmeye gider
     let btn = first(head_node?, "moreContentButton")?;
     let be = first(&btn, "browseEndpoint");
     if let Some(b) = &be {
@@ -847,14 +877,15 @@ fn header_all_id(head_node: Option<&Value>) -> Option<String> {
             // Sadece gerçek liste/sayfa kimlikleri: VL/MPLA/MPRE/RD ya da UC sanatçı.
             // FEmusic_* bölümleri liste sayfası değildir (gövde koleksiyonu yok).
             let ok = pid.starts_with("VL") || pid.starts_with("MPRE") || pid.starts_with("RD") || pid.starts_with("UC") || (pid.starts_with("MP") && pid.len() > 4);
-            if ok { return Some(pid.to_string()); }
+            let params = pct_decode(b.get("params").and_then(|x| x.as_str()).unwrap_or(""));
+            if ok { return Some((pid.to_string(), params)); }
             return None;
         }
     }
     let we = first(&btn, "watchEndpoint");
     if let Some(w) = &we {
         if let Some(pid) = w.get("playlistId").and_then(|x| x.as_str()).filter(|s| !s.is_empty()) {
-            return Some(pid.to_string());
+            return Some((pid.to_string(), String::new()));
         }
     }
     None
@@ -1095,18 +1126,106 @@ pub async fn similar(app: &App, video_id: &str) -> Result<Value, String> {
 }
 
 /// Ana sayfa rafından "Diğer": gerçek hedefi aç (UC → sanatçı, diğerleri → browse sayfası).
-pub async fn open_section(app: &App, id: &str) -> Result<Value, String> {
-    if id.starts_with("UC") && !id.starts_with("UC.") {
+pub async fn open_section(app: &App, id: &str, params: &str, extra_ids: &str, title: &str) -> Result<Value, String> {
+    // RD özet listesi: önce radyo paneli, boşsa VL ile browse.
+    if id.starts_with("RD") {
+        let mut songs: Vec<Song> = Vec::new();
+        if let Ok(v) = radio(app, id).await {
+            if !v.1.is_empty() {
+                let arr: Vec<Value> = v.1.iter().map(|sg| sg.ui_json()).collect();
+                return Ok(json!({"name": v.0.unwrap_or_else(|| id.to_string()), "songs": arr}));
+            }
+        }
+        let mut page_name = id.to_string();
+        if let Ok((nm, ls)) = playlist_page(app, id, 500, false).await {
+            if let Some(n) = nm { if !n.is_empty() { page_name = n; } }
+            songs.extend(ls);
+        }
+        if !songs.is_empty() {
+            let arr: Vec<Value> = songs.iter().map(|sg| sg.ui_json()).collect();
+            return Ok(json!({"name": page_name, "songs": arr}));
+        }
+        return Err("YouTube HTTP 400".into());
+    }
+    // Rafın kendi liste kartları (örn. "Özetler": LR…/RD… özet listeleri) verildiğinde
+    // sayfayı onların şarkılarıyla doldur. UC+params browse'u varsayılan sekmeyi veriyor.
+    if id.starts_with("UC") && !extra_ids.is_empty() {
+        let mut songs: Vec<Song> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for raw in extra_ids.split(',') {
+            let lid = raw.trim();
+            if lid.is_empty() {
+                continue;
+            }
+            let opened = if lid.starts_with("RD") {
+                match radio(app, lid).await {
+                    Ok(v) if !v.1.is_empty() => Ok(v),
+                    _ => playlist_page(app, lid, 500, false).await,
+                }
+            } else {
+                playlist_page(app, lid, 500, false).await
+            };
+            if let Ok((_, ls)) = opened {
+                for sg in ls {
+                    if seen.insert(sg.id.clone()) {
+                        songs.push(sg);
+                    }
+                }
+            }
+            if songs.len() >= 500 {
+                break;
+            }
+        }
+        if !songs.is_empty() {
+            let arr: Vec<Value> = songs.iter().map(|sg| sg.ui_json()).collect();
+            let page_name = if !title.is_empty() { title.to_string() } else { id.to_string() };
+            return Ok(json!({"name": page_name, "songs": arr}));
+        }
+    }
+    if id.starts_with("UC") && !id.starts_with("UC.") && params.is_empty() {
         let a = artist(app, id).await?;
+        let name = a.get("name").cloned().unwrap_or(Value::String("sanatçı".into()));
+        let mut songs: Vec<Value> = a.get("songs").cloned().and_then(|v| v.as_array().cloned()).unwrap_or_default();
+        // "Özetler" rafının UC kimliği bir kanal sayfasıdır; şarkı rafı yok,
+        // içinde özet oynatma listeleri var. Şarkı listesi boşsa listelerin
+        // (ve raflardaki liste kartlarının) içindeki gerçek şarkıları topla.
+        if songs.is_empty() {
+            let mut seen: HashSet<String> = HashSet::new();
+            let mut list_ids: Vec<String> = Vec::new();
+            let mut push_id = |v: &Value| {
+                if let Some(lst) = v.get("list").and_then(|x| x.as_str()) {
+                    let k = if lst.starts_with("RD") { lst.to_string() } else if lst.starts_with("VL") { lst.to_string() } else { format!("VL{lst}") };
+                    if list_ids.len() < 6 && !list_ids.contains(&k) { list_ids.push(k); }
+                }
+            };
+            for v in a.get("lists").and_then(|x| x.as_array()).cloned().unwrap_or_default().iter() { push_id(v); }
+            for sh in a.get("shelves").and_then(|x| x.as_array()).cloned().unwrap_or_default().iter() {
+                for v in sh.get("items").and_then(|x| x.as_array()).cloned().unwrap_or_default().iter() {
+                    if v.get("kind").and_then(|x| x.as_str()) == Some("list") { push_id(v); }
+                }
+            }
+            for lid in list_ids {
+                let opened = if lid.starts_with("RD") { radio(app, &lid).await } else { playlist_page(app, &lid, 500, false).await };
+                if let Ok((_, ls)) = opened {
+                    for s in ls {
+                        if seen.insert(s.id.clone()) { songs.push(s.ui_json()); }
+                    }
+                }
+                if songs.len() >= 500 { break; }
+            }
+        }
         let mut out = Map::new();
-        out.insert("name".into(), a.get("name").cloned().unwrap_or(Value::String("sanatçı".into())));
-        out.insert("songs".into(), a.get("songs").cloned().unwrap_or(json!([])));
+        out.insert("name".into(), name);
+        out.insert("songs".into(), Value::Array(songs));
         return Ok(Value::Object(out));
     }
     // browse sayfası: musicShelfRenderer / musicCarouselShelfRenderer içindeki tüm şarkı+kartlar
-    let mut r = post(app, "browse", json!({"browseId": id}), "", app.account.logged_in()).await?;
+    let mut body0 = json!({"browseId": id});
+    if !params.is_empty() { body0["params"] = json!(params); }
+    let mut r = post(app, "browse", body0, "", app.account.logged_in()).await?;
     let mut songs: Vec<Song> = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let mut card_lists: Vec<String> = Vec::new();
     let mut pages = 0;
     loop {
         for sh in all(&r, "musicShelfRenderer") {
@@ -1125,6 +1244,23 @@ pub async fn open_section(app: &App, id: &str) -> Result<Value, String> {
                         if seen.insert(s.id.clone()) { songs.push(s); }
                     }
                 }
+                if let Some(tw) = c.get("musicTwoRowItemRenderer") {
+                    if let Some(cardv) = card(tw, true) {
+                        if cardv.get("kind").and_then(|x| x.as_str()) == Some("list") {
+                            if let Some(lst) = cardv.get("list").and_then(|x| x.as_str()) {
+                                let k = lst.to_string();
+                                if !card_lists.contains(&k) { card_lists.push(k); }
+                            }
+                        }
+                        if cardv.get("kind").and_then(|x| x.as_str()) == Some("song") {
+                            let sid = cardv.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
+                            if !sid.is_empty() && seen.insert(sid.clone()) {
+                                let s = Song::new(sid, cardv.get("title").and_then(|x| x.as_str()).unwrap_or("?").to_string(), cardv.get("artist").and_then(|x| x.as_str()).unwrap_or("").to_string(), cardv.get("dur").and_then(|x| x.as_i64()).unwrap_or(0), cardv.get("thumb").and_then(|x| x.as_str()).unwrap_or("").to_string());
+                                songs.push(s);
+                            }
+                        }
+                    }
+                }
             }
         }
         if songs.len() >= 500 { break; }
@@ -1141,11 +1277,27 @@ pub async fn open_section(app: &App, id: &str) -> Result<Value, String> {
             _ => break,
         }
     }
+    {
+        // Sayfada liste kartları varsa (Özet listeleri gibi) içlerini de aç:
+        // UC+params sayfası yalnız bu kartları verir, şarkı listesi boş kalır.
+        let mut seen2: HashSet<String> = songs.iter().map(|s| s.id.clone()).collect();
+        for lst in &card_lists {
+            if songs.len() >= 500 { break; }
+            let opened = if lst.starts_with("RD") { radio(app, lst).await } else { playlist_page(app, lst, 500, false).await };
+            if let Ok((_, ls)) = opened {
+                for s in ls { if seen2.insert(s.id.clone()) { songs.push(s); } }
+            }
+        }
+    }
     if songs.is_empty() {
         return Err("bölüm açılamadı ya da boş".into());
     }
     let arr: Vec<Value> = songs.iter().map(|s| s.ui_json()).collect();
-    Ok(json!({"name": id, "songs": arr}))
+    let pname = {
+        let n = text(first(&r, "musicResponsiveHeaderRenderer").or_else(|| first(&r, "musicDetailHeaderRenderer")).or_else(|| first(&r, "musicEditablePlaylistDetailHeaderRenderer")).as_ref().and_then(|h| h.get("title")));
+        if n.is_empty() { id.to_string() } else { n }
+    };
+    Ok(json!({"name": pname, "songs": arr}))
 }
 
 /// Ana sayfa. (Kotlin home)
@@ -1207,7 +1359,9 @@ pub async fn home(app: &App, params: Option<&str>) -> Result<Value, String> {
                 }
             }
             if !items.is_empty() {
-                let all = header_all_id(head.as_ref());
+                let allp = header_all(head.as_ref());
+                let all = allp.as_ref().map(|x| x.0.clone());
+                let all_lists = shelf_list_ids(&items);
                 let mut obj = json!({
                     "title": title,
                     "strap": text(head.as_ref().and_then(|h| h.get("strapline"))),
@@ -1215,8 +1369,12 @@ pub async fn home(app: &App, params: Option<&str>) -> Result<Value, String> {
                     "rows": rows * 2 > items.len(),
                     "items": items,
                 });
+                if !all_lists.is_empty() {
+                    obj["allLists"] = json!(all_lists);
+                }
                 if let Some(a) = all {
                     obj["all"] = json!(a);
+                    if let Some((_, prm)) = &allp { if !prm.is_empty() { obj["allParams"] = json!(prm); } }
                 }
                 out.push(obj);
             }
@@ -1253,7 +1411,9 @@ pub async fn home(app: &App, params: Option<&str>) -> Result<Value, String> {
                 }
             }
             if !items.is_empty() {
-                let all = header_all_id(Some(&sh));
+                let allp = header_all(Some(&sh));
+                let all = allp.as_ref().map(|x| x.0.clone());
+                let all_lists = shelf_list_ids(&items);
                 let mut obj = json!({
                     "title": title,
                     "strap": text(sh.get("subtitle")),
@@ -1261,8 +1421,12 @@ pub async fn home(app: &App, params: Option<&str>) -> Result<Value, String> {
                     "rows": rows * 2 > items.len(),
                     "items": items,
                 });
+                if !all_lists.is_empty() {
+                    obj["allLists"] = json!(all_lists);
+                }
                 if let Some(a) = all {
                     obj["all"] = json!(a);
+                    if let Some((_, prm)) = &allp { if !prm.is_empty() { obj["allParams"] = json!(prm); } }
                 }
                 out.push(obj);
             }

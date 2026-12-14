@@ -1477,7 +1477,7 @@
           '<button type="button" class="hs-arrow" data-dir="-1">‹</button><button type="button" class="hs-arrow" data-dir="1">›</button></div>' : "") +
         playAll +
         '<span class="src">' + sec.src + "</span></div>" +
-        '<div class="hscroll hs-' + sec.style + '" data-sec="' + esc(key) + '" data-all="' + esc(sec.all || "") + '">' + cells + "</div></section>";
+        '<div class="hscroll hs-' + sec.style + '" data-sec="' + esc(key) + '" data-all="' + esc(sec.all || "") + '" data-allp="' + esc(sec.allParams || "") + '" data-alllists="' + esc(sec.allLists || "") + '">' + cells + "</div></section>";
     }).join("");
     $$(".hscroll", el).forEach((h) => { if (keep[h.dataset.sec]) h.scrollLeft = keep[h.dataset.sec]; });
   }
@@ -1894,13 +1894,13 @@
     });
   }
 
-  function openYtList(ref, name, thumb) {
+  function openYtList(ref, name, thumb, params, extraLists) {
     if (!S.online) { toast("internet yok", true); return; }
     const m = /[?&]list=([\w-]+)/.exec(ref || "");
     const id = m ? m[1] : (/^[\w-]+$/.test(ref || "") ? ref : null);
     openSheet({ kind: "yt", url: ref, name: name || "LİSTE", thumb: thumb || "", loading: true, songs: [] });
     spinner($("#sheet-spin"), true);
-    (id ? call("openYt", id) : call("openList", ref)).then((d) => {
+    (id ? call("openYt", id, params || "", extraLists || "", name || "") : call("openList", ref)).then((d) => {
       if (!sh || sh.url !== ref) return;
       spinner($("#sheet-spin"), false);
       sh.loading = false; sh.name = name || d.name; sh.songs = d.songs || [];
@@ -3956,7 +3956,7 @@
       const hs = $(".hscroll", sec);
       if (mo) {
         const all = hs && hs.dataset.all;
-        if (DESKTOP && MODE === "yt" && all) { openYtList(all, sec.querySelector("h2")?.textContent || "Liste"); return; }
+        if (DESKTOP && MODE === "yt" && all) { openYtList(all, sec.querySelector("h2")?.textContent || "Liste", "", hs.dataset.allp || "", hs.dataset.alllists || ""); return; }
         sec.classList.toggle("is-all"); mo.textContent = sec.classList.contains("is-all") ? "Daralt" : "Diğer"; return;
       }
       hs.scrollBy({ left: Number(ar.dataset.dir) * hs.clientWidth * 0.9, behavior: "smooth" });

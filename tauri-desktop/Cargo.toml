@@ -28,7 +28,6 @@ futures-util = "0.3"
 percent-encoding = "2"
 dirs = "5"
 regex-lite = "0.1"
-md5 = "0.7"
 include_dir = "0.7"
 
 # Windows'ta mpv alt sürecini iş nesnesine (job) bağlamak için: uygulama kapanınca
