@@ -21,11 +21,11 @@ pub struct App {
     pub yt_secure: Option<SecureStore>,
     /// Windows dışında (Android/Linux) YouTube çerezi burada tutulur.
     pub yt_cookie_store: FileStore,
-    pub lastfm_secure: Option<SecureStore>,
     pub persist_yt_cookie: bool,
     pub sc: ScState,
     pub sc_store: FileStore,
     pub sc_yt_store: FileStore,
+    pub history: crate::history::History,
 }
 
 impl App {
@@ -40,11 +40,6 @@ impl App {
         } else {
             None
         };
-        let lastfm_secure = if crate::desktop::windows() {
-            Some(SecureStore::open(data_dir.join("lastfm-protected.json")))
-        } else {
-            None
-        };
         let persist_yt_cookie = yt_secure.is_some();
         App {
             taste: crate::taste::Taste::open(data_dir.join("taste.json")),
@@ -56,11 +51,11 @@ impl App {
             account_store: FileStore::open(data_dir.join("account.json")),
             yt_secure,
             yt_cookie_store: FileStore::open(data_dir.join("youtube-cookie.json")),
-            lastfm_secure,
             persist_yt_cookie,
             sc: ScState::new(),
             sc_store: FileStore::open(data_dir.join("sc.json")),
             sc_yt_store: FileStore::open(data_dir.join("scyt.json")),
+            history: crate::history::History::open(data_dir.join("history.json")),
             data_dir,
         }
     }

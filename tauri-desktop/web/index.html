@@ -123,35 +123,37 @@
     <!-- mini çalar: dokun → tam ekran çalar + sıra -->
     <div class="mini" id="mini" hidden>
       <i class="prog" id="mini-prog"></i>
-      <input type="range" class="pb-seek only-desktop" id="pb-seek" min="0" max="1000" step="1" value="0" aria-label="konum" />
+      <div class="pb-top only-desktop">
+        <input type="range" class="pb-seek" id="pb-seek" min="0" max="100000" step="1" value="0" aria-label="konum" />
+      </div>
       <div class="mini-now">
         <div class="art" id="mini-art"></div>
         <div class="t"><div class="nm" id="mini-title"><span id="mini-title-text"></span></div><div class="ar" id="mini-artist"></div><span class="mini-eq" aria-hidden="true"><i></i><i></i><i></i><i></i></span></div>
       </div>
-      <output class="pb-bubble" id="pb-bubble" hidden></output>
       <div class="pb-ctl only-desktop">
+        <button type="button" class="pb-b" id="pb-shuf" title="sıradakileri karıştır">⤮</button>
         <button type="button" class="pb-b" id="pb-back10" title="10 saniye geri sar">↶ 10</button>
         <button type="button" class="pb-b" id="pb-prev" title="önceki">|◀</button>
         <button type="button" class="pb-b pb-big" id="pb-play" title="çal / duraklat">▶</button>
         <button type="button" class="pb-b" id="pb-next" title="sonraki">▶|</button>
         <button type="button" class="pb-b" id="pb-forward10" title="10 saniye ileri sar">10 ↷</button>
-        <span class="pb-time mono" id="pb-time">0:00 / 0:00</span>
+        <button type="button" class="pb-b" id="pb-rep" title="tekrar">↻</button>
         <button type="button" class="pb-b pb-speed" id="pb-speed" title="oynatma hızı (1x varsayılan)">1×</button>
         <button type="button" class="pb-b pb-speed-reset" id="pb-speed-reset" title="hızı 1× yap">1× sıfırla</button>
       </div>
+      <output class="pb-bubble" id="pb-bubble" hidden></output>
       <div class="pb-mobile">
         <button class="b" type="button" id="mini-play">▶</button>
         <button class="b" type="button" id="mini-next">▶|</button>
       </div>
       <div class="mini-side">
+        <span class="pb-time mono only-desktop" id="pb-time">0:00 / 0:00</span>
         <div class="pb-acts only-desktop">
           <button type="button" class="pb-b" id="pb-like" title="beğen">♡</button>
           <button type="button" class="pb-b" id="pb-more" title="diğer">⋯</button>
         </div>
         <div class="pb-right only-desktop">
           <span class="pb-vol"><button type="button" class="pb-b" id="pb-mute" title="ses">🔈</button><input type="range" id="pb-vol" min="0" max="130" step="1" value="100" aria-label="ses" /></span>
-          <button type="button" class="pb-b" id="pb-rep" title="tekrar">↻</button>
-          <button type="button" class="pb-b" id="pb-shuf" title="sıradakileri karıştır">⤮</button>
           <button type="button" class="pb-b" id="pb-open" title="şu an çalıyor / sıra">▲</button>
           <button type="button" class="pb-b pb-size" id="pb-size" title="oynatıcı boyutu" aria-label="oynatıcı boyutu: kompakt">↕</button>
         </div>
@@ -174,7 +176,7 @@
   <div class="over" id="player" hidden>
     <div class="over-head">
       <button class="btn btn-ghost" type="button" id="player-close">⌄</button>
-      <h3>ŞU AN ÇALIYOR</h3>
+      <h3>Şu An Çalıyor</h3>
       <button class="btn btn-ghost" type="button" id="player-more">⋯</button>
     </div>
     <div class="page" id="now-page">
@@ -229,19 +231,28 @@
         </div>
         <div class="panel np" id="np">
           <div class="np-tabs" role="tablist" aria-label="Çalar görünümü">
-            <button type="button" data-now-view="track" aria-selected="true">PARÇA</button>
-            <button type="button" data-now-view="lyrics" aria-selected="false">SÖZLER</button>
+            <button type="button" data-now-view="track" aria-selected="true">Parça</button>
+            <button type="button" data-now-view="lyrics" aria-selected="false">Şarkı sözleri</button>
           </div>
           <div class="np-track" id="np-track">
           <div class="np-cover"><div class="art" id="np-art"></div></div>
           <div class="np-meta">
             <div class="np-title" id="np-title">sıra boş</div>
             <div class="np-artist" id="np-artist">kitaplıktan ya da aramadan şarkı ekle</div>
+            <div class="np-album" id="np-album" hidden></div>
             <div class="np-badges" id="np-badges"></div>
+            <button class="np-fav" type="button" id="np-fav" title="beğen" aria-label="beğen">♡</button>
           </div>
-          <div class="np-seek">
+          <div class="np-seek np-seek-wrap">
+            <div class="np-ab" id="np-ab" hidden><i class="ab-a" id="np-ab-a"></i><i class="ab-b" id="np-ab-b"></i></div>
             <input type="range" class="seek" id="np-seek" min="0" max="1000" step="1" value="0" />
             <div class="np-times"><span class="dot" id="np-pos">0:00</span><span class="dot" id="np-dur">0:00</span></div>
+            <div class="np-abctl">
+              <button class="btn btn-ghost" type="button" id="ab-set-a" title="Burayı A yap">A noktası</button>
+              <button class="btn btn-ghost" type="button" id="ab-set-b" title="Burayı B yap">B noktası</button>
+              <button class="btn btn-ghost" type="button" id="ab-clear" title="A-B tekrarını kapat">↺ A-B kapalı</button>
+              <span class="muted" id="ab-note" hidden></span>
+            </div>
           </div>
           <div class="ctl">
             <button class="sm" type="button" id="c-shuf" title="sıradakileri karıştır">⤮</button>
@@ -294,7 +305,7 @@
         <div class="set-menu" id="set-menu">
           <button type="button" data-open="acct"><span class="g">◉</span><span class="t"><b>Hesap</b><small id="sm-acct">YouTube Music girişi, eşitleme</small></span><i>›</i></button>
           <button type="button" data-open="lyrics"><span class="g">♫</span><span class="t"><b>Sözler</b><small>Senkron sözler ve sağlayıcı sırası</small></span><i>›</i></button>
-          <button type="button" data-open="lastfm"><span class="g">◉</span><span class="t"><b>Last.fm</b><small id="sm-lastfm">Dinleme geçmişini gönder</small></span><i>›</i></button>
+          <button type="button" data-open="stats"><span class="g">↗</span><span class="t"><b>Dinleme istatistikleri</b><small id="sm-stats">bugün ve bu hafta ne kadar dinledin</small></span><i>›</i></button>
           <button type="button" data-open="play"><span class="g">▶</span><span class="t"><b>Çalma</b><small>ses kalitesi, dokununca ne olsun</small></span><i>›</i></button>
           <button type="button" data-open="look"><span class="g">◐</span><span class="t"><b>Görünüm</b><small>arayüz stili ve renk paleti</small></span><i>›</i></button>
           <button type="button" data-open="dl"><span class="g">↓</span><span class="t"><b>İndirme</b><small id="sm-dl">otomatik indirme, depolama</small></span><i>›</i></button>
@@ -356,14 +367,6 @@
           <div id="lyr-provider-list"></div>
         </div>
 
-        <div class="panel sp" data-sp="lastfm" hidden>
-          <div class="panel-head"><h2>LAST.FM</h2></div>
-          <div class="opt"><div class="txt"><div class="n">Last.fm scrobble</div><div class="d">Yeterince dinlediğin şarkıları Last.fm geçmişine ekler.</div></div><button class="switch" type="button" role="switch" data-pref-switch="lastFmEnabled" aria-checked="false"></button></div>
-          <div class="opt col"><div class="head"><div class="n">Hesap</div></div><div class="d" id="lastfm-status">Bağlı değil</div><div class="row-btns"><button class="btn btn-solid" type="button" id="lastfm-authorize">LAST.FM'E BAĞLA</button><button class="btn" type="button" id="lastfm-finish" hidden>İZİN VERDİM</button><button class="btn btn-danger" type="button" id="lastfm-disconnect" hidden>BAĞLANTIYI KALDIR</button></div></div>
-          <div class="opt col"><div class="head"><div class="n">Uygulama API bilgileri</div></div><div class="d">Last.fm hesabı giriş bilgilerini değil, uygulamaya ait API key ve secret değerlerini gir. Secret işletim sisteminin güvenli kasasında saklanır; olay kayıtlarına yazılmaz.</div><label class="field"><span>API key</span><input id="lastfm-key" type="text" autocomplete="off" spellcheck="false" /></label><label class="field"><span>Secret</span><input id="lastfm-secret" type="password" autocomplete="new-password" /></label></div>
-          <p class="note">Last.fm tarayıcısında uygulamaya izin verip buraya dönünce “İzin verdim” düğmesine bas.</p>
-        </div>
-
         <div class="panel sp" data-sp="play" hidden>
           <div class="panel-head"><h2>ÇALMA</h2></div>
           <div class="opt col"><div class="head"><div class="n">Oynatıcı vurgu rengi</div></div><div class="d">Albüm kapağından renk al ya da uygulamanın sabit vurgu rengini kullan.</div><div class="seg" data-pref="playerAccent"><button type="button" data-v="cover">ALBÜMDEN</button><button type="button" data-v="fixed">SABİT RENK</button></div></div>
@@ -397,6 +400,45 @@
             <div class="txt"><div class="n">İnternetsizken atla</div><div class="d">İnternet yokken indirilmemiş şarkıya gelince sessizce sıradakine geç.</div></div>
             <button class="switch" type="button" role="switch" data-pref-switch="skipOffline" aria-checked="true"></button>
           </div>
+          <div class="opt">
+            <div class="txt"><div class="n">Akıllı karıştırma</div><div class="d">Yakın zamanda çalınanları arkaya atar, aynı sanatçıyı art arda koymaz. Yalnız sıradaki liste içinde çalışır.</div></div>
+            <button class="switch" type="button" role="switch" data-pref-switch="smartShuffle" aria-checked="true"></button>
+          </div>
+          <div class="opt col">
+            <div class="head"><div class="n">Ses düzeyi dengeleme (ReplayGain)</div></div>
+            <div class="d">Şarkılar arası ses farkını azaltır. Etiketli dosyalarda etki eder; YouTube/SoundCloud akışlarında etiket olmadığından değişmez. Kırpılmayı önlemek için -6 dB ön kazanç kullanılır.</div>
+            <div class="seg" data-pref="normalize">
+              <button type="button" data-v="off">KAPALI</button>
+              <button type="button" data-v="track">PARÇA</button>
+              <button type="button" data-v="album">ALBÜM</button>
+            </div>
+          </div>
+          <div class="opt col">
+            <div class="head"><div class="n">Geçiş sesi (crossfade)</div></div>
+            <div class="d">Şarkı bitime yaklaşırken ses yumuşakça azalır; sıradaki parça normal sesle başlar. Android'de desteklenmez.</div>
+            <div class="seg" data-pref="crossfadeSecs">
+              <button type="button" data-v="0">KAPALI</button>
+              <button type="button" data-v="4">4 SN</button>
+              <button type="button" data-v="8">8 SN</button>
+              <button type="button" data-v="12">12 SN</button>
+            </div>
+          </div>
+          <div class="opt">
+            <div class="txt"><div class="n">Boşluksuz çalma (gapless)</div><div class="d">Yerel dosyalarda sessiz aralığı kaldırır. Akışlarda kaynak boşluksuzluk bilgisi vermez (aradaki çözümleme süresi kalır).</div></div>
+            <button class="switch" type="button" role="switch" data-pref-switch="gapless" aria-checked="true"></button>
+          </div>
+          <div class="opt col">
+            <div class="head"><div class="n">Pano bağlantısı</div></div>
+            <div class="d">Pano düğmesine basınca panodaki YouTube/SoundCloud bağlantısı okunur ve oynatma seçeneği sunulur.</div>
+            <div class="row-btns"><button class="btn" type="button" id="clip-btn">PANODAKİ BAĞLANTIYI OKU</button></div>
+          </div>
+        </div>
+
+        <div class="panel sp" data-sp="stats" hidden>
+          <div class="panel-head"><h2>DİNLEME İSTATİSTİKLERİ</h2><div class="right"><button class="btn btn-ghost" type="button" id="hist-clear">GEÇMİŞİ TEMİZLE</button></div></div>
+          <div id="listen-stats"><p class="muted mono" style="font-size:.78rem">dinleme kaydı yok</p></div>
+          <div class="panel-head" style="margin-top:1rem"><h2>SON ÇALINANLAR</h2></div>
+          <div class="list" id="play-history"><div class="empty-box">geçmiş boş</div></div>
         </div>
 
         <div class="panel sp" data-sp="look" hidden>

@@ -11,9 +11,19 @@
     --ytm-chip: rgba(255, 255, 255, 0.11);
     --ytm-text-2: rgba(255, 255, 255, 0.62);
     --ytm-radius: 8px;
-    background: var(--ytm-bg);
+    /* Ana sayfa arka planı: düz siyah yerine koyu renk geçişi. Renkler düşük
+       doygunlukta ve koyu tabanın üzerinde; beyaz metin okunur kalır. */
+    background:
+      radial-gradient(120% 58% at 6% -12%, rgba(104, 74, 232, 0.38) 0%, rgba(104, 74, 232, 0) 62%),
+      radial-gradient(95% 46% at 102% -2%, rgba(206, 58, 118, 0.26) 0%, rgba(206, 58, 118, 0) 58%),
+      radial-gradient(130% 55% at 50% 112%, rgba(30, 104, 190, 0.24) 0%, rgba(30, 104, 190, 0) 64%),
+      linear-gradient(178deg, #15111f 0%, #0e0b15 40%, #08070b 100%);
+    background-color: #08070b;
   }
-  html:not(.desktop)[data-mode="yt"] body { background: var(--ytm-bg); }
+  /* Gövde saydam: geçiş html katmanında kalır, içerik üstüne boyanmaz. */
+  html:not(.desktop)[data-mode="yt"] body { background: transparent; }
+  /* Üst çubuk yarı saydam: arkadaki renk geçişi hafifçe görünür. */
+  html:not(.desktop)[data-mode="yt"] .topbar { background: rgba(16, 12, 24, 0.55); }
 
   /* Üst çubuk: mobilde ortak tek çubuk (mob.css Tur 7). YT'ye özel üst çubuk yok. */
   /* --- içerik boşlukları --- */
@@ -27,16 +37,23 @@
     margin: 0 -0.9rem;
   }
   html:not(.desktop)[data-mode="yt"] .ytm-chips button {
-    padding: 0.46rem 0.95rem;
-    border-radius: 0.5rem;
+    padding: 0.48rem 1rem;
+    border-radius: 999px;
     background: var(--ytm-chip);
-    font: 500 0.86rem/1.2 var(--sans);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    font: 500 0.84rem/1.2 var(--sans);
     color: #fff;
-    transform: translateZ(0);
+    transition: transform 120ms ease, background-color 140ms ease, color 140ms ease;
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-chips button:active,
+  html:not(.desktop)[data-mode="yt"] #chips button:active {
+    transform: scale(0.95);
   }
   html:not(.desktop)[data-mode="yt"] .ytm-chips button[aria-pressed="true"] {
-    background: #f1f1f1;
+    background: #f4f4f6;
     color: #0b0b0b;
+    border-color: transparent;
+    font-weight: 600;
   }
   html:not(.desktop)[data-mode="yt"] #chips {
     gap: 0.5rem;
@@ -48,12 +65,14 @@
   html:not(.desktop)[data-mode="yt"] #chips::-webkit-scrollbar { display: none; }
   html:not(.desktop)[data-mode="yt"] #chips button {
     flex: none;
-    padding: 0.46rem 0.9rem;
-    border-radius: 0.5rem;
+    padding: 0.48rem 0.95rem;
+    border-radius: 999px;
     background: var(--ytm-chip);
-    font: 500 0.84rem/1.2 var(--sans);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    font: 500 0.82rem/1.2 var(--sans);
     letter-spacing: 0;
     color: #fff;
+    transition: transform 120ms ease, background-color 140ms ease;
   }
 
   /* --- bölüm başlıkları ve satırlar --- */
@@ -73,19 +92,39 @@
   }
   html:not(.desktop)[data-mode="yt"] .hs-head h2::before { content: none; }
   html:not(.desktop)[data-mode="yt"] .hs-head .src { display: none; }
+  /* YT Music mobilde başlığın sağındaki "Play all" hapı. */
+  html:not(.desktop)[data-mode="yt"] .hs-play {
+    flex: none;
+    margin-left: auto;
+    padding: 0.34rem 0.85rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    background: none;
+    font: 600 0.76rem/1.2 var(--sans);
+    letter-spacing: 0.01em;
+    color: #fff;
+    transition: transform 120ms ease, background-color 140ms ease;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-play:active {
+    transform: scale(0.94);
+    background: rgba(255, 255, 255, 0.12);
+  }
 
   html:not(.desktop)[data-mode="yt"] .hscroll { gap: 0.75rem; padding-bottom: 0.25rem; }
   html:not(.desktop)[data-mode="yt"] .hs-cards { grid-auto-columns: 8.6rem; }
   html:not(.desktop)[data-mode="yt"] .hs-grid { grid-auto-columns: 7.6rem; }
 
   html:not(.desktop)[data-mode="yt"] .card,
-  html:not(.desktop)[data-mode="yt"] .tile { min-width: 0; }
+  html:not(.desktop)[data-mode="yt"] .tile { min-width: 0; transition: transform 120ms ease; }
+  html:not(.desktop)[data-mode="yt"] .card:active,
+  html:not(.desktop)[data-mode="yt"] .tile:active { transform: scale(0.97); }
   html:not(.desktop)[data-mode="yt"] .card .art,
   html:not(.desktop)[data-mode="yt"] .tile .art {
-    border-radius: var(--ytm-radius);
+    border-radius: 10px;
     overflow: hidden;
     border: none;
     aspect-ratio: 1;
+    box-shadow: 0 8px 20px -12px rgba(0, 0, 0, 0.88);
   }
   html:not(.desktop)[data-mode="yt"] .card.is-artist .art { border-radius: 50%; }
   /* kutucuk (tile) yerine kart: etiket kapağın ALTINDA olsun (YT Music gibi) */
@@ -176,18 +215,23 @@
   html:not(.desktop)[data-mode="yt"] .bnav > button[aria-selected="true"] .g { color: #fff; }
   html:not(.desktop)[data-mode="yt"] .bnav .bn-feed { display: none !important; }
 
-  /* --- mini çalar: ince ilerleme çizgisi, koyu zemin --- */
+  /* --- mini çalar: ince ilerleme çizgisi, yüzen koyu kart --- */
   html:not(.desktop)[data-mode="yt"] .mini {
-    background: #1b1b1b;
-    border-top: none;
+    margin: 0.35rem 0.6rem;
+    border-radius: 14px;
+    background: #1a1a1f;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 0 12px 28px -14px rgba(0, 0, 0, 0.92);
     gap: 0.7rem;
-    padding: 0.45rem 0.7rem;
+    padding: 0.48rem 0.72rem;
+    overflow: hidden;
   }
-  html:not(.desktop)[data-mode="yt"] .mini .prog { height: 2px; background: #fff; opacity: 0.9; top: 0; }
-  html:not(.desktop)[data-mode="yt"] .mini .art { width: 2.9rem; height: 2.9rem; border-radius: 4px; overflow: hidden; border: none; }
-  html:not(.desktop)[data-mode="yt"] .mini .nm { font: 500 0.88rem/1.25 var(--sans); color: #fff; }
+  html:not(.desktop)[data-mode="yt"] .mini .prog { height: 2px; background: #fff; opacity: 0.92; top: 0; }
+  html:not(.desktop)[data-mode="yt"] .mini .art { width: 2.85rem; height: 2.85rem; border-radius: 8px; overflow: hidden; border: none; }
+  html:not(.desktop)[data-mode="yt"] .mini .nm { font: 600 0.88rem/1.25 var(--sans); color: #fff; }
   html:not(.desktop)[data-mode="yt"] .mini .ar { font: 400 0.76rem/1.25 var(--sans); color: var(--ytm-text-2); }
-  html:not(.desktop)[data-mode="yt"] .mini button.b { border: none; color: #fff; }
+  html:not(.desktop)[data-mode="yt"] .mini button.b { border: none; color: #fff; transition: transform 120ms ease; }
+  html:not(.desktop)[data-mode="yt"] .mini button.b:active { transform: scale(0.9); }
   html:not(.desktop)[data-mode="yt"] .mini button.b .ico { width: 1.5rem; height: 1.5rem; }
   html:not(.desktop)[data-mode="yt"] .mini .mini-eq { display: none; }
 
@@ -248,21 +292,23 @@
 /* --- tam ekran çalar: YT Music düzeni ------------------------------------- */
 
 @media (max-width: 899px) {
+  /* Referans (yeni.png): koyu lacivert zemin + kapak çevresinde albüm renginden
+     yayılan ambiyans. Eski 42% kahve/ten rengi karışım referansa uymuyordu. */
   html:not(.desktop)[data-mode="yt"] #player {
-    background: linear-gradient(180deg, #2a1a1e 0%, #0b0b0b 38%, #0b0b0b 100%);
+    background:
+      radial-gradient(44% 33% at 50% 31%, rgba(12, 78, 175, .60) 0%, rgba(12, 78, 175, .48) 58%, transparent 100%),
+      linear-gradient(180deg, #070f25 0%, #071027 30%, #07102a 55%, #08102b 72%, #09132e 86%, #0a1636 95%, #071130 100%);
   }
   html:not(.desktop)[data-mode="yt"] #player .over-head {
     padding: calc(0.45rem + var(--sat, 0px)) 0.85rem 0.35rem;
     border-bottom: none;
     background: none;
   }
-  html:not(.desktop)[data-mode="yt"] #player .over-head h3 { font: 500 0.78rem/1 var(--sans); letter-spacing: 0.02em; color: var(--ytm-text-2); }
-  html:not(.desktop)[data-mode="yt"] #now-page { padding: 0 0.9rem calc(4.4rem + var(--sab, 0px)); }
   html:not(.desktop)[data-mode="yt"] .np { background: none; border: none; padding: 0; }
   html:not(.desktop)[data-mode="yt"] .np-tabs { display: none; }
-  html:not(.desktop)[data-mode="yt"] .np-cover { margin: 0.4rem auto 1.1rem; width: min(78vw, 21rem); }
-  html:not(.desktop)[data-mode="yt"] .np-cover .art { border-radius: 6px; overflow: hidden; border: none; box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55); }
-  html:not(.desktop)[data-mode="yt"] .np-meta { text-align: left; padding: 0; }
+  /* Kapak: tam genişlik, köşesiz — üstte/sağda/solda siyah şerit kalmaz. */
+  html:not(.desktop)[data-mode="yt"] .np-cover::before { display: none; }
+  /* Başlık/kontroller yan seyir çizgisinde (kapağın altında, sol hizalı) */
   html:not(.desktop)[data-mode="yt"] .np-title { font: 700 1.45rem/1.2 var(--sans); letter-spacing: -0.01em; color: #fff; }
   html:not(.desktop)[data-mode="yt"] .np-artist { font: 400 0.95rem/1.3 var(--sans); color: var(--ytm-text-2); margin-top: 0.2rem; }
   html:not(.desktop)[data-mode="yt"] .np-badges { display: none; }
@@ -270,14 +316,8 @@
   html:not(.desktop)[data-mode="yt"] .np-times { font: 400 0.72rem/1 var(--sans); color: var(--ytm-text-2); }
   html:not(.desktop)[data-mode="yt"] .np-seek input[type="range"] { height: 2px; }
   html:not(.desktop)[data-mode="yt"] .ctl { gap: 1.1rem; margin-top: 0.5rem; }
-  html:not(.desktop)[data-mode="yt"] .ctl button { border: none; background: none; color: #fff; }
-  html:not(.desktop)[data-mode="yt"] .ctl .big {
-    width: 3.6rem;
-    height: 3.6rem;
-    border-radius: 50%;
-    background: #fff;
-    color: #0b0b0b;
-  }
+  html:not(.desktop)[data-mode="yt"] .ctl button { border: none; background: none; color: #fff; transition: transform 120ms ease; }
+  html:not(.desktop)[data-mode="yt"] .ctl button:active { transform: scale(0.9); }
   html:not(.desktop)[data-mode="yt"] .np-lyrics { padding: 0.4rem 0 0; }
 
   /* alt sekmeler: Sıradakiler / Şarkı sözleri / İlgili */

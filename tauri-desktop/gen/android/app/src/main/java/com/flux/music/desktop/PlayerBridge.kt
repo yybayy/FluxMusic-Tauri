@@ -13,9 +13,16 @@ import org.json.JSONObject
  */
 object PlayerBridge {
     private var appContext: Context? = null
+    private var activityRef: java.lang.ref.WeakReference<android.app.Activity>? = null
+
+    /** PO basımı için etkinlik bağlamı (WebView pencereye eklenmeli). */
+    private fun poCtx(): Context? = activityRef?.get() ?: appContext
 
     fun init(context: Context) {
         appContext = context.applicationContext
+        if (context is android.app.Activity) {
+            activityRef = java.lang.ref.WeakReference(context)
+        }
         // Teşhis: uygulama içinden DNS çözümü (sorun ağ mı, ad çözümü mü?).
         Thread {
             for (h in listOf("www.youtube.com", "youtubei.googleapis.com", "soundcloud.com")) {
@@ -29,6 +36,14 @@ object PlayerBridge {
         }.start()
         // JNI sınıf önbelleği: Java ana iş parçacığında sınıfı Rust'a tanıt.
         runCatching { nativeInit() }
+        // PO-token basımı: açılışta başlat (seed video; hedef videoda tazelenir).
+        poCtx()?.let { PoMinter.ensure(it) }
+        Thread {
+            while (true) {
+                Thread.sleep(20 * 60 * 1000L)
+                poCtx()?.let { PoMinter.ensure(it) }
+            }
+        }.apply { isDaemon = true }.start()
     }
 
     private external fun nativeInit()
@@ -99,15 +114,18 @@ object PlayerBridge {
         }
     }
 
-    /** YouTube parçasını NewPipeExtractor ile çözer: doğrudan ses akışı adresi. */
+    /** YouTube parçasını çözer: PO-token'lı Innertube, tokensız, sonra NewPipe. */
     @JvmStatic
-    fun resolveYt(videoId: String): String? = try {
-        val u = YtResolver.audioUrl("https://www.youtube.com/watch?v=$videoId")
-        android.util.Log.d("FluxResolve", "FLUX çözümleme tamam: ${if (u == null) "adres yok" else u.take(60)}")
-        u
-    } catch (e: Throwable) {
-        android.util.Log.e("FluxResolve", "FLUX çözümleme hatası: " + e.javaClass.simpleName + ": " + e.message, e)
-        null
+    fun resolveYt(videoId: String): String? {
+        return try {
+            // Token videoId'ye de bağlı: hedef video için taze token basılması gerekir.
+            val u = YtResolver.audioUrlByVideoId(videoId, poCtx())
+            android.util.Log.d("FluxResolve", "FLUX çözümleme tamam: ${if (u == null) "adres yok" else u.take(60)}")
+            u
+        } catch (e: Throwable) {
+            android.util.Log.e("FluxResolve", "FLUX çözümleme hatası: " + e.javaClass.simpleName + ": " + e.message, e)
+            null
+        }
     }
 
     /** YouTube araması: [{"id","title","artist","dur","thumb"}] JSON'u. */

@@ -10,7 +10,7 @@ pub mod desktop;
 pub mod downloads;
 pub mod extract;
 pub mod hls;
-pub mod lastfm;
+pub mod history;
 pub mod library;
 pub mod logbook;
 pub mod lyrics;

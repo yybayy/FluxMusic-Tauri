@@ -18,7 +18,6 @@
   var SET = {
     acct: '<circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="10" r="2.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7.4 17.6a4.9 4.9 0 0 1 9.2 0" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
     lyrics: '<path d="M9 17.4V6.6l9-1.8v10.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><circle cx="6.6" cy="17.6" r="2.4" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="15.6" cy="15.6" r="2.4" fill="none" stroke="currentColor" stroke-width="1.6"/>',
-    lastfm: '<circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M9.4 15.6V8.4h2.2a2.2 2.2 0 0 1 0 4.4H9.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>',
     play: '<path d="M8.6 5.8 18 12l-9.4 6.2z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>',
     look: '<circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 3.6a8.4 8.4 0 0 1 0 16.8z" fill="currentColor"/>',
     dl: '<path d="M12 4v10m0 0 3.6-3.6M12 14l-3.6-3.6M5 18.4h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',

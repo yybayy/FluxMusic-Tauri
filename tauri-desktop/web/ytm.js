@@ -37,25 +37,6 @@
     });
   }
 
-  /** Üst çubukta arama düğmesi (profilin solunda). */
-  function searchButton() {
-    var top = document.querySelector(".topbar");
-    if (!top || document.getElementById("ytm-search")) return;
-    var b = document.createElement("button");
-    b.type = "button";
-    b.id = "ytm-search";
-    b.className = "ib";
-    b.setAttribute("aria-label", "ara");
-    b.innerHTML = ICONS.search;
-    b.addEventListener("click", function () {
-      var target = document.querySelector('.bnav button[data-tab="search"]');
-      if (target) target.click();
-    });
-    var me = top.querySelector("#me");
-    if (me && me.parentNode === top) top.insertBefore(b, me);
-    else top.appendChild(b);
-  }
-
   /** Tam ekran çaların alt sekmeleri: Sıradakiler / Şarkı sözleri / İlgili. */
   function playerTabs() {
     var pl = document.getElementById("player");
@@ -103,7 +84,6 @@
   function apply() {
     if (!isYtm()) return;
     nav();
-    searchButton();
     playerTabs();
   }
 

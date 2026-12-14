@@ -5,8 +5,8 @@
   "use strict";
   const ASYNC = new Set(["search", "searchAll", "importLink", "openList", "openYt", "home", "similar", "artist",
     "syncAccount", "syncList", "scanLocal", "login", "scLogin", "scSync", "pickDlDir", "pickLocalDir",
-    "scTrack", "scListCard", "scMore", "scLibrary", "scFollow", "scComments", "scWave", "scLike", "scComment", "scFeed",
-    "lyrics", "lastFmBegin", "lastFmFinish"]);
+    "scTrack", "scResolve", "listenStats", "playHistory", "clearHistory", "scListCard", "scMore", "scLibrary", "scFollow", "scComments", "scWave", "scLike", "scComment", "scFeed",
+    "lyrics"]);
 
   function post(name, args, async) {
     const x = new XMLHttpRequest();

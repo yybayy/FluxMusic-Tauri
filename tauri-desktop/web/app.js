@@ -90,13 +90,48 @@
     return '<div class="art">' + (src ? '<img loading="lazy" decoding="async" src="' + esc(src) + '" onerror="this.remove()" alt="">' : "") + "</div>";
   }
 
+  /**
+   * Kapak renginden buton rengi: aynı renk tonu, ama okunur bir parlaklık ve
+   * doygunluk. Renk neredeyse griyse boş döner; CSS varsayılan mavi kalır.
+   */
+  function vividAccent(color) {
+    const m = /rgb\((\d+)[ ,]+(\d+)[ ,]+(\d+)\)/.exec(color || "");
+    if (!m) return "";
+    const r = +m[1] / 255, g = +m[2] / 255, b = +m[3] / 255;
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+    const l0 = (max + min) / 2;
+    let h = 0;
+    const s0 = d ? (l0 > 0.5 ? d / (2 - max - min) : d / (max + min)) : 0;
+    if (d) {
+      if (max === r) h = ((g - b) / d + (g < b ? 6 : 0));
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h *= 60;
+    }
+    if (s0 < 0.12) return "";
+    const s = Math.max(0.5, Math.min(1, s0));
+    const l = Math.max(0.44, Math.min(0.54, l0));
+    const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs(((h / 60) % 2) - 1)), m2 = l - c / 2;
+    let rr, gg, bb;
+    if (h < 60) { rr = c; gg = x; bb = 0; }
+    else if (h < 120) { rr = x; gg = c; bb = 0; }
+    else if (h < 180) { rr = 0; gg = c; bb = x; }
+    else if (h < 240) { rr = 0; gg = x; bb = c; }
+    else if (h < 300) { rr = x; gg = 0; bb = c; }
+    else { rr = c; gg = 0; bb = x; }
+    return `rgb(${Math.round((rr + m2) * 255)} ${Math.round((gg + m2) * 255)} ${Math.round((bb + m2) * 255)})`;
+  }
+
   /** Aksan rengini mini çalara ve tam ekran çalara birlikte yaz (degrade arka plan için). */
   function setAccent(color) {
+    const strong = vividAccent(color);
     ["#mini", "#player"].forEach((sel) => {
       const el = $(sel);
       if (!el) return;
       if (color) el.style.setProperty("--player-accent", color);
       else el.style.removeProperty("--player-accent");
+      if (strong) el.style.setProperty("--player-accent-strong", strong);
+      else el.style.removeProperty("--player-accent-strong");
     });
   }
 
@@ -192,6 +227,11 @@
   let qrev = -1, lrev = -1, drev = -1, lastIndex = -2;
   let lib = [];
   let prefs = J(safe(() => FM.prefs(), "{}"), {});
+  // Yeni ayarlar eski prefs.json'da olmayabilir; varsayılanları frontend'de de koru.
+  if (prefs.smartShuffle === undefined) prefs.smartShuffle = "true";
+  if (prefs.normalize === undefined) prefs.normalize = "off";
+  if (prefs.crossfadeSecs === undefined) prefs.crossfadeSecs = "0";
+  if (prefs.gapless === undefined) prefs.gapless = "true";
   const PLAYER_SIZES = ["large", "compact", "thin"];
   const readPlayerPref = (key, fallback) => { try { return localStorage.getItem("fm." + key) || fallback; } catch (_) { return fallback; } };
   const savePlayerPref = (key, value) => { try { localStorage.setItem("fm." + key, value); } catch (_) { /* yerel saklama kapalıysa yalnız bu oturumda geçerli */ } };
@@ -255,6 +295,7 @@
   }
   [["#c-shuf", "shuffle"], ["#c-prev", "prev"], ["#c-play", "play"], ["#c-next", "next"], ["#c-rep", "repeat"],
     ["#pb-prev", "prev"], ["#pb-play", "play"], ["#pb-next", "next"], ["#pb-like", "heart"], ["#pb-more", "more"],
+    ["#np-fav", "heart"],
     ["#pb-mute", "vol"], ["#pb-rep", "repeat"], ["#pb-shuf", "shuffle"], ["#pb-open", "up"],
     ["#player-close", "down"], ["#player-more", "more"], ["#sheet-more", "more"], ["#sc-play", "play"],
     ["#mini-play", "play"], ["#mini-next", "next"], ["#nav-back", "back"], ["#nav-fwd", "fwd"],
@@ -374,7 +415,7 @@
     settingsOpen = true;
     showOver($("#settings"));
     showSetMenu(false);
-    renderPrefs(); renderDownloads(); renderStats(); renderAccount(); renderAnim(); renderLastFm(); renderLyricProviders();
+    renderPrefs(); renderDownloads(); renderStats(); renderAccount(); renderAnim(); renderLyricProviders();
   }
   function closeSettings() {
     if (!settingsOpen) return;
@@ -397,7 +438,7 @@
     if (k === "acct") { renderAccount(); renderSc(); }
     if (k === "anim") renderAnim();
     if (k === "lyrics") renderLyricProviders();
-    if (k === "lastfm") renderLastFm();
+    if (k === "stats") renderListenStats();
   }
   function showSetMenu(animate) {
     setPage = null;
@@ -465,18 +506,29 @@
     const items = [15, 30, 45, 60].map((minutes) => ({
       g: "◷", t: minutes + " dakika sonra duraklat", fn: () => setSleepTimer(minutes),
     }));
+    items.push({
+      g: "⏹", t: sleepTimer && sleepTimer.endOfTrack ? "Bu şarkı bitince durdur (açık)" : "Bu şarkı bitince durdur",
+      fn: () => setSleepTimer(0, true),
+    });
     if (sleepTimer) items.unshift({
-      g: "×", t: "Zamanlayıcıyı iptal et", danger: true, fn: cancelSleepTimer,
+      g: "×", t: "Zamanlayıcıyı iptal et (" + (sleepTimer.endOfTrack ? "şarkı sonu" : remaining + " kaldı") + ")", danger: true, fn: cancelSleepTimer,
     });
     menu({
       title: "UYKU ZAMANLAYICISI",
-      sub: sleepTimer ? remaining + " kaldı · yeni süre mevcut sayacı değiştirir" : "Seçtiğin süre sonunda müzik duraklatılır.",
+      sub: sleepTimer
+        ? (sleepTimer.endOfTrack ? "mevcut şarkı bitince duraklatılacak" : remaining + " kaldı · yeni süre mevcut sayacı değiştirir")
+        : "Seçtiğin süre sonunda müzik duraklatılır.",
       items,
     });
   }
-  function setSleepTimer(minutes) {
+  function setSleepTimer(minutes, endOfTrack) {
     if (sleepTimer) clearTimeout(sleepTimer.timeout);
     const token = {};
+    if (endOfTrack) {
+      sleepTimer = { deadline: Infinity, timeout: 0, token, endOfTrack: true };
+      toast("Bu şarkı bitince müzik duraklatılacak");
+      return;
+    }
     const deadline = Date.now() + minutes * 60_000;
     const timeout = setTimeout(() => {
       if (!sleepTimer || sleepTimer.token !== token) return;
@@ -485,8 +537,25 @@
       setTimeout(() => { try { poll(); } catch (e) { showErr(e.message); } }, 100);
       toast("Uyku zamanlayıcısı müziği duraklattı");
     }, minutes * 60_000);
-    sleepTimer = { deadline, timeout, token };
+    sleepTimer = { deadline, timeout, token, endOfTrack: false };
     toast(minutes + " dakika sonra müzik duraklatılacak");
+  }
+  // Süre dolmuşsa (uygulama arka plandayken setTimeout gecikse de) poll()duraklatır.
+  function checkSleepTimer() {
+    if (sleepTimer && !sleepTimer.endOfTrack && Date.now() >= sleepTimer.deadline) {
+      clearTimeout(sleepTimer.timeout);
+      sleepTimer = null;
+      FM.pause();
+      toast("Uyku zamanlayıcısı müziği duraklattı");
+      return true;
+    }
+    if (sleepTimer && sleepTimer.endOfTrack && S.state === 4) {
+      sleepTimer = null;
+      FM.pause();
+      toast("Uyku zamanlayıcısı müziği duraklattı");
+      return true;
+    }
+    return false;
   }
   function cancelSleepTimer() {
     if (!sleepTimer) return;
@@ -498,7 +567,7 @@
     title: "SIRA",
     sub: queue.length + " şarkı",
     items: [
-      { g: "♫", t: $("#np-lyrics").hidden ? "Sözler" : "Şarkıya dön", fn: () => setNowView($("#np-lyrics").hidden ? "lyrics" : "track") },
+      { g: "＋", t: "Playlist'e ekle", fn: () => { if (S.cur) pickList([S.cur]); else toast("çalan şarkı yok", true); } },
       { g: "⤮", t: "Sıradakileri karıştır", fn: () => $("#c-shuf").click() },
       { g: "◷", t: "Uyku zamanlayıcısı" + (sleepTimer ? " · " + fmt(Math.ceil((sleepTimer.deadline - Date.now()) / 1000)) : ""), fn: openSleepTimerMenu },
       { g: "≡", t: "Sırayı liste olarak kaydet", fn: () => $("#q-save").click() },
@@ -566,6 +635,14 @@
       setTimeout(poll, 100);
       return;
     }
+    // Liste içinden (çalma listesi, albüm, YouTube listesi) tek şarkı açıldı:
+    // tüm liste sıraya girer ve seçilen şarkıdan başlar. Böylece "sıradaki"
+    // düğmesi o listede ilerler.
+    if (list && list.length > 1 && (ctx.pid || ctx.kind === "yt" || ctx.kind === "artist")) {
+      const pool = list.filter((x) => x && x.id && (x.kind === "song" || !x.kind));
+      const at = pool.findIndex((x) => x.id === song.id);
+      if (at >= 0) { enqueue(pool, "replace", at); return; }
+    }
     enqueue([song], prefs.tap || "now");
   }
 
@@ -632,10 +709,10 @@
       if (Date.now() - (el._swipeAt || 0) < 350) return;
       const row = e.target.closest(sel);
       if (!row || e.target.closest(".handle")) return;
-      const arl = e.target.closest("[data-artist]");
-      if (arl && !e.target.closest("[data-act]")) { e.stopPropagation(); openArtistByName(arl.dataset.artist); return; }
       const k = Number(row.dataset[attr]);
       const items = getItems();
+      const arl = e.target.closest("[data-artist]");
+      if (arl && !e.target.closest("[data-act]")) { e.stopPropagation(); const ri = items[k]; openArtistByName(arl.dataset.artist, ri ? srcOf(ri) : ""); return; }
       const it = items[k];
       if (!it) return;
       const ctx = Object.assign({ k, items }, getCtx ? getCtx() : {});
@@ -764,14 +841,21 @@
   // Hız ölçümü: dokunma → ilk ses (FLUX etiketli log).
   let tapAt = 0, tapId = null, lastPlaying = false;
 
-  /** Sanatçı adından sanatçı sayfası: YouTube Music'te sanatçıyı arayıp ilk eşleşeni aç. */
-  function openArtistByName(name) {
+  /**
+   * Sanatçı adından sanatçı sayfası. Kaynak, tıklanan şarkının kaynağıdır:
+   * yt şarkısında YT profili, sc şarkısında SC profili açılır. Kaynak
+   * bilinmiyorsa aktif moda (MODE) düşülür. Bulunamazsa diğer platforma
+   * geçilmez — hata bildirilir.
+   */
+  function openArtistByName(name, src) {
     const first = String(name || "").split(/,| & | ve | x | feat\.? | ft\.? /i)[0].trim();
     if (!first || first === "—") return;
     if (!S.online) { toast("internet yok", true); return; }
+    const from = (src === "sc" || src === "yt") ? src : (MODE === "sc" ? "sc" : "yt");
     toast("⌕ " + first);
-    call("search", first, "artists", S.cur && S.cur.sc ? "sc" : "yt").then((arr) => {
-      const list = (arr || []).filter((x) => x.kind === "artist");
+    call("search", first, "artists", from).then((arr) => {
+      const list = (arr || []).filter((x) => x.kind === "artist" && x.artist &&
+        (from === "sc" ? String(x.artist).startsWith("sc:") : !String(x.artist).startsWith("sc:")));
       if (!list.length) { toast("sanatçı bulunamadı", true); return; }
       const want = norm(first);
       const hit = list.find((x) => norm(x.title) === want) || list[0];
@@ -780,7 +864,7 @@
     }).catch((e) => toast("sanatçı açılamadı: " + e.message, true));
   }
   $("#np-artist").addEventListener("click", () => {
-    if (S.cur && !S.cur.local) openArtistByName(S.cur.artist);
+    if (S.cur && !S.cur.local) openArtistByName(S.cur.artist, srcOf(S.cur));
   });
 
   function renderNow() {
@@ -792,6 +876,11 @@
       $("#np-art").outerHTML = artHtml(c, false).replace('<div class="art">', '<div class="art" id="np-art">');
       $("#np-title").textContent = c ? c.title : "sıra boş";
       $("#np-artist").textContent = c ? (c.artist || "—") : "";
+      const alb = $("#np-album");
+      if (alb) {
+        alb.hidden = !(c && c.album);
+        alb.textContent = c ? (c.album || "") : "";
+      }
       $("#np-artist").classList.toggle("is-link", !!(c && !c.local && c.artist));
       lyricsSongId = null;
       lyricsData = null;
@@ -813,11 +902,18 @@
     const bh = badges.join("");
     if ($("#np-badges").innerHTML !== bh) $("#np-badges").innerHTML = bh;
 
+    // Kalp her zaman gerçek beğeni durumunu göstersin (şarkı değişince de).
+    const favOn = likedNow(c);
+    setIco($("#np-fav"), favOn ? "heartOn" : "heart");
+    $("#np-fav").classList.toggle("is-on", favOn);
+    $("#np-fav").setAttribute("aria-pressed", String(favOn));
+
     const playing = S.want && S.state !== 4 && S.count > 0;
     const pb = $("#c-play");
     setIco(pb, playing ? "pause" : "play");
     pb.classList.toggle("is-on", !!S.playing);
 
+    paintAbMarkers();
     const dur = (S.dur || 0) / 1000, pos = (S.pos || 0) / 1000;
     if (!seeking) {
       const v = dur > 0 ? Math.round((pos / dur) * 1000) : 0;
@@ -834,18 +930,75 @@
     renderLyricsPlayback();
   }
 
+  let viewSwitchTimer = 0, viewSwitchEl = null;
   function setNowView(view) {
-    lyricTab = view === "lyrics" ? "lyrics" : "track";
+    const next = view === "lyrics" ? "lyrics" : "track";
     const np = $("#np");
     if (!np) return;
-    $("#player").classList.toggle("lyrics-open", lyricTab === "lyrics");
-    np.classList.toggle("lyric-mode", lyricTab === "lyrics");
-    $("#np-lyrics").hidden = lyricTab !== "lyrics";
-    $$('[data-now-view]').forEach((b) => b.setAttribute("aria-selected", String(b.dataset.nowView === lyricTab)));
-    if (lyricTab === "lyrics" && S.cur && lyricsSongId !== S.cur.id) fetchLyrics(S.cur);
-    renderLyricsPlayback();
+    // Yarım kalan geçiş varsa bitir (hızlı dokunuşlarda takılmasın).
+    if (viewSwitchTimer) {
+      clearTimeout(viewSwitchTimer);
+      viewSwitchTimer = 0;
+      if (viewSwitchEl) { viewSwitchEl.classList.remove("np-fade-out"); viewSwitchEl = null; }
+    }
+    const paint = () => {
+      lyricTab = next;
+      $("#player").classList.toggle("lyrics-open", lyricTab === "lyrics");
+      np.classList.toggle("lyric-mode", lyricTab === "lyrics");
+      $("#np-lyrics").hidden = lyricTab !== "lyrics";
+      $$('[data-now-view]').forEach((b) => b.setAttribute("aria-selected", String(b.dataset.nowView === lyricTab)));
+      if (lyricTab === "lyrics" && S.cur && lyricsSongId !== S.cur.id) fetchLyrics(S.cur);
+      renderLyricsPlayback();
+    };
+    const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (DESKTOP || !playerOpen || lyricTab === next || reduce) { paint(); return; }
+    // Yumuşak geçiş: önce eski görünüm kısa sürede söner, sonra yenisi kayarak gelir.
+    const outEl = lyricTab === "lyrics" ? $("#np-lyrics") : $(".np-track");
+    if (!outEl) { paint(); return; }
+    outEl.classList.add("np-fade-out");
+    viewSwitchEl = outEl;
+    viewSwitchTimer = setTimeout(() => {
+      viewSwitchTimer = 0;
+      viewSwitchEl = null;
+      outEl.classList.remove("np-fade-out");
+      paint();
+      const inEl = next === "lyrics" ? $("#np-lyrics") : $(".np-track");
+      if (!inEl) return;
+      const cls = next === "lyrics" ? "np-in-right" : "np-in-left";
+      inEl.classList.remove("np-in-right", "np-in-left");
+      void inEl.offsetWidth;
+      inEl.classList.add(cls);
+      setTimeout(() => inEl.classList.remove(cls), 400);
+    }, 120);
   }
   $$('[data-now-view]').forEach((b) => b.addEventListener("click", () => setNowView(b.dataset.nowView)));
+
+  // Yatay kaydırma: sağa → Parça, sola → Şarkı sözleri.
+  (function swipeNowView() {
+    const pl = $("#player");
+    let sw = null;
+    pl.addEventListener("pointerdown", (e) => {
+      if (pl.classList.contains("is-sc")) return;
+      if (e.target.closest("input, .np-tabs, .sc-wave")) return;
+      sw = { x: e.clientX, y: e.clientY, id: e.pointerId, dx: 0 };
+    });
+    pl.addEventListener("pointermove", (e) => {
+      if (!sw || e.pointerId !== sw.id) return;
+      sw.dx = e.clientX - sw.x;
+      // Dikey hareket ağır basarsa kaydırma sayılmaz (sayfa/söz kaydırma bozulmaz).
+      if (Math.abs(e.clientY - sw.y) > Math.abs(sw.dx) * 1.2) sw = null;
+    });
+    const end = (e) => {
+      if (!sw || e.pointerId !== sw.id) { sw = null; return; }
+      const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+      sw = null;
+      if (Math.abs(dx) < 55 || Math.abs(dx) < Math.abs(dy) * 1.3) return;
+      if (dx > 0) { if (lyricTab === "lyrics") setNowView("track"); }
+      else if (lyricTab !== "lyrics") setNowView("lyrics");
+    };
+    pl.addEventListener("pointerup", end);
+    pl.addEventListener("pointercancel", () => { sw = null; });
+  })();
 
   function showLyricsMessage(message) {
     $("#lyrics-provider").textContent = message;
@@ -868,7 +1021,12 @@
       $("#lyrics-provider").textContent = (data.providerName || "Sözler") + (data.synced ? " · senkron" : " · zaman bilgisi yok");
       $("#lyrics-lines").innerHTML = lines.map((line) => {
         const words = Array.isArray(line.words) ? line.words : [];
-        const text = words.length ? words.map((w) => '<span class="lyric-word" data-start="' + Number(w.start || 0) + '" data-end="' + Number(w.end || 0) + '">' + esc(w.text || "") + '</span>').join("") : esc(line.text || "");
+        // Sağlayıcı kelimeleri boşluksuz veriyor; kelimeler arasına boşluk koy.
+        const text = words.length ? words.map((w) => {
+          const wt = String(w.text || "");
+          const gap = /\s$/.test(wt) ? "" : " ";
+          return '<span class="lyric-word" data-start="' + Number(w.start || 0) + '" data-end="' + Number(w.end || 0) + '">' + esc(wt) + "</span>" + gap;
+        }).join("") : esc(line.text || "");
         return '<div class="lyric-line" data-start="' + Number(line.start == null ? -1 : line.start) + '" data-end="' + Number(line.end == null ? -1 : line.end) + '">' + text + "</div>";
       }).join("");
       let credit = "";
@@ -907,6 +1065,8 @@
   }
   $("#lyrics-refresh").addEventListener("click", () => fetchLyrics(S.cur, true));
   $("#sc-lyrics").addEventListener("click", () => setNowView("lyrics"));
+  // Kalp hem mobilde hem masaüstünde çalışır (önceden yalnız masaüstü dalında bağlıydı).
+  $("#np-fav").addEventListener("click", () => { if (S.cur) toggleLike(S.cur); });
 
   $("#np-seek").addEventListener("input", (e) => {
     seeking = true;
@@ -917,6 +1077,49 @@
   $("#np-seek").addEventListener("change", (e) => {
     FM.seek(((S.dur || 0) * Number(e.target.value)) / 1000);
     setTimeout(() => { seeking = false; }, 300);
+  });
+  const abState = () => ({ a: (S.abA != null ? S.abA : -1), b: (S.abB != null ? S.abB : -1) });
+  function paintAbMarkers() {
+    const { a, b } = abState();
+    const dur = S.dur || 0;
+    const wrap = $("#np-ab");
+    if (!wrap) return;
+    const show = a >= 0 && b > a && dur > 0;
+    wrap.hidden = !show;
+    if (show) {
+      $("#np-ab-a").style.left = (a / dur * 100).toFixed(2) + "%";
+      $("#np-ab-b").style.left = (b / dur * 100).toFixed(2) + "%";
+    }
+    const note = $("#ab-note");
+    if (note) {
+      if (a >= 0 && b <= a) {
+        note.hidden = false;
+        note.textContent = "A: " + fmt(a / 1000) + " · B bekleniyor";
+      } else if (!show) note.hidden = true;
+      else {
+        note.hidden = false;
+        note.textContent = "A " + fmt(a / 1000) + " → B " + fmt(b / 1000);
+      }
+    }
+  }
+  $("#ab-set-a").addEventListener("click", () => {
+    const pos = Math.round(estimatedPos(performance.now()));
+    FM.setAb("a", pos);
+    toast("A noktası: " + fmt(pos / 1000));
+    setTimeout(poll, 120);
+  });
+  $("#ab-set-b").addEventListener("click", () => {
+    const pos = Math.round(estimatedPos(performance.now()));
+    const { a } = abState();
+    if (a >= 0 && pos <= a) { toast("B, A'dan sonra olmalı", true); return; }
+    FM.setAb("b", pos);
+    toast("B noktası: " + fmt(pos / 1000));
+    setTimeout(poll, 120);
+  });
+  $("#ab-clear").addEventListener("click", () => {
+    FM.setAb("clear", 0);
+    toast("A-B tekrarı kapatıldı");
+    setTimeout(poll, 120);
   });
   $("#c-play").addEventListener("click", () => { FM.toggle(); setTimeout(poll, 100); });
   $("#c-next").addEventListener("click", () => { FM.next(); setTimeout(poll, 100); });
@@ -991,7 +1194,7 @@
   $("#queue").addEventListener("click", (e) => {
     if (Date.now() - ($("#queue")._swipeAt || 0) < 350) return;
     const qar = e.target.closest("[data-artist]");
-    if (qar) { e.stopPropagation(); openArtistByName(qar.dataset.artist); return; }
+    if (qar) { e.stopPropagation(); const qi = Number(qar.closest("[data-i]")?.dataset.i); openArtistByName(qar.dataset.artist, qi >= 0 && queue[qi] ? srcOf(queue[qi]) : ""); return; }
     const row = e.target.closest(".row");
     if (!row || e.target.closest(".handle")) return;
     const i = Number(row.dataset.i);
@@ -1040,6 +1243,10 @@
   // --- mini çalar -------------------------------------------------------------------------------
 
   let miniId = null;
+  function syncMiniOverflow() {
+    const titleEl = $("#mini-title");
+    if (titleEl) titleEl.classList.toggle("is-overflow", titleEl.scrollWidth > titleEl.clientWidth + 4);
+  }
   function renderMini() {
     const m = $("#mini");
     const c = S.cur;
@@ -1054,14 +1261,16 @@
     m.classList.toggle("is-playing", !!S.playing);
     if (c.id !== miniId) {
       miniId = c.id;
+      pbSeekDrag = false;
+      const sb = $("#pb-seek");
+      if (sb) { sb.value = 0; sb.style.setProperty("--p", "0%"); }
+      const bbl = $("#pb-bubble");
+      if (bbl) bbl.hidden = true;
       $("#mini-art").outerHTML = artHtml(c, false).replace('<div class="art">', '<div class="art" id="mini-art">');
       $("#mini-title-text").textContent = c.title;
       $("#mini-artist").textContent = c.artist || "—";
-      const titleEl = $("#mini-title");
-      titleEl.classList.remove("is-overflow");
-      requestAnimationFrame(() => {
-        if (miniId === c.id) titleEl.classList.toggle("is-overflow", titleEl.scrollWidth > titleEl.clientWidth + 4);
-      });
+      $("#mini-title").classList.remove("is-overflow");
+      requestAnimationFrame(() => { if (miniId === c.id) syncMiniOverflow(); });
     }
     applyPlayerAccent(c);
     m.style.setProperty("--player-progress", S.dur ? ((S.pos || 0) / S.dur * 100).toFixed(2) + "%" : "0%");
@@ -1076,7 +1285,7 @@
   $("#mini").addEventListener("click", (e) => {
     if (e.target.closest("#mini-artist") && S.cur && !S.cur.local) {
       e.stopPropagation();
-      openArtistByName(S.cur.artist);
+      openArtistByName(S.cur.artist, srcOf(S.cur));
       return;
     }
     if (e.target.closest("#mini-play")) { FM.toggle(); setTimeout(poll, 100); return; }
@@ -1084,7 +1293,7 @@
     // Masaüstü çalar çubuğu: düğmeler kendi işini yapar; şarkı adı/kapak → şarkının sayfası
     // (SC parçası → SC parça sayfası), boş bir yer → sıra. Açık olan görünüme tekrar dokun → kapat.
     if (DESKTOP && wide()) {
-      if (e.target.closest("button, input, .pb-ctl, .pb-seek, .pb-vol")) return;
+      if (e.target.closest("button, input, .pb-top, .pb-ctl, .pb-seek, .pb-vol")) return;
       const view = e.target.closest("#mini-art, .t .nm, .t .ar") ? "page" : "queue";
       if (playerOpen && playerView === view) closePlayer(); else openPlayer(view);
       return;
@@ -1102,14 +1311,18 @@
   const homes = { yt: J(store.get("fm.home"), null), sc: J(store.get("fm.home.sc"), null) };
   let homeBusy = false;
   let homeItems = [];
+  let homeSecs = [];
 
   /** YT Music ana sayfası (girişliyse sana özel). 20 dk'da bir tazelenir. */
   /** YT ruh hali düğmesi (Enerjik, Antrenman…): {params, data}; null = normal ana sayfa. */
   let homeChip = null;
-  if (DESKTOP) $("#home").addEventListener("click", (e) => {
+  // Ruh hali düğmeleri telefonda da çalışsın: eskiden dinleyici yalnız
+  // DESKTOP iken bağlanıyordu, mobilde düğmeler sessizce ölü kalıyordu.
+  $("#home").addEventListener("click", (e) => {
     const b = e.target.closest("[data-mood]");
     if (!b) return;
     e.stopPropagation();
+    e.preventDefault();
     const p = b.dataset.mood;
     if (homeChip && homeChip.params === p) { homeChip = null; renderHome(); return; }
     homeChip = { params: p, data: null };
@@ -1119,6 +1332,24 @@
       .catch((er) => { toast("açılamadı: " + er.message, true); homeChip = null; renderHome(); })
       .finally(() => spinner($("#home-spin"), false));
   }, true);
+
+  /** Ana sayfayı tazele (YT Music'teki aşağı çekme / yenile akışı). */
+  function refreshHome() {
+    if (!S.online) { toast("internet yok", true); return; }
+    if (homeBusy) return;
+    // Ruh hali seçiliyse onun akışını tazele; değilse normal ana sayfayı.
+    if (MODE === "yt" && homeChip) {
+      const p = homeChip.params;
+      homeChip = { params: p, data: null };
+      spinner($("#home-spin"), true);
+      call("home", "yt", p).then((d) => { if (homeChip && homeChip.params === p) { homeChip.data = d || []; renderHome(); } })
+        .catch((er) => toast("açılamadı: " + er.message, true))
+        .finally(() => spinner($("#home-spin"), false));
+      return;
+    }
+    spinner($("#home-spin"), true);
+    loadHome(true);
+  }
 
   function loadHome(force) {
     if (!S.online || homeBusy) return;
@@ -1213,8 +1444,13 @@
     const cur = S.cur && S.cur.id;
     const moodRow = MODE === "yt" && moods.length && S.online ? '<div class="ytm-chips">' + moods.map((c) =>
       '<button type="button" data-mood="' + esc(c.params) + '"' + (homeChip && homeChip.params === c.params ? ' aria-pressed="true"' : "") + ">" + esc(c.title) + "</button>").join("") + "</div>" : "";
+    homeSecs = secs;
     el.innerHTML = moodRow + secs.map((sec, si) => {
       const key = sec.src + ":" + sec.title;
+      // YT Music mobilde bölüm başlığının sağında "Play all" hapı durur.
+      const secSongs = sec.items.filter((x) => x.kind === "song" || !x.kind);
+      const playAll = MODE === "yt" && !DESKTOP && secSongs.length > 2
+        ? '<button type="button" class="hs-play" data-playall="' + si + '">▶ Çal</button>' : "";
       const cells = sec.items.map((it) => {
         const h = homeItems.push(it) - 1;
         const nope = it.kind === "song" && !S.online && !it.dl ? " is-nope" : "";
@@ -1232,12 +1468,46 @@
         "<h2>" + esc(sec.title) + "</h2></div>" +
         (DESKTOP && sec.style !== "rows" ? '<div class="hs-nav"><button type="button" class="hs-more">Diğer</button>' +
           '<button type="button" class="hs-arrow" data-dir="-1">‹</button><button type="button" class="hs-arrow" data-dir="1">›</button></div>' : "") +
+        playAll +
         '<span class="src">' + sec.src + "</span></div>" +
         '<div class="hscroll hs-' + sec.style + '" data-sec="' + esc(key) + '">' + cells + "</div></section>";
     }).join("");
     $$(".hscroll", el).forEach((h) => { if (keep[h.dataset.sec]) h.scrollLeft = keep[h.dataset.sec]; });
   }
   bindSongList($("#home"), () => homeItems, () => ({ kind: "home" }), "[data-h]", "h");
+
+  // Bölümdeki "▶ Çal" hapı: bölümün tüm şarkılarını sıraya alır (YT Music'teki Play all).
+  $("#home").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-playall]");
+    if (!b) return;
+    e.stopPropagation();
+    e.preventDefault();
+    const sec = homeSecs[Number(b.dataset.playall)];
+    if (!sec) return;
+    const songs = sec.items.filter((x) => x.kind === "song" || !x.kind);
+    if (songs.length) enqueue(songs, "replace"); else toast("şarkı yok", true);
+  }, true);
+
+  // Telefonda aşağı çekerek yenile (YT Music mobil akışı): sayfa başındayken
+  // parmağı aşağı sürüklemek ana sayfayı tazeler.
+  (function pullToRefresh() {
+    const page = $("#home-page");
+    if (!page) return;
+    let st = null;
+    page.addEventListener("touchstart", (e) => {
+      st = (!DESKTOP && page.scrollTop <= 0 && e.touches.length === 1) ? { y: e.touches[0].clientY, on: false } : null;
+    }, { passive: true });
+    page.addEventListener("touchmove", (e) => {
+      if (!st || st.on) return;
+      if (page.scrollTop > 0) { st = null; return; }
+      if (e.touches[0].clientY - st.y > 72) {
+        st.on = true;
+        toast("↻ yenileniyor…");
+        refreshHome();
+      }
+    }, { passive: true });
+    page.addEventListener("touchend", () => { st = null; }, { passive: true });
+  })();
 
   $("#chips").addEventListener("click", (e) => {
     const b = e.target.closest("[data-chip]");
@@ -1257,9 +1527,7 @@
       const loc = lib.filter((x) => x.local);
       if (loc.length) enqueue(loc, "shuffle"); else toast("yerel şarkı yok");
     } else if (c === "refresh") {
-      if (!S.online) { toast("internet yok", true); return; }
-      loadHome(true);
-      renderHome();
+      refreshHome();
     }
   });
 
@@ -1917,8 +2185,12 @@
       title: "LİSTEYE EKLE",
       sub: songs.length > 1 ? songs.length + " şarkı" : songs[0].title,
       items: [
-        { g: "＋", t: "Yeni liste…", fn: () => ask("YENİ LİSTE", "", (name) => { FM.createPlaylist(name, JSON.stringify(songs)); toast("≡ " + name + " oluşturuldu"); renderLib(); }) },
-      ].concat(ls.map((p) => ({ g: "≡", t: p.name, sub: p.count + " şarkı", fn: () => { FM.addToPlaylist(p.id, JSON.stringify(songs)); toast("≡ " + p.name + " listesine eklendi"); } }))),
+        { g: "＋", t: "Yeni liste…", fn: () => ask("YENİ LİSTE", "", (name) => { FM.remember(JSON.stringify(songs)); FM.createPlaylist(name, JSON.stringify(songs)); toast("≡ " + name + " oluşturuldu"); renderLib(); }) },
+      ].concat(ls.map((p) => ({ g: "≡", t: p.name, sub: p.count + " şarkı", fn: () => {
+        FM.remember(JSON.stringify(songs));
+        const n = FM.addToPlaylist(p.id, JSON.stringify(songs));
+        toast(n == null ? "listeye eklenemedi" : "≡ " + p.name + " listesine eklendi", n == null);
+      } }))),
     });
   }
 
@@ -2194,7 +2466,7 @@
       );
       else items.push({ g: "☁", t: "SoundCloud ile giriş yap", fn: () => $("#sc-login").click() });
     }
-    items.push({ g: "⌂", t: "Ana sayfayı yenile", fn: () => loadHome(true) }, { g: "⚙", t: "Ayarlar", fn: openSettings });
+    items.push({ g: "⌂", t: "Ana sayfayı yenile", fn: () => refreshHome() }, { g: "⚙", t: "Ayarlar", fn: openSettings });
     menu({
       title: acct.loggedIn ? acct.name || "YouTube hesabı" : sc.loggedIn ? sc.name || "SoundCloud hesabı" : "Giriş yapılmadı",
       sub: [acct.loggedIn && (acct.handle || "YouTube Music"), HAS_SC && sc.loggedIn && (sc.handle || "SoundCloud")].filter(Boolean).join(" · "),
@@ -2221,6 +2493,9 @@
     savePlayerPref(seg.dataset.pref, b.dataset.v);
     if (seg.dataset.pref === "playerAccent") savePlayerPref("playerAccent", b.dataset.v);
     else FM.setPref(seg.dataset.pref, b.dataset.v);
+    if (seg.dataset.pref === "normalize" || seg.dataset.pref === "crossfadeSecs") {
+      try { FM.applyAudioPrefs(); } catch (e) { /* yok */ }
+    }
     renderPrefs();
     if (seg.dataset.pref === "playerAccent") applyPlayerAccent(S.cur);
   }));
@@ -2228,9 +2503,9 @@
     const k = sw.dataset.prefSwitch;
     prefs[k] = prefs[k] === "true" ? "false" : "true";
     FM.setPref(k, prefs[k]);
+    if (k === "gapless") { try { FM.applyAudioPrefs(); } catch (e) { /* yok */ } }
     renderPrefs();
     if (k === "radio") { qs.rev = -1; if (prefs.radio === "true") FM.refreshSuggestions(); qsTick(); }
-    if (k === "lastFmEnabled") renderLastFm();
     if (k === "lyricsEnabled") {
       if (prefs.lyricsEnabled !== "true") { ++lyricsRequest; lyricsData = null; lyricsSongId = null; showLyricsMessage("Sözler kapalı"); }
       else if (S.cur) fetchLyrics(S.cur, true);
@@ -2281,40 +2556,6 @@
       const to = i + (move.dataset.lyrMove === "up" ? -1 : 1);
       if (i >= 0 && to >= 0 && to < items.length) { [items[i], items[to]] = [items[to], items[i]]; saveLyricProviderPrefs(items); }
     }
-  });
-
-  function renderLastFm() {
-    const status = J(safe(() => FM.lastFmStatus(), "{}"), {});
-    const label = $("#lastfm-status");
-    if (!label) return;
-    label.textContent = status.connected ? "Bağlı · " + (status.username || "Last.fm hesabı")
-      : !status.secureAvailable ? "Bu cihazda güvenli anahtar saklama bulunamadı."
-        : status.configured ? "API bilgileri kayıtlı; tarayıcı onayı bekleniyor."
-          : "Bağlı değil";
-    $("#lastfm-finish").hidden = !status.pending;
-    $("#lastfm-disconnect").hidden = !status.connected && !status.configured;
-    const btn = $("#lastfm-authorize");
-    btn.textContent = status.connected ? "YENİDEN YETKİLENDİR" : "LAST.FM'E BAĞLA";
-    btn.disabled = !status.secureAvailable;
-    const sm = $("#sm-lastfm");
-    if (sm) sm.textContent = status.connected ? "Bağlı: " + status.username : "Dinleme geçmişini gönder";
-  }
-  $("#lastfm-authorize").addEventListener("click", () => {
-    const key = $("#lastfm-key").value.trim();
-    const secret = $("#lastfm-secret").value;
-    call("lastFmBegin", key, secret).then((data) => {
-      $("#lastfm-key").value = ""; $("#lastfm-secret").value = "";
-      FM.lastFmOpenAuth(data.url);
-      toast("Last.fm tarayıcıda açıldı; izin verince buraya dön");
-      renderLastFm();
-    }).catch((err) => toast(err.message || "Last.fm bağlantısı başlatılamadı", true));
-  });
-  $("#lastfm-finish").addEventListener("click", () => {
-    call("lastFmFinish").then(() => { renderPrefs(); renderLastFm(); toast("Last.fm hesabı bağlandı"); })
-      .catch((err) => toast(err.message || "Last.fm izni alınamadı", true));
-  });
-  $("#lastfm-disconnect").addEventListener("click", () => {
-    FM.lastFmDisconnect(); prefs.lastFmEnabled = "false"; renderPrefs(); renderLastFm(); toast("Last.fm bağlantısı kaldırıldı");
   });
 
   function renderStats() {
@@ -2684,23 +2925,116 @@
   let ticks = 0;
   let ytReady = false;
   let pollSig = "";
+  let posAnchor = 0, posAnchorAt = 0, pbRafId = 0, lastPbSec = -1;
+  let pbRate = 1;
+  const PB_MAX = 100000;
+  let anchorValid = false, anchorTrack = "", anchorDur = 0;
+
+  function stopPbRaf() {
+    if (pbRafId) { cancelAnimationFrame(pbRafId); pbRafId = 0; }
+  }
+
+  function estimatedPos(now) {
+    if (!anchorValid) return Math.max(0, S.pos || 0);
+    if (!S.playing) return posAnchor;
+    const dur = S.dur || 0;
+    const est = posAnchor + (now - posAnchorAt) * pbRate;
+    return Math.max(0, dur > 0 ? Math.min(dur, est) : est);
+  }
+
+  // Backend konumu tahminle uzlaştırılır: küçük fark yumuşakça kapatılır,
+  // büyük fark (seek, parça/süre değişimi, duraklatma) anında oturtulur.
+  function syncPosAnchor(pos, hard) {
+    pos = Math.max(0, pos || 0);
+    const now = performance.now();
+    const tid = S.cur ? S.cur.id : "";
+    const dur = S.dur || 0;
+    if (hard || !anchorValid || tid !== anchorTrack || Math.abs(dur - anchorDur) > 1000 || !S.playing) {
+      posAnchor = pos;
+    } else {
+      const est = estimatedPos(now);
+      const err = pos - est;
+      posAnchor = Math.abs(err) > 600 ? pos : est + err * 0.35;
+    }
+    posAnchorAt = now;
+    anchorTrack = tid;
+    anchorDur = dur;
+    anchorValid = true;
+  }
+
+  // Çubuk, süre metni ve ilerleme göstergeleri tek tahmini konumdan yazılır.
+  function paintProgress(est) {
+    const dur = S.dur || 0;
+    if (!(dur > 0)) return;
+    const frac = Math.min(1, Math.max(0, est / dur));
+    const pct = (frac * 100).toFixed(3) + "%";
+    const m = $("#mini");
+    if (m) m.style.setProperty("--player-progress", pct);
+    const mp = $("#mini-prog");
+    if (mp) mp.style.width = pct;
+    if (!pbSeekDrag) {
+      const pb = $("#pb-seek");
+      if (pb) {
+        const v = Math.round(frac * PB_MAX);
+        if (Number(pb.value) !== v) pb.value = v;
+        pb.style.setProperty("--p", pct);
+      }
+    }
+    const sec = Math.floor(est / 1000);
+    lastPbSec = sec;
+    const txt = fmt(sec) + " / " + fmt(dur / 1000);
+    const pt = $("#pb-time");
+    if (pt && pt.textContent !== txt) pt.textContent = txt;
+    if (playerOpen && !seeking) {
+      const sk = $("#np-seek");
+      if (sk) {
+        const v = Math.round(frac * 1000);
+        if (Number(sk.value) !== v) sk.value = v;
+        sk.style.setProperty("--p", pct);
+      }
+      const npos = $("#np-pos");
+      const nt = fmt(est / 1000);
+      if (npos && npos.textContent !== nt) npos.textContent = nt;
+    }
+  }
+
+  function stepPbRaf() {
+    pbRafId = 0;
+    const m = $("#mini");
+    if (!DESKTOP || !S.playing || document.hidden || !m || m.hidden || pbSeekDrag || !(S.dur > 0)) return;
+    paintProgress(estimatedPos(performance.now()));
+    pbRafId = requestAnimationFrame(stepPbRaf);
+  }
+
+  function startPbRaf() {
+    if (!DESKTOP || pbRafId || !S.playing || document.hidden || pbSeekDrag || !(S.dur > 0)) return;
+    pbRafId = requestAnimationFrame(stepPbRaf);
+  }
 
   /** Yalnız ilerleme değişti: çubuğu ve süreleri yaz, sayfayı yeniden çizme. */
   function tickProgress() {
     const dur = S.dur || 0, pos = S.pos || 0;
-    const pct = dur ? ((pos / dur) * 100).toFixed(2) : "0";
+    syncPosAnchor(pos);
+    const pct = dur > 0 ? Math.min(100, Math.max(0, (pos / dur) * 100)).toFixed(2) : "0";
     const m = $("#mini");
     if (!m.hidden) {
-      m.style.setProperty("--player-progress", pct + "%");
-      $("#mini-prog").style.width = pct;
+      if (!DESKTOP) {
+        m.style.setProperty("--player-progress", pct + "%");
+        $("#mini-prog").style.width = pct + "%";
+      } else if (!pbSeekDrag) {
+        paintProgress(estimatedPos(performance.now()));
+        if (S.playing && dur > 0) startPbRaf(); else stopPbRaf();
+      }
+    } else {
+      stopPbRaf();
     }
     if (!playerOpen) return;
-    if (!seeking) {
-      const v = dur > 0 ? Math.round((pos / dur) * 1000) : 0;
+    if (!DESKTOP && !seeking) {
+      const v = dur > 0 ? Math.min(1000, Math.max(0, Math.round((pos / dur) * 1000))) : 0;
       const sk = $("#np-seek");
       sk.value = v;
       sk.style.setProperty("--p", v / 10 + "%");
-      $("#np-pos").textContent = fmt(pos);
+      $("#np-pos").textContent = fmt(pos / 1000);
     }
     if (S.cur && S.cur.sc && typeof scTick === "function") scTick();
     renderLyricsPlayback();
@@ -2710,6 +3044,7 @@
     const s = J(FM.state(), null);
     if (!s) return;
     S = s;
+    checkSleepTimer();
     // Hız ölçümü: dokunulan şarkı ilk kez çalmaya başladığında gecikmeyi logla.
     if (tapAt && s.cur && s.cur.id === tapId && s.playing && !lastPlaying) {
       console.info("[FLUX] ilk ses " + Math.round(performance.now() - tapAt) + " ms");
@@ -2779,6 +3114,9 @@
     renderConn();
     renderNow();
     renderMini();
+    syncPosAnchor(S.pos || 0);
+    if (DESKTOP) paintProgress(estimatedPos(performance.now()));
+    if (DESKTOP && S.playing && S.dur > 0 && !pbSeekDrag) startPbRaf(); else stopPbRaf();
     // SoundCloud tam ekran çaların dalgası/süreleri: önceden mobilde scTick hiç
     // çağrılmıyordu (yalnız masaüstü renderBar çağırıyordu), çubuk donuyordu.
     if (playerOpen && S.cur && S.cur.sc && typeof scTick === "function") scTick();
@@ -3381,34 +3719,59 @@
   function renderBar(c, playing) {
     setIco($("#pb-play"), playing ? "pause" : "play");
     $("#pb-time").textContent = fmt((S.pos || 0) / 1000) + " / " + fmt((S.dur || 0) / 1000);
-    if (!pbSeekDrag) $("#pb-seek").value = S.dur ? Math.round((S.pos / S.dur) * 1000) : 0;
-    $("#pb-seek").style.setProperty("--p", ($("#pb-seek").value / 10) + "%");
+    if (!pbSeekDrag) {
+      $("#pb-seek").value = S.dur ? Math.round((S.pos / S.dur) * 1000) : 0;
+      $("#pb-seek").style.setProperty("--p", ($("#pb-seek").value / 10) + "%");
+    }
     const known = lib.find((x) => x.id === c.id);
     const liked = c.sc ? !!(scPage.data && scPage.data.id === c.id ? scPage.data.liked : known && known.liked) : !!(known && known.liked);
     setIco($("#pb-like"), liked ? "heartOn" : "heart");
+    setIco($("#np-fav"), liked ? "heartOn" : "heart");
+    $("#np-fav").classList.toggle("is-on", liked);
     $("#pb-like").classList.toggle("is-on", liked);
     $("#pb-rep").setAttribute("aria-pressed", String(!!S.repeat));
     setIco($("#pb-rep"), S.repeat === 1 ? "repeat1" : "repeat");
-    if (!volDrag && typeof S.volume === "number") $("#pb-vol").value = S.volume;
-    $("#pb-vol").style.setProperty("--p", (($("#pb-vol").value / 130) * 100).toFixed(1) + "%");
-    setIco($("#pb-mute"), (S.volume || 0) === 0 ? "mute" : "vol");
+    if (!volDrag && typeof S.volume === "number") {
+      $("#pb-vol").value = S.volume;
+      $("#pb-vol").style.setProperty("--p", ((S.volume / 130) * 100).toFixed(1) + "%");
+      setIco($("#pb-mute"), S.volume === 0 ? "mute" : "vol");
+    }
     if (playerOpen && MODE === "sc") scTick();
     tickSearchCards();
+  }
+
+  /** Çalan şarkının gerçek beğeni durumu: kitaplık + SoundCloud yanıtı. */
+  function likedNow(c) {
+    if (!c) return false;
+    if (c.sc && scPage.data && scPage.data.id === c.id) return !!scPage.data.liked;
+    const known = lib.find((x) => x.id === c.id);
+    return !!(known ? known.liked : c.liked);
   }
 
   function toggleLike(c) {
     if (!c) return;
     if (c.sc && sc.loggedIn) {
-      const want = !(scPage.data && scPage.data.id === c.id ? scPage.data.liked : (lib.find((x) => x.id === c.id) || {}).liked);
+      const want = !likedNow(c);
       call("scLike", c.id, want).then(() => {
         if (scPage.data && scPage.data.id === c.id) { scPage.data.liked = want; scPage.data.likes += want ? 1 : -1; renderScPage(); }
         toast(want ? "♥ SoundCloud'da beğenildi" : "beğeni kaldırıldı");
       }).catch((e) => toast(e.message, true));
       return;
     }
+    // Beğeni kitaplıktaki kayda yazılır; akıştan gelen şarkı önce kaydedilmeli,
+    // yoksa çekirdek beğeniyi sessizce atıyordu.
+    const want = !likedNow(c);
+    const song = Object.assign({}, c, { liked: want });
+    FM.remember(JSON.stringify([song]));
+    FM.like(c.id, want);
+    // İyimser güncelleme: kalp ağ beklemeden dolsun/boşalsın.
     const known = lib.find((x) => x.id === c.id);
-    FM.like(c.id, !(known && known.liked));
-    setTimeout(poll, 100);
+    if (known) known.liked = want; else lib.unshift(song);
+    if (S.cur && S.cur.id === c.id) S.cur.liked = want;
+    renderNow();
+    if (playerOpen) renderMini();
+    toast(want ? "♥ Beğenilenler'e eklendi" : "beğeni kaldırıldı");
+    setTimeout(poll, 120);
   }
 
   // --- SoundCloud parça sayfası ---
@@ -3603,13 +3966,31 @@
     $("#pb-like").addEventListener("click", () => toggleLike(S.cur));
     $("#pb-more").addEventListener("click", () => { if (S.cur) openSongMenu(S.cur, { kind: "now" }); });
     const seekBar = $("#pb-seek");
-      const jumpBy = (delta) => { if (S.dur > 0) FM.seek(Math.max(0, Math.min(S.dur, (S.pos || 0) + delta))); setTimeout(poll, 100); };
+      const jumpBy = (delta) => {
+        if (!(S.dur > 0)) return;
+        const target = Math.max(0, Math.min(S.dur, estimatedPos(performance.now()) + delta));
+        FM.seek(target);
+        syncPosAnchor(target, true);
+        paintProgress(target);
+        setTimeout(poll, 100);
+      };
       $("#pb-back10").addEventListener("click", () => jumpBy(-10000));
       $("#pb-forward10").addEventListener("click", () => jumpBy(10000));
       const rates = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
       let playbackRate = Number(localStorage.getItem("fm.playbackRate") || 1);
       if (!rates.includes(playbackRate)) playbackRate = 1;
-      const applyRate = (rate) => { playbackRate = rate; localStorage.setItem("fm.playbackRate", String(rate)); $("#pb-speed").textContent = rate + "×"; FM.setSpeed(rate); };
+      const applyRate = (rate) => {
+        playbackRate = rate;
+        const estNow = estimatedPos(performance.now());
+        pbRate = rate;
+        syncPosAnchor(estNow, true);
+        localStorage.setItem("fm.playbackRate", String(rate));
+        const sp = $("#pb-speed");
+        sp.textContent = rate + "×";
+        sp.classList.toggle("is-on", rate !== 1);
+        $("#pb-speed-reset").hidden = rate === 1;
+        FM.setSpeed(rate);
+      };
       applyRate(playbackRate);
       $("#pb-speed").addEventListener("click", (e) => {
         const idx = rates.indexOf(playbackRate);
@@ -3619,43 +4000,82 @@
       $("#pb-speed-reset").addEventListener("click", () => applyRate(1));
     const seekBubble = $("#pb-bubble");
     const showSeekBubble = (value) => {
-      const fraction = Math.max(0, Math.min(1, Number(value) / 1000));
+      const fraction = Math.max(0, Math.min(1, Number(value) / PB_MAX));
       seekBubble.textContent = fmt(fraction * (S.dur || 0) / 1000);
-      seekBubble.style.setProperty("--seek-x", (fraction * 100) + "%");
+      const miniEl = $("#mini");
+      const mr = miniEl.getBoundingClientRect();
+      const sr = seekBar.getBoundingClientRect();
+      if (mr.width > 0 && sr.width > 0) {
+        const px = (sr.left - mr.left) + fraction * sr.width;
+        const clamped = Math.max(26, Math.min(mr.width - 26, px));
+        const topPx = (sr.top - mr.top) - 26;
+        seekBubble.style.setProperty("--seek-x", clamped.toFixed(1) + "px");
+        seekBubble.style.setProperty("--seek-y", topPx.toFixed(1) + "px");
+      } else {
+        seekBubble.style.setProperty("--seek-x", (fraction * 100) + "%");
+      }
       seekBubble.hidden = false;
     };
     seekBar.addEventListener("pointermove", (e) => {
       if (pbSeekDrag) return;
       const r = seekBar.getBoundingClientRect();
-      showSeekBubble(Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * 1000));
+      if (r.width > 0) showSeekBubble(Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * PB_MAX));
     });
     seekBar.addEventListener("pointerleave", () => { if (!pbSeekDrag && document.activeElement !== seekBar) seekBubble.hidden = true; });
     seekBar.addEventListener("focus", () => showSeekBubble(seekBar.value));
-    seekBar.addEventListener("blur", () => { if (!pbSeekDrag) seekBubble.hidden = true; });
+    seekBar.addEventListener("blur", () => { pbSeekDrag = false; seekBubble.hidden = true; });
+    seekBar.addEventListener("pointercancel", () => { pbSeekDrag = false; seekBubble.hidden = true; });
     seekBar.addEventListener("input", () => {
       pbSeekDrag = true;
-      $("#pb-time").textContent = fmt((seekBar.value / 1000) * (S.dur || 0) / 1000) + " / " + fmt((S.dur || 0) / 1000);
+      stopPbRaf();
+      seekBar.style.setProperty("--p", (seekBar.value / PB_MAX * 100) + "%");
+      $("#pb-time").textContent = fmt((seekBar.value / PB_MAX) * (S.dur || 0) / 1000) + " / " + fmt((S.dur || 0) / 1000);
       showSeekBubble(seekBar.value);
     });
     seekBar.addEventListener("change", () => {
-      FM.seek(Math.round((seekBar.value / 1000) * (S.dur || 0)));
+      const targetPos = S.dur > 0 ? Math.round((seekBar.value / PB_MAX) * S.dur) : 0;
+      if (S.dur > 0) FM.seek(targetPos);
+      syncPosAnchor(targetPos, true);
+      lastPbSec = Math.floor(targetPos / 1000);
       pbSeekDrag = false;
+      if (S.playing && S.dur > 0) startPbRaf();
       setTimeout(() => { if (document.activeElement !== seekBar) seekBubble.hidden = true; }, 140);
       setTimeout(poll, 100);
     });
     const vol = $("#pb-vol");
-    let volT = 0;
+    let volT = 0, volEndT = 0;
+    const syncVolUi = (v) => {
+      vol.style.setProperty("--p", ((v / 130) * 100).toFixed(1) + "%");
+      setIco($("#pb-mute"), v === 0 ? "mute" : "vol");
+    };
     vol.addEventListener("input", () => {
       volDrag = true;
+      const v = Number(vol.value);
+      syncVolUi(v);
       clearTimeout(volT);
-      volT = setTimeout(() => { FM.setVolume(Number(vol.value)); volDrag = false; }, 60);
+      volT = setTimeout(() => { FM.setVolume(v); }, 45);
+      clearTimeout(volEndT);
+      volEndT = setTimeout(() => { volDrag = false; }, 350);
+    });
+    vol.addEventListener("change", () => {
+      clearTimeout(volT);
+      clearTimeout(volEndT);
+      const v = Number(vol.value);
+      FM.setVolume(v);
+      syncVolUi(v);
+      setTimeout(() => { volDrag = false; }, 120);
     });
     let lastVol = 100;
     $("#pb-mute").addEventListener("click", () => {
       const v = Number(vol.value);
-      if (v > 0) { lastVol = v; FM.setVolume(0); vol.value = 0; } else { FM.setVolume(lastVol || 100); vol.value = lastVol || 100; }
+      const next = v > 0 ? (lastVol = v, 0) : (lastVol || 100);
+      vol.value = next;
+      syncVolUi(next);
+      FM.setVolume(next);
       setTimeout(poll, 100);
     });
+    let resizeT = 0;
+    window.addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(syncMiniOverflow, 150); });
     // Uygulama gibi dursun, web sayfası izi kalmasın: tarayıcının sağ tık menüsü, resim/bağlantı
     // sürükleme ve tarayıcı kısayolları (yenile, yazdır, kaydet, kaynak, geliştirici araçları,
     // yakınlaştırma) kapalı. Yazı alanlarında kes/kopyala/yapıştır kısayolları çalışmaya devam eder.
@@ -3678,8 +4098,8 @@
       if (e.key === "Escape" && !e.target.closest("input, textarea")) { window.onBack(); return; }
       if (e.target.closest("input, textarea") || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code === "Space") { e.preventDefault(); FM.toggle(); setTimeout(poll, 100); }
-      else if (e.code === "ArrowRight" && S.dur) FM.seek(Math.min(S.dur, (S.pos || 0) + 5000));
-      else if (e.code === "ArrowLeft" && S.dur) FM.seek(Math.max(0, (S.pos || 0) - 5000));
+      else if (e.code === "ArrowRight" && S.dur) { const t = Math.min(S.dur, estimatedPos(performance.now()) + 5000); FM.seek(t); syncPosAnchor(t, true); paintProgress(t); }
+      else if (e.code === "ArrowLeft" && S.dur) { const t = Math.max(0, estimatedPos(performance.now()) - 5000); FM.seek(t); syncPosAnchor(t, true); paintProgress(t); }
     });
 
 
@@ -3771,6 +4191,191 @@
 
   // --- tarayıcıda geliştirme için sahte köprü ----------------------------------------------------------
 
+
+  // --- pano baglantisi (kullanici etkilesimiyle) ---
+  const URL_RE = /https?:\/\/[^\s]+/i;
+  const YT_RE = /^(https?:\/\/)?([\w-]+\.)?(youtube\.com|youtu\.be|music\.youtube\.com)\//i;
+  function isYtUrl(u) { return YT_RE.test(u); }
+  function isScUrl(u) { return /(^|\.)soundcloud\.com\//i.test(u); }
+  function offerLink(url) {
+    menu({
+      title: "BAGLANTI BULUNDU",
+      sub: url.length > 60 ? url.slice(0, 60) + "..." : url,
+      items: [
+        { g: "\u25b6", t: "Simdi cal", fn: () => playUrl(url) },
+        { g: "\u21b3", t: "Siradakine ekle", fn: () => playUrl(url, "next") },
+        { g: "\uff0b", t: "Siranin sonuna ekle", fn: () => playUrl(url, "end") },
+      ],
+    });
+  }
+  function playUrl(url, mode) {
+    mode = mode || "now";
+    if (!S.online) { toast("internet yok", true); return; }
+    if (isScUrl(url)) {
+      call("scResolve", url).then((d) => {
+        if (d && d.songs && d.songs.length) { enqueue(d.songs, mode === "now" ? "now" : mode); return; }
+        if (d && d.id) { enqueue([d], mode === "now" ? "now" : mode); return; }
+        toast("parca bulunamadi", true);
+      }).catch((e) => toast("baglanti acilamadi: " + e.message, true));
+      return;
+    }
+    if (isYtUrl(url)) {
+      const listMatch = /[?&]list=[\w-]+/.test(url);
+      if (!listMatch && /(?:v=|youtu\.be\/|watch\?|shorts\/)/.test(url)) {
+        call("importLink", url).then((d) => {
+          const songs = (d && d.songs) || [];
+          if (songs.length) enqueue(songs, mode === "now" ? "now" : mode);
+          else toast("sarki bulunamadi", true);
+        }).catch((e) => toast("baglanti acilamadi: " + e.message, true));
+      } else {
+        importLink(url);
+      }
+      return;
+    }
+    toast("desteklenmeyen baglanti: YouTube ya da SoundCloud baglantisi yapistir", true);
+  }
+  const clipBtn = $("#clip-btn");
+  if (clipBtn) {
+    clipBtn.addEventListener("click", async () => {
+      let text = "";
+      try {
+        text = await navigator.clipboard.readText();
+      } catch (e) {
+        toast("pano okunamadi: tarayici izni gerekli", true);
+        return;
+      }
+      text = (text || "").trim();
+      if (!text) { toast("pano bos", true); return; }
+      const m = text.match(URL_RE);
+      const url = m ? m[0] : text;
+      if (!isYtUrl(url) && !isScUrl(url)) {
+        toast("gecerli bir YouTube/SoundCloud baglantisi degil", true);
+        return;
+      }
+      offerLink(url);
+    });
+  }
+  document.addEventListener("paste", (e) => {
+    const t = e.clipboardData ? e.clipboardData.getData("text") : "";
+    const m = (t || "").trim().match(URL_RE);
+    if (!m) return;
+    const url = m[0];
+    if (!isYtUrl(url) && !isScUrl(url)) return;
+    e.preventDefault();
+    offerLink(url);
+  });
+
+  function fmtDur(sec) {
+    sec = Math.max(0, Math.round(sec || 0));
+    if (sec < 60) return sec + " sn";
+    if (sec < 3600) return Math.floor(sec / 60) + " dk";
+    if (sec < 86400) return (sec / 3600).toFixed(1).replace(".", ",") + " sa";
+    return (sec / 86400).toFixed(1).replace(".", ",") + " gun";
+  }
+  function renderListenStats() {
+    const host = $("#listen-stats");
+    const hist = $("#play-history");
+    if (!host) return;
+    const dayNames = ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"];
+    const songRow = (sg, i, meta) => {
+      const rank = i === 0 ? "is-1" : i === 1 ? "is-2" : i === 2 ? "is-3" : "";
+      const sub = [esc(sg.artist || ""), sg.plays ? sg.plays + " kez" : "", fmtDur(sg.secs)].filter(Boolean).join(" · ");
+      return '<div class="row ls-song" data-lstats-song="' + esc(sg.id) + '" role="button" tabindex="0">' +
+        '<span class="num ls-rank ' + rank + '">' + pad(i + 1) + '</span>' +
+        artHtml(sg, true) +
+        '<div class="t"><div class="nm">' + esc(sg.title || sg.id) + '</div><div class="ar">' + sub + '</div></div>' +
+        '<span class="ls-badge">' + fmtDur(sg.secs) + '</span></div>';
+    };
+    const renderHist = (recs) => {
+      if (!hist) return;
+      if (!recs || !recs.length) {
+        hist.innerHTML = '<div class="empty-box">henüz çalınan şarkı yok</div>';
+        return;
+      }
+      hist.innerHTML = recs.map((r) => {
+        const when = new Date(r.at);
+        const diff = Date.now() - r.at;
+        const mins = Math.floor(diff / 60000);
+        const whenTxt = diff < 60000 ? "az önce"
+          : mins < 60 ? mins + " dk önce"
+          : when.toLocaleDateString("tr-TR", { day: "numeric", month: "short" }) + " " + when.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+        const sub = [esc(r.artist || ""), r.album ? esc(r.album) : "", whenTxt, fmtDur(r.secs)].filter(Boolean).join(" · ");
+        return '<div class="row ls-song" data-hist-id="' + esc(r.id) + '" role="button" tabindex="0">' +
+          artHtml(r, true) +
+          '<div class="t"><div class="nm">' + esc(r.title || r.id) + '</div><div class="ar">' + sub + '</div></div>' +
+          '<button class="rm ls-play" type="button" data-hist-play aria-label="tekrar çal">▶</button></div>';
+      }).join("");
+      const play = (rec) => { if (rec) enqueue([{ id: rec.id, title: rec.title, artist: rec.artist, album: rec.album, dur: 0, thumb: rec.thumb || "" }], "now"); };
+      hist.querySelectorAll("[data-hist-play]").forEach((b) => b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const id = b.closest("[data-hist-id]").dataset.histId;
+        play(recs.find((x) => x.id === id));
+      }));
+      hist.querySelectorAll("[data-hist-id]").forEach((el) => {
+        el.addEventListener("click", () => play(recs.find((x) => x.id === el.dataset.histId)));
+        el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); play(recs.find((x) => x.id === el.dataset.histId)); } });
+      });
+    };
+    call("listenStats").then((st) => {
+      if (!st || !st.count) {
+        host.innerHTML = '<div class="ls-empty"><div class="ls-empty-ico">♪</div><p>Henüz dinleme kaydı yok.<br><span>Bir şarkı çalınca burada görünecek.</span></p></div>';
+        renderHist([]);
+        return;
+      }
+      const sm = $("#sm-stats");
+      if (sm) sm.textContent = "bugün " + fmtDur(st.todaySecs) + " / bu hafta " + fmtDur(st.weekSecs);
+      const maxDay = Math.max(1, ...st.days);
+      const dayBars = st.days.map((dsec, i) => {
+        const d = new Date(st.dayStarts[i]);
+        const isToday = i === st.days.length - 1;
+        const h = Math.round(6 + 44 * (dsec / maxDay));
+        const title = d.toLocaleDateString("tr-TR", { day: "numeric", month: "long", weekday: "long" }) + " · " + fmtDur(dsec);
+        return '<div class="ls-day' + (isToday ? " is-today" : "") + '" title="' + esc(title) + '"><i style="height:' + h + 'px"></i><span>' + dayNames[d.getDay()] + "</span></div>";
+      }).join("");
+      const topSongs = (st.topSongs || []).slice(0, 5);
+      const maxSong = Math.max(1, ...topSongs.map((x) => x.secs || 0));
+      const topArtists = (st.topArtists || []).slice(0, 5);
+      const maxArtist = Math.max(1, ...topArtists.map((a) => a.secs || 0));
+      const songsHtml = topSongs.map((sg, i) => {
+        const pct = Math.round(100 * (sg.secs || 0) / maxSong);
+        return songRow(sg, i) + '<div class="ls-bar"><i style="width:' + pct + '%"></i></div>';
+      }).join("");
+      const artistsHtml = topArtists.map((a, i) => {
+        const pct = Math.round(100 * (a.secs || 0) / maxArtist);
+        return '<div class="opt ls-artist"><div class="txt"><div class="n">' + esc(a.artist) + '</div></div>' +
+          '<span class="ls-bar ls-bar-inline"><i style="width:' + pct + '%"></i></span>' +
+          '<span class="badge">' + fmtDur(a.secs) + "</span></div>";
+      }).join("");
+      host.innerHTML =
+        '<div class="ls-grid">' +
+        '<div class="ls-cell is-accent"><b>' + fmtDur(st.todaySecs) + "</b><span>bugün</span></div>" +
+        '<div class="ls-cell"><b>' + fmtDur(st.weekSecs) + "</b><span>bu hafta</span></div>" +
+        '<div class="ls-cell"><b>' + fmtDur(st.totalSecs) + "</b><span>toplam</span></div>" +
+        "</div>" +
+        '<div class="ls-days-wrap"><div class="ls-days">' + dayBars + "</div></div>" +
+        (songsHtml ? '<div class="panel-head ls-head"><h2>EN ÇOK DİNLENENLER</h2><span class="ls-sub">son 7 gün ağırlıklı</span></div><div class="list ls-list">' + songsHtml + "</div>" : "") +
+        (artistsHtml ? '<div class="panel-head ls-head"><h2>EN ÇOK DİNLENEN SANATÇILAR</h2></div>' + artistsHtml : "");
+      host.querySelectorAll("[data-lstats-song]").forEach((el) => {
+        const go = () => {
+          const song = (st.topSongs || []).find((x) => x.id === el.dataset.lstatsSong);
+          if (song) enqueue([{ id: song.id, title: song.title, artist: song.artist, album: song.album, dur: 0, thumb: song.thumb || "" }], "now");
+        };
+        el.addEventListener("click", go);
+        el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
+      });
+    }).catch(() => {
+      host.innerHTML = '<p class="muted mono" style="font-size:.78rem">istatistik okunamadı</p>';
+    });
+    if (hist) {
+      call("playHistory").then(renderHist).catch(() => { hist.innerHTML = '<div class="empty-box">geçmiş okunamadı</div>'; });
+    }
+  }
+  const histClear = $("#hist-clear");
+  if (histClear) histClear.addEventListener("click", () => {
+    call("clearHistory").then(() => { renderListenStats(); toast("geçmiş temizlendi"); })
+      .catch((e) => toast("temizlenemedi: " + e.message, true));
+  });
+
   function mockBridge() {
     const songs = [];
     const titles = [
@@ -3829,10 +4434,6 @@
         provider: "mock", providerName: "Örnek sözler", synced: true,
         lines: [{ start: 0, end: 5000, text: title + " · " + artist }, { start: 5000, end: 10000, text: "Senkron sözler burada görünür." }],
       } })), 250),
-      lastFmBegin: (req) => setTimeout(() => window.FMcb(req, JSON.stringify({ ok: false, error: "Last.fm uygulama bilgileri yalnızca gerçek uygulamada kullanılabilir" })), 100),
-      lastFmFinish: (req) => setTimeout(() => window.FMcb(req, JSON.stringify({ ok: false, error: "Gerçek uygulamada Last.fm onayı gerekir" })), 100),
-      lastFmStatus: () => JSON.stringify({ connected: false, secureAvailable: false }),
-      lastFmOpenAuth: () => {}, lastFmDisconnect: () => {},
       home: (req) => setTimeout(() => window.FMcb(req, JSON.stringify({ ok: true, data: [
         { title: "Hızlı seçim", strap: "", rows: false, items: songs.slice(0, 9).map((x) => Object.assign({ kind: "song" }, x)) },
         { title: "Unutulan favoriler", strap: "", rows: false, items: songs.slice(3, 9).map((x) => Object.assign({ kind: "song" }, x)) },
@@ -3851,7 +4452,11 @@
       login: () => {}, logout: () => {},
       syncAccount: (req) => setTimeout(() => window.FMcb(req, JSON.stringify({ ok: true, data: { lists: 4, songs: 212 } })), 1500),
       syncList: (req) => setTimeout(() => window.FMcb(req, JSON.stringify({ ok: true, data: { songs: 40 } })), 600),
-      setPref: () => {}, checkUpdate: () => {}, installUpdate: () => {}, restartApp: () => {},
+      setPref: () => {}, setAb: () => {}, applyAudioPrefs: () => {}, checkUpdate: () => {}, installUpdate: () => {}, restartApp: () => {},
+      scResolve: (req) => setTimeout(() => window.FMcb(req, JSON.stringify({ ok: true, data: songs[0] })), 200),
+      listenStats: (req) => setTimeout(() => window.FMcb(req, JSON.stringify({ ok: true, data: { totalSecs: 7200, todaySecs: 1800, weekSecs: 5400, days: [600, 900, 300, 1200, 800, 1500, 1100], dayStarts: Array.from({length:7},(_,i)=>Date.now()-(6-i)*864e5), topSongs: songs.slice(0,3).map((x,i)=>({id:x.id,title:x.title,artist:x.artist,album:"",secs:900-i*100,plays:12-i})), topArtists: [{artist:"Baris Manco",secs:2400}], count: 42 } })), 150),
+      playHistory: (req) => setTimeout(() => window.FMcb(req, JSON.stringify({ ok: true, data: songs.slice(0,4).map((x,i)=>({id:x.id,title:x.title,artist:x.artist,album:"",at:Date.now()-(i+1)*36e5,secs:180})) })), 150),
+      clearHistory: (req) => setTimeout(() => window.FMcb(req, JSON.stringify({ ok: true, data: { ok: true } })), 100),
       logs: () => "[]", clearLogs: () => {},
     };
   }

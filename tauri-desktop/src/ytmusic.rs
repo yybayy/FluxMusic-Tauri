@@ -726,6 +726,7 @@ fn song_of(r: &Value) -> Option<Song> {
             }
         },
         artist,
+        album: String::new(),
         duration_sec: parse_dur(&dur),
         thumb: {
             let t = last_thumb(r.get("thumbnail"));
@@ -785,6 +786,7 @@ fn card(it: &Value, artists: bool) -> Option<Value> {
             id: format!("yt:{vid}"),
             title,
             artist,
+            album: String::new(),
             duration_sec: 0,
             thumb: if thumb.is_empty() {
                 video_thumb(vid)
@@ -955,6 +957,7 @@ fn panel_songs(r: &Value) -> Vec<Song> {
                 }
             },
             artist: by.split(" • ").next().unwrap_or("").trim().to_string(),
+            album: String::new(),
             duration_sec: parse_dur(&text(v.get("lengthText"))),
             thumb: {
                 let t = last_thumb(v.get("thumbnail"));
@@ -1136,6 +1139,47 @@ pub async fn home(app: &App, params: Option<&str>) -> Result<Value, String> {
                 }));
             }
         }
+        // Ana sayfada bazı bölümler karusel değil, tek sütun liste olarak gelir
+        // (ör. "Hızlı seçimler"). Bunlar da toplanmazsa ana sayfa olduğundan az
+        // şarkı/albüm gösteriyordu.
+        for sh in all(&r, "musicShelfRenderer") {
+            let title = text(sh.get("title"));
+            if title.is_empty() {
+                continue;
+            }
+            let contents = match sh.get("contents").and_then(|x| x.as_array()) {
+                Some(c) => c.clone(),
+                None => continue,
+            };
+            let mut items = Vec::new();
+            let mut rows = 0;
+            for c in &contents {
+                if let Some(li) = c.get("musicResponsiveListItemRenderer") {
+                    if let Some(s) = song_of(li) {
+                        let mut o = s.ui_json();
+                        if let Some(m) = o.as_object_mut() {
+                            m.insert("kind".into(), json!("song"));
+                        }
+                        items.push(o);
+                        rows += 1;
+                    }
+                }
+                if let Some(tw) = c.get("musicTwoRowItemRenderer") {
+                    if let Some(cardv) = card(tw, true) {
+                        items.push(cardv);
+                    }
+                }
+            }
+            if !items.is_empty() {
+                out.push(json!({
+                    "title": title,
+                    "strap": text(sh.get("subtitle")),
+                    "avatar": last_thumb(sh.get("thumbnail")),
+                    "rows": rows * 2 > items.len(),
+                    "items": items,
+                }));
+            }
+        }
         let token = first(&r, "nextContinuationData")
             .and_then(|c| {
                 c.get("continuation")
@@ -1153,7 +1197,7 @@ pub async fn home(app: &App, params: Option<&str>) -> Result<Value, String> {
                     .filter(|s| !s.is_empty())
             });
         match token {
-            Some(t) if pages < 3 => {
+            Some(t) if pages < 6 => {
                 pages += 1;
                 r = post(
                     app,
@@ -1450,6 +1494,7 @@ pub async fn search_all(app: &App, q: &str) -> Result<Value, String> {
                     .nth(1)
                     .map(|s| s.trim().to_string())
                     .unwrap_or_default(),
+                album: String::new(),
                 duration_sec: 0,
                 thumb: {
                     let t = top
@@ -1721,6 +1766,7 @@ pub async fn search(app: &App, q: &str, filter: &str) -> Result<Value, String> {
                 id: format!("yt:{}", e.id),
                 title: e.title.clone(),
                 artist: e.artist.clone(),
+                album: String::new(),
                 duration_sec: e.dur,
                 thumb: {
                     let t = fix_thumb(&e.thumb);
@@ -1753,6 +1799,7 @@ pub async fn import_link(url: &str) -> Result<Value, String> {
                 id: format!("yt:{}", e.id),
                 title: e.title.clone(),
                 artist: e.artist.clone(),
+                album: String::new(),
                 duration_sec: e.dur,
                 thumb: fix_thumb(&e.thumb),
                 file: None,
