@@ -78,3 +78,9 @@ Thumbs.db
 tauri-desktop/perf/
 
 build-local/
+
+# Local-only release artifacts and working files
+/portable/
+/final3_*.png
+/release-notes.md
+tauri-desktop/_remove_lastfm*.py

@@ -197,6 +197,10 @@ impl Bridge {
                 player.warm(&s(1));
                 void()
             }
+            "replayCurrent" => {
+                player.replay_current(l(0));
+                void()
+            }
             "play" => {
                 player.play();
                 void()
@@ -231,6 +235,23 @@ impl Bridge {
             }
             "jump" => {
                 player.jump(n(0) as i64);
+                void()
+            }
+            // Video katmanı: büyük oynatıcıdaki kapak alanının ekran dikdörtgeni.
+            // visible=1 iken mpv video penceresi bu alana yerleşir; 0 ise gizlenir.
+            "videoRect" => {
+                let vis = a
+                    .first()
+                    .map(|v| v.as_bool().unwrap_or(false) || v.as_i64().unwrap_or(0) != 0)
+                    .unwrap_or(false);
+                player.set_video_rect(
+                    vis,
+                    af64(a, 1) as i32,
+                    af64(a, 2) as i32,
+                    af64(a, 3) as i32,
+                    af64(a, 4) as i32,
+                    af64(a, 5),
+                );
                 void()
             }
             "repeat" => {
@@ -865,7 +886,7 @@ fn parse_songs(app: &App, js: &str) -> Vec<Song> {
         .iter()
         .filter_map(|o| {
             let id = o.get("id").and_then(|x| x.as_str())?.to_string();
-            Some(app.library.get(&id).unwrap_or_else(|| {
+            let mut song = app.library.get(&id).unwrap_or_else(|| {
                 Song::new(
                     id,
                     o.get("title")
@@ -882,7 +903,20 @@ fn parse_songs(app: &App, js: &str) -> Vec<Song> {
                         .unwrap_or("")
                         .to_string(),
                 )
-            }))
+            });
+            // Eski kayıtta sanatçı yerine izlenme sayısı yazılmışsa düzelt.
+            if let Some(ar) = o.get("artist").and_then(|x| x.as_str()) {
+                if !ar.is_empty() && (song.artist.is_empty() || crate::ytmusic::is_views_token(&song.artist)) {
+                    song.artist = ar.to_string();
+                }
+            }
+            // Arayüzden gelen video işareti ("wide") kitaplığa da işlensin.
+            if o.get("wide").and_then(|x| x.as_bool()).unwrap_or(false)
+                || o.get("video").and_then(|x| x.as_bool()).unwrap_or(false)
+            {
+                song.video = true;
+            }
+            Some(song)
         })
         .collect();
     app.library.upsert_all(list)

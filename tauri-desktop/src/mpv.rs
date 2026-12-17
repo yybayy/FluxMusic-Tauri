@@ -11,7 +11,7 @@ use crate::util::write_atomic;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicIsize, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use tokio::sync::mpsc::{self, UnboundedSender};
 
@@ -91,6 +91,8 @@ struct Inner {
     pending_seek_ms: i64,
     errors_in_row: i32,
     retried: HashSet<String>,
+    /// Hata sonrası otomatik yeniden yükleme mi? Öyleyse `retried` korunur.
+    retry_load: bool,
     volume: i32,
     ab_a: i64,
     ab_b: i64,
@@ -115,7 +117,52 @@ pub struct MpvPlayer {
     pid_file: PathBuf,
     queue_file: PathBuf,
     pub suggestions: Arc<Suggestions>,
+    /// Video katmanı (büyük oynatıcıdaki kapak alanı): istenen ekran dikdörtgeni.
+    video_rect: Mutex<Option<VideoRect>>,
+    video_hwnd: AtomicIsize,
+    video_shown: AtomicBool,
+    mpv_pid: AtomicU32,
 }
+
+#[derive(Clone)]
+struct ResolvedStream {
+    url: String,
+    audio: Option<String>,
+}
+
+impl ResolvedStream {
+    fn audio_only(url: String) -> Self {
+        ResolvedStream { url, audio: None }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct VideoRect {
+    visible: bool,
+    x: i32,
+    y: i32,
+    w: i32,
+    h: i32,
+    dpr: f64,
+}
+
+/// Uygulamanın ana pencere tutamacı (video penceresini sahiplendirmek için).
+static APP_HWND: AtomicIsize = AtomicIsize::new(0);
+
+pub fn set_app_hwnd(h: isize) {
+    APP_HWND.store(h, Ordering::SeqCst);
+}
+
+/// Parcanin akış adresini coz: video parcasinda goruntu+ses, digerinde yalniz ses.
+/// Isitma ve onceden cozme ayni yolu kullanir; sonuc onbellekte tutulur.
+async fn resolve_yt(video_id: &str, is_video: bool, high: bool, vheight: u32) -> Result<(String, Option<String>), String> {
+    if is_video {
+        crate::ytmusic::video_streams(video_id, vheight).await
+    } else {
+        crate::ytmusic::audio_url(video_id, high).await.map(|u| (u, None))
+    }
+}
+
 
 impl MpvPlayer {
     pub fn new(app: Arc<App>, ipc_path: String) -> MpvPlayer {
@@ -139,6 +186,7 @@ impl MpvPlayer {
                 pending_seek_ms: 0,
                 errors_in_row: 0,
                 retried: HashSet::new(),
+                retry_load: false,
                 volume,
                 ab_a: -1,
                 ab_b: -1,
@@ -155,8 +203,71 @@ impl MpvPlayer {
             pid_file: data.join("mpv.pid"),
             queue_file: data.join("queue.json"),
             suggestions: Arc::new(Suggestions::new()),
+            video_rect: Mutex::new(None),
+            video_hwnd: AtomicIsize::new(0),
+            video_shown: AtomicBool::new(false),
+            mpv_pid: AtomicU32::new(0),
         }
     }
+
+    /// Arayüzden video alanının dikdörtgenini al (CSS px + dpr).
+    pub fn set_video_rect(&self, visible: bool, x: i32, y: i32, w: i32, h: i32, dpr: f64) {
+        *self.video_rect.lock().unwrap() = Some(VideoRect { visible, x, y, w, h, dpr });
+        self.apply_video_window();
+    }
+
+    /// mpv video penceresini uygulama penceresine sahiplendirip kapak alanına
+    /// yerleştirir; alan gizliyken (player kapalı / ses parçası) pencereyi gizler.
+    /// Ses mpv'de çalmaya devam eder.
+    #[cfg(windows)]
+    fn apply_video_window(&self) {
+        let rect = match *self.video_rect.lock().unwrap() {
+            Some(r) => r,
+            None => return,
+        };
+        let pid = self.mpv_pid.load(Ordering::SeqCst);
+        if pid == 0 {
+            return;
+        }
+        let mut raw = self.video_hwnd.load(Ordering::SeqCst);
+        let mut fresh = false;
+        let valid = raw != 0 && win::is_window(raw);
+        if !valid {
+            raw = win::find_window(pid);
+            if raw == 0 {
+                self.video_hwnd.store(0, Ordering::SeqCst);
+                self.video_shown.store(false, Ordering::SeqCst);
+                return;
+            }
+            win::adopt(raw, APP_HWND.load(Ordering::SeqCst));
+            self.video_hwnd.store(raw, Ordering::SeqCst);
+            self.video_shown.store(false, Ordering::SeqCst);
+            fresh = true;
+        }
+        if rect.visible {
+            let app = APP_HWND.load(Ordering::SeqCst);
+            if app != 0 {
+                if let Some((ox, oy)) = win::client_origin(app) {
+                    let scale = if rect.dpr > 0.0 { rect.dpr } else { 1.0 };
+                    let x = ox + (rect.x as f64 * scale).round() as i32;
+                    let y = oy + (rect.y as f64 * scale).round() as i32;
+                    let w = ((rect.w as f64 * scale).round() as i32).max(1);
+                    let h = ((rect.h as f64 * scale).round() as i32).max(1);
+                    win::place(raw, x, y, w, h);
+                }
+            }
+            if !self.video_shown.swap(true, Ordering::SeqCst) {
+                win::show(raw, true);
+            }
+        } else if fresh || self.video_shown.swap(false, Ordering::SeqCst) {
+            // mpv video penceresi görünür doğar. Kapak alanı gizliyken (çalar
+            // kapalı / ses parçası) hemen gizle; yoksa ekranda takılı kalır.
+            win::show(raw, false);
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn apply_video_window(&self) {}
 
     // --- QueueHost (öneri motoru) ---
 
@@ -301,7 +412,11 @@ impl MpvPlayer {
         }
         let mut args: Vec<String> = vec![
             "--idle=yes".into(),
-            "--no-video".into(),
+            "--no-border".into(),
+            "--osc=no".into(),
+            "--osd-level=0".into(),
+            "--force-window=no".into(),
+            "--input-default-bindings=no".into(),
             "--no-terminal".into(),
             "--ytdl=no".into(),
             "--no-config".into(),
@@ -331,6 +446,9 @@ impl MpvPlayer {
         };
         #[cfg(windows)]
         job::assign(&child);
+        self.mpv_pid.store(child.id(), Ordering::SeqCst);
+        self.video_hwnd.store(0, Ordering::SeqCst);
+        self.video_shown.store(false, Ordering::SeqCst);
         *self.proc.lock().unwrap() = Some(child);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
@@ -650,6 +768,21 @@ impl MpvPlayer {
                 }
             }
         });
+        // Video penceresi: mpv penceresi geç oluşabilir; 80 ms'de bir konumu ve
+        // görünürlüğü eşitle (değişmediyse yalnızca birkaç atomik okuma).
+        #[cfg(windows)]
+        {
+            let me3 = self.clone();
+            crate::spawn(async move {
+                let mut t = tokio::time::interval(std::time::Duration::from_millis(80));
+                t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                t.tick().await;
+                loop {
+                    t.tick().await;
+                    me3.apply_video_window();
+                }
+            });
+        }
         // 30 saniyede bir çalarken sıra konumunu kaydet.
         let me2 = self.clone();
         crate::spawn(async move {
@@ -723,6 +856,9 @@ impl MpvPlayer {
         if !cfg!(windows) {
             let _ = std::fs::remove_file(&self.ipc_path);
         }
+        self.mpv_pid.store(0, Ordering::SeqCst);
+        self.video_hwnd.store(0, Ordering::SeqCst);
+        self.video_shown.store(false, Ordering::SeqCst);
         let _ = std::fs::remove_file(&self.pid_file);
     }
 
@@ -875,6 +1011,12 @@ impl MpvPlayer {
             g.next_adds = 0;
             g.state = 2;
             g.started = false;
+            // Kullanıcı/arayüz kaynaklı yüklemede hata denemeleri sıfırlanır; hata
+            // sonrası yeniden yüklemede korunur ki aynı noktada sonsuz döngü olmasın.
+            if !g.retry_load {
+                g.retried.clear();
+            }
+            g.retry_load = false;
             g.load_token += 1;
             g.pending_seek_ms = start_ms;
             g.ab_a = -1;
@@ -919,11 +1061,24 @@ impl MpvPlayer {
             }
             match res {
                 Ok(u) => {
-                    println!("FLUX akış adresi alındı: {}", u.chars().take(70).collect::<String>());
+                    println!("FLUX akış adresi alındı: {}", u.url.chars().take(70).collect::<String>());
                     let want = me.inner.lock().unwrap().want;
                     // Önce yeni dosyayı yükle (eski ses kesilir), sonra istenen
                     // duraklat/çal durumunu uygula — eski parça arada duyulmaz.
-                    me.send_cmd(json!(["loadfile", u, "replace"]));
+                    // Video akışı ayrı ses dosyası gerektiriyorsa (YouTube DASH)
+                    // aynı dosya girişine ekle: mpv ikisini tek zaman çizelgesinde
+                    // senkron oynatır.
+                    match &u.audio {
+                        Some(a) => me.send_cmd(json!([
+                            "loadfile",
+                            u.url,
+                            "replace",
+                            -1,
+                            format!("audio-files-append={a}")
+                        ])),
+                        None => me.send_cmd(json!(["loadfile", u.url, "replace"])),
+                    }
+                    me.apply_video_window();
                     me.send_cmd(json!(["set_property", "pause", !want]));
                     // Android: 15 sn içinde ses başlamazsa hata göster; arayüz sonsuz
                     // "yükleniyor" durumunda kalmasın.
@@ -963,6 +1118,18 @@ impl MpvPlayer {
     }
 
     /// Verilen şarkının akış adresini hemen çöz (dokunma başlarken ısıtma).
+    pub fn replay_current(self: &Arc<Self>, pos_ms: i64) {
+        let (index, started, state) = {
+            let g = self.inner.lock().unwrap();
+            (g.index, g.started, g.state)
+        };
+        if index < 0 || state == 1 || state == 2 {
+            return;
+        }
+        let start = if started { pos_ms.max(0) } else { 0 };
+        self.load(index as usize, start);
+    }
+
     pub fn warm(self: &Arc<Self>, id: &str) {
         // Sıraya ekleme çağrısından önce gelen ısıtma: kaydedilen sıradaki
         // bir sonraki parçaları da çöz ki "sonraki" geçişi anında olsun.
@@ -996,11 +1163,13 @@ impl MpvPlayer {
             return;
         }
         let high = self.app.prefs.high();
+        let vheight = self.app.prefs.video_height();
         if s.is_yt() {
             let vid = s.video_id();
+            let is_video = s.video;
             let t0 = std::time::Instant::now();
             crate::spawn(async move {
-                let _ = crate::ytmusic::audio_url(&vid, high).await;
+                let _ = resolve_yt(&vid, is_video, high, vheight).await;
                 println!("FLUX ısıtma: {} ms", t0.elapsed().as_millis());
             });
         } else if s.is_sc() {
@@ -1031,11 +1200,13 @@ impl MpvPlayer {
                 .collect()
         };
         let high = self.app.prefs.high();
+        let vheight = self.app.prefs.video_height();
         for s in upcoming {
             if s.is_yt() {
                 let vid = s.video_id();
+                let is_video = s.video;
                 crate::spawn(async move {
-                    let _ = crate::ytmusic::audio_url(&vid, high).await;
+                    let _ = resolve_yt(&vid, is_video, high, vheight).await;
                 });
             } else if s.is_sc() {
                 let app = self.app.clone();
@@ -1052,7 +1223,10 @@ impl MpvPlayer {
         }
     }
 
-    async fn resolve(&self, id: &str) -> Result<String, String> {
+    async fn resolve(&self, id: &str) -> Result<ResolvedStream, String> {
+        let single = |u: String| -> Result<ResolvedStream, String> {
+            Ok(ResolvedStream { url: u, audio: None })
+        };
         let s = self
             .app
             .library
@@ -1060,7 +1234,7 @@ impl MpvPlayer {
             .ok_or_else(|| "şarkı kitaplıkta yok".to_string())?;
         if let Some(f) = &s.file {
             if Path::new(f).exists() {
-                return Ok(f.clone());
+                return single(f.clone());
             }
         }
         if !s.is_remote() {
@@ -1073,17 +1247,35 @@ impl MpvPlayer {
             #[cfg(target_os = "android")]
             {
                 return crate::mobile::resolve_yt(&s.video_id())
+                    .map(ResolvedStream::audio_only)
                     .ok_or_else(|| "YouTube akışı çözülemedi".to_string());
             }
             #[cfg(not(target_os = "android"))]
-            return crate::ytmusic::audio_url(&s.video_id(), self.app.prefs.high()).await;
+            {
+                if s.video {
+                    match crate::ytmusic::video_streams(&s.video_id(), self.app.prefs.video_height()).await {
+                        Ok((v, a)) => return Ok(ResolvedStream { url: v, audio: a }),
+                        Err(e) => {
+                            self.app.log.add(
+                                "WARN",
+                                &format!("video akışı çözülemedi, sesle devam: {e}"),
+                            );
+                        }
+                    }
+                }
+                return crate::ytmusic::audio_url(&s.video_id(), self.app.prefs.high())
+                    .await
+                    .map(ResolvedStream::audio_only);
+            }
         }
         // SoundCloud'da tam çalınamıyorsa (ülke engeli / DRM) aynı şarkı YouTube'dan.
         match crate::sc::stream(&self.app, &s.sc_id()).await {
-            Ok(st) => Ok(st.url),
+            Ok(st) => single(st.url),
             Err(_) => {
                 let vid = crate::sc::video_for(&self.app, Some(&s)).await?;
-                crate::ytmusic::audio_url(&vid, self.app.prefs.high()).await
+                crate::ytmusic::audio_url(&vid, self.app.prefs.high())
+                    .await
+                    .map(ResolvedStream::audio_only)
             }
         }
     }
@@ -1102,7 +1294,6 @@ impl MpvPlayer {
         let mut g = self.inner.lock().unwrap();
         g.state = 3;
         g.errors_in_row = 0;
-        g.retried.clear();
     }
 
     /// mpv yalnızca ses akışını çeker; başlayan parçayı YT Music'e açıkça bildir.
@@ -1213,6 +1404,7 @@ impl MpvPlayer {
                     };
                     if want {
                         let pos = me.pos_ms.load(Ordering::SeqCst).max(0);
+                        me.inner.lock().unwrap().retry_load = true;
                         me.load(index.max(0) as usize, pos);
                     }
                 });
@@ -1761,4 +1953,94 @@ fn kill_if_mpv(pid: u32) {
 pub fn wire(player: &Arc<MpvPlayer>) {
     player.suggestions.set_player(Arc::downgrade(player));
     let _: Weak<MpvPlayer> = Arc::downgrade(player);
+}
+
+/// Win32: mpv video penceresini bulma, sahiplendirme ve konumlandırma.
+#[cfg(windows)]
+mod win {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetClientRect, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow,
+        IsWindowVisible, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_HWNDPARENT,
+        SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE,
+        WS_EX_TOOLWINDOW,
+    };
+
+    fn h(raw: isize) -> HWND {
+        raw as HWND
+    }
+
+    pub fn is_window(raw: isize) -> bool {
+        unsafe { IsWindow(h(raw)) != 0 }
+    }
+
+    struct Search {
+        pid: u32,
+        skip: isize,
+        found: isize,
+    }
+
+    unsafe extern "system" fn cb(win: HWND, lp: LPARAM) -> i32 {
+        let s = &mut *(lp as *mut Search);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(win, &mut pid);
+        if pid == s.pid && win as isize != s.skip && IsWindowVisible(win) != 0 {
+            s.found = win as isize;
+            return 0;
+        }
+        1
+    }
+
+    /// mpv sürecine ait görünür üst düzey pencereyi bul.
+    pub fn find_window(pid: u32) -> isize {
+        let skip = super::APP_HWND.load(std::sync::atomic::Ordering::SeqCst);
+        let mut s = Search { pid, skip, found: 0 };
+        unsafe {
+            EnumWindows(Some(cb), &mut s as *mut Search as LPARAM);
+        }
+        s.found
+    }
+
+    /// Pencereyi uygulamanın sahipli (owned) yardımcı penceresi yap.
+    pub fn adopt(raw: isize, owner: isize) {
+        if raw == 0 || owner == 0 {
+            return;
+        }
+        unsafe {
+            let w = h(raw);
+            SetWindowLongPtrW(w, GWL_HWNDPARENT, owner as isize);
+            let ex = GetWindowLongPtrW(w, GWL_EXSTYLE);
+            SetWindowLongPtrW(w, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW as isize);
+        }
+    }
+
+    pub fn place(raw: isize, x: i32, y: i32, w: i32, hgt: i32) {
+        let flags: SET_WINDOW_POS_FLAGS = SWP_NOACTIVATE | SWP_NOZORDER;
+        unsafe {
+            SetWindowPos(h(raw), std::ptr::null_mut(), x, y, w, hgt, flags);
+        }
+    }
+
+    pub fn show(raw: isize, visible: bool) {
+        unsafe {
+            ShowWindow(h(raw), if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
+        }
+    }
+
+    /// Ana pencerenin istemci alanının ekran koordinatı (sol üst).
+    pub fn client_origin(raw: isize) -> Option<(i32, i32)> {
+        unsafe {
+            let w = h(raw);
+            let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetClientRect(w, &mut rc) == 0 {
+                return None;
+            }
+            let mut pt = POINT { x: 0, y: 0 };
+            if ClientToScreen(w, &mut pt) == 0 {
+                return None;
+            }
+            Some((pt.x, pt.y))
+        }
+    }
 }

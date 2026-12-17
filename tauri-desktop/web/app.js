@@ -92,6 +92,7 @@
   function artHtml(song, remote) {
     let src = "";
     if (song) src = remote ? (song.thumb || "") : ART + encodeURIComponent(song.id) + (song.av ? "?v=" + song.av : "");
+    if (!src && song && song.id) src = ART + encodeURIComponent(song.id) + (song.av ? "?v=" + song.av : "");
     return '<div class="art">' + (src ? '<img loading="lazy" decoding="async" src="' + esc(src) + '" onerror="this.remove()" alt="">' : "") + "</div>";
   }
 
@@ -193,6 +194,64 @@
     }
   }
 
+  /** Bir <img>'in 16×16 örneğinden ortalama vurgu rengi (okunamazsa ""). */
+  function accentFromImg(img) {
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 16;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0, 16, 16);
+      const pixels = ctx.getImageData(0, 0, 16, 16).data;
+      let rr = 0, gg = 0, bb = 0, total = 0;
+      for (let i = 0; i < pixels.length; i += 4) {
+        const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+        const hi = Math.max(r, g, b), lo = Math.min(r, g, b);
+        const sat = hi ? (hi - lo) / hi : 0;
+        const lum = (r * 0.2126 + g * 0.7152 + b * 0.0722) / 255;
+        const weight = (0.18 + sat) * Math.max(0.18, 1 - Math.abs(lum - 0.52));
+        rr += r * weight; gg += g * weight; bb += b * weight; total += weight;
+      }
+      if (!total) return "";
+      return `rgb(${Math.round(rr / total)} ${Math.round(gg / total)} ${Math.round(bb / total)})`;
+    } catch (_) { return ""; }
+  }
+
+  const sheetAccentCache = new Map();
+  function clearSheetAccent() {
+    const el = $("#sheet");
+    if (!el) return;
+    el.style.removeProperty("--sheet-accent");
+    el.style.removeProperty("--sheet-accent-strong");
+  }
+  /** Liste sayfası arka planı: kapağın renkleri (çalar arka planı gibi). */
+  function applySheetAccent() {
+    const el = $("#sheet");
+    if (!el) return;
+    const img = $("#sheet-hero .art img");
+    if (!sh || !(sh.kind === "pl" || sh.kind === "virt" || sh.kind === "yt") || !img) { clearSheetAccent(); return; }
+    const key = img.getAttribute("src") || "";
+    if (!key) { clearSheetAccent(); return; }
+    const set = (color) => {
+      if (!color) { clearSheetAccent(); return; }
+      el.style.setProperty("--sheet-accent", color);
+      el.style.setProperty("--sheet-accent-strong", vividAccent(color) || color);
+    };
+    if (sheetAccentCache.has(key)) { set(sheetAccentCache.get(key)); return; }
+    const cur = sh;
+    const read = () => {
+      if (sh !== cur || !img.isConnected) return;
+      if (!img.naturalWidth) { clearSheetAccent(); return; }
+      const color = accentFromImg(img);
+      if (color) sheetAccentCache.set(key, color);
+      set(color);
+    };
+    if (img.complete) read();
+    else {
+      img.addEventListener("load", read, { once: true });
+      img.addEventListener("error", read, { once: true });
+    }
+  }
+
   /** Şarkı kaynağı: "sc" (SoundCloud) ya da "yt" (YouTube Music); yerel/boş → "". */
   function srcOf(s) {
     if (!s) return "";
@@ -229,6 +288,7 @@
   let S = { ready: false };
   let sleepTimer = null;
   let queue = [];
+  let sideView = "queue";
   let qrev = -1, lrev = -1, drev = -1, lastIndex = -2;
   let lib = [];
   let prefs = J(safe(() => FM.prefs(), "{}"), {});
@@ -378,6 +438,41 @@
 
   /** Tam ekran sayfalar alt menünün (ve mini çaların) üstünde bitsin. */
   const wide = () => DESKTOP && window.matchMedia("(min-width: 900px)").matches;
+  // Video katmanı: büyük oynatıcıdaki kapak alanı mpv video penceresine verilir.
+  let videoRectKey = "";
+  let videoRectRaf = 0;
+  function syncVideoRect() {
+    if (!DESKTOP || MODE !== "yt" || !window.FM || typeof window.FM.videoRect !== "function") return;
+    const el = $(".np-cover");
+    const np = $("#np");
+    const pl = $("#player");
+    let show = false, r = null;
+    if (playerOpen && S.cur && S.cur.wide && el && np && pl && !pl.hidden && !np.classList.contains("lyric-mode")) {
+      r = el.getBoundingClientRect();
+      show = r.width >= 2 && r.height >= 2 && r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth;
+    }
+    const dpr = window.devicePixelRatio || 1;
+    // Video penceresi kapak alaninin tamamini kaplar; boylece arkada thumbnail
+    // gorunmez. Oynat/duraklat ve kalite secici kapak alaninin disinda,
+    // videonun ustundedir ve her zaman tiklanabilir.
+    const vx = show ? Math.round(r.left) : 0;
+    const vy = show ? Math.round(r.top) : 0;
+    const vw = show ? Math.round(r.width) : 0;
+    const vh = show ? Math.round(r.height) : 0;
+    const key = show ? [vx, vy, vw, vh, dpr].join(",") : "off";
+    if (key === videoRectKey) return;
+    videoRectKey = key;
+    try {
+      if (show) window.FM.videoRect(1, vx, vy, vw, vh, dpr);
+      else window.FM.videoRect(0, 0, 0, 0, 0, 0);
+    } catch (_) { videoRectKey = ""; }
+  }
+  function scheduleVideoRect() {
+    if (!DESKTOP || MODE !== "yt") return;
+    if (!videoRectRaf) videoRectRaf = requestAnimationFrame(() => { videoRectRaf = 0; syncVideoRect(); });
+    // Açılış/kapanış geçişi bittikten sonra son konumu uygula.
+    setTimeout(syncVideoRect, 300);
+  }
   function layoutChrome() {
     const mini = $("#mini");
     if (wide()) {
@@ -386,12 +481,16 @@
       r.setProperty("--chrome", (!mini.hidden ? Math.round(window.innerHeight - mini.getBoundingClientRect().top) : 0) + "px");
       r.setProperty("--top", Math.round($(".topbar").getBoundingClientRect().bottom) + "px");
       r.removeProperty("--side"); // CSS belirler (SC modunda 0); ölçmek modlar arasında 0'da takılıyordu
+      scheduleVideoRect();
       return;
     }
     const top = !mini.hidden ? mini.getBoundingClientRect().top : $(".bnav").getBoundingClientRect().top;
     document.documentElement.style.setProperty("--chrome", Math.max(0, Math.round(window.innerHeight - top)) + "px");
   }
   window.addEventListener("resize", layoutChrome);
+  window.addEventListener("resize", scheduleVideoRect);
+  const nowPageEl = $("#now-page");
+  if (nowPageEl) nowPageEl.addEventListener("scroll", scheduleVideoRect, { passive: true });
   if (window.ResizeObserver) { const ro = new ResizeObserver(() => layoutChrome()); ro.observe($("#mini")); ro.observe($(".topbar")); }
 
   // --- tam ekran: çalar ve ayarlar -------------------------------------------------------
@@ -402,17 +501,25 @@
     playerView = view || (HAS_SC && MODE === "sc" ? "page" : "queue");
     if (playerOpen) { renderScPage(); renderMini(); return; }
     playerOpen = true;
-    if (prefs.lyricsAutoOpen === "true" && prefs.lyricsEnabled !== "false") setNowView("lyrics");
+    // Masaüstü YT Music'te ana alan her zaman parça görünümüdür; şarkı sözleri
+    // sağ paneldeki sekmede açılır. Otomatik söz görünümü mobil/SC için kalır.
+    if (DESKTOP && MODE === "yt") {
+      if (lyricTab === "lyrics") setNowView("track");
+    } else if (prefs.lyricsAutoOpen === "true" && prefs.lyricsEnabled !== "false") {
+      setNowView("lyrics");
+    }
     showOver($("#player"));
     if (HAS_SC) renderScPage();
     renderMini();
     $("#now-page").scrollTop = 0;
+    scheduleVideoRect();
   }
   function closePlayer(instant) {
     if (!playerOpen) return;
     playerOpen = false;
     hideOver($("#player"), instant === true);
     renderMini();
+    scheduleVideoRect();
   }
 
   let setPage = null;
@@ -626,6 +733,9 @@
       renderMini();
       renderNow();
     }
+    // Şarkıya tıklanınca geniş oynatıcı kendiliğinden açılır; açıksa açık kalır
+    // ve yeni şarkının bilgileri güncellenir.
+    if (wide() && !playerOpen) openPlayer();
     // Ana sayfa ve aramada: sıra tamamen o şarkı olur (öneriler açıksa arkası kendiliğinden gelir).
     if (ctx && (ctx.kind === "home" || ctx.kind === "search")) { enqueue([song], "replace"); return; }
     // Sıra hâlâ bu listeyse (sırası değişmemiş): sırada o şarkıya geç.
@@ -662,18 +772,21 @@
     const off = !S.online && !s.dl;
     const meta = [];
     if (s.dl) meta.push(s.local ? '<span class="dl">◆</span>' : '<span class="dl">↓</span>');
+    meta.push(s.video ? '<span class="vid-tag">VİDEO</span>' : '<span class="aud-tag">SES</span>');
     if (s.liked) meta.push('<span class="lk">♥</span>');
     if (o.sub) meta.push(esc(o.sub));
     else {
-      meta.push(s.artist ? '<button class="ar-link" type="button" data-artist="' + esc(s.artist) + '">' + esc(s.artist) + "</button>" : esc("—"));
+      const arN = cleanArt(s.artist);
+      meta.push(arN ? '<button class="ar-link" type="button" data-artist="' + esc(arN) + '">' + esc(arN) + "</button>" : esc("—"));
       if (s.views) meta.push(esc(s.views));
-      if (s.album) meta.push(esc(s.album));
-      if (s.dur) meta.push(fmt(s.dur));
+      if (s.album) meta.push(esc(cleanArt(s.album)));
+      if (s.dur && !(DESKTOP && MODE === "yt")) meta.push(fmt(s.dur));
     }
     return '<div class="row' + (off ? " is-nope" : "") + '" data-k="' + k + '" data-sid="' + esc(s.id || "") + '">' +
       (o.handle ? '<span class="handle">≡</span>' : "") +
       artHtml(s, o.remote) +
       '<div class="t"><div class="nm">' + esc(s.title) + '</div><div class="ar">' + meta.join(" · ") + "</div></div>" +
+      (DESKTOP && s.dur ? '<span class="pl-dur">' + esc(fmt(s.dur)) + "</span>" : "") +
       '<button class="add" type="button" data-act="add" aria-label="sıraya ekle">＋</button>' +
       '<button class="more" type="button" data-act="more" aria-label="menü">⋯</button>' +
       "</div>";
@@ -869,29 +982,60 @@
     }).catch((e) => toast("sanatçı açılamadı: " + e.message, true));
   }
   $("#np-artist").addEventListener("click", () => {
-    if (S.cur && !S.cur.local) openArtistByName(S.cur.artist, srcOf(S.cur));
+    if (!S.cur || S.cur.local) return;
+    let a = S.cur.artist || "";
+    if (/görüntüleme|izlenme|dinlenme|views?|plays?/i.test(a)) a = String(S.cur.sub || "").split(" • ")[0].trim() || "";
+    if (a) openArtistByName(a, srcOf(S.cur));
   });
+
+  /** Baştaki ayraç işaretlerini ("· ", "• ") temizle. */
+  function cleanArt(s) { return String(s || "").replace(/^\s*[·•]\s*/, "").trim(); }
+
+  /** YT video kartlarında sanatçı yerine izlenme sayısı yazılmış eski kayıtları düzelt. */
+  function artistViews(c) {
+    let artist = c ? cleanArt(c.artist) : "";
+    let views = c ? (c.views || "") : "";
+    if (c && /görüntüleme|izlenme|dinlenme|views?|plays?/i.test(artist)) {
+      if (!views) views = artist;
+      const parts = String(c.sub || "").split(" • ").map((x) => x.trim()).filter(Boolean);
+      const a = parts.find((p) => p && !/görüntüleme|izlenme|dinlenme|views?|plays?/i.test(p));
+      artist = a || "—";
+    }
+    return { artist, views };
+  }
 
   function renderNow() {
     const c = S.cur;
     const np = $("#np");
     np.classList.toggle("is-on", !!S.playing);
-    if ((c && c.id) !== npId) {
-      npId = c ? c.id : null;
+    const npKey = c ? [c.id, c.wide ? 1 : 0, c.thumb || ""].join("|") : null;
+    if (npKey !== npId) {
+      npId = npKey;
       $("#np-art").outerHTML = artHtml(c, false).replace('<div class="art">', '<div class="art" id="np-art">');
       $("#np-title").textContent = c ? c.title : "sıra boş";
-      $("#np-artist").textContent = c ? (c.artist || "—") : "";
+      const av = artistViews(c);
+      $("#np-artist").textContent = c ? (av.artist || "—") : "";
+      const vw = $("#np-views");
+      if (vw) {
+        vw.hidden = !(c && av.views);
+        vw.textContent = c ? (av.views || "") : "";
+      }
       const alb = $("#np-album");
       if (alb) {
         alb.hidden = !(c && c.album);
         alb.textContent = c ? (c.album || "") : "";
       }
-      $("#np-artist").classList.toggle("is-link", !!(c && !c.local && c.artist));
+      $("#np-artist").classList.toggle("is-link", !!(c && !c.local && av.artist));
+      const isWide = !!(c && (c.wide || /maxresdefault|hqdefault|hq720/.test(c.thumb || "")));
+      np.classList.toggle("is-wide", isWide);
+      const covEl = np.querySelector(".np-cover");
+      if (covEl) covEl.classList.toggle("is-wide", isWide);
       lyricsSongId = null;
       lyricsData = null;
       lastLyricActive = -1;
+      $$(".lyrics-view").forEach((v) => { v._lastActive = -1; });
       if (c && prefs.lyricsEnabled !== "false") {
-        if (prefs.lyricsAutoOpen === "true") setNowView("lyrics");
+        if (prefs.lyricsAutoOpen === "true" && !(DESKTOP && MODE === "yt")) setNowView("lyrics");
         fetchLyrics(c);
       } else showLyricsMessage(c ? "Sözler kapalı" : "Bir şarkı çalmaya başlayınca sözler aranır.");
     }
@@ -900,7 +1044,8 @@
       if (c.local) badges.push('<span class="badge">YEREL</span>');
       else if (c.dl) badges.push('<span class="badge">↓ İNDİRİLDİ</span>');
       else if (!S.online) badges.push('<span class="badge red">ÇEVRİMİÇİ GEREK</span>');
-      else badges.push('<span class="badge">AKIŞ</span>');
+      else if (c.wide) badges.push('<span class="badge is-video">▶ VİDEO</span>');
+      else badges.push('<span class="badge">♪ SES</span>');
       if (S.state === 2 && S.want) badges.push('<span class="badge red">YÜKLENİYOR…</span>');
       if (c.liked) badges.push('<span class="badge red">♥</span>');
     }
@@ -917,6 +1062,14 @@
     const pb = $("#c-play");
     setIco(pb, playing ? "pause" : "play");
     pb.classList.toggle("is-on", !!S.playing);
+    // Video overlay'i: yalniz video parcasinda ve gorsel bolumde gorunur.
+    const vt = $("#np-vtext");
+    if (vt) {
+      const onVid = !!(c && c.wide) && !np.classList.contains("lyric-mode");
+      vt.hidden = !onVid;
+      const vp = $("#np-vplay");
+      if (vp) setIco(vp, playing ? "pause" : "play");
+    }
 
     paintAbMarkers();
     const dur = (S.dur || 0) / 1000, pos = (S.pos || 0) / 1000;
@@ -933,6 +1086,9 @@
     rep.setAttribute("aria-pressed", String(S.repeat > 0));
     setIco(rep, S.repeat === 1 ? "repeat1" : "repeat");
     renderLyricsPlayback();
+    if (playerOpen && sideView === "benzer" && S.cur) loadSideSimilar();
+    renderQueueSugg();
+    scheduleVideoRect();
   }
 
   let viewSwitchTimer = 0, viewSwitchEl = null;
@@ -940,6 +1096,8 @@
     const next = view === "lyrics" ? "lyrics" : "track";
     const np = $("#np");
     if (!np) return;
+    // Masaüstü YT Music: sözler ana alanın yerine geçmez, sağ panel sekmesinde açılır.
+    if (DESKTOP && MODE === "yt" && next === "lyrics") { setSideView("lyrics"); return; }
     // Yarım kalan geçiş varsa bitir (hızlı dokunuşlarda takılmasın).
     if (viewSwitchTimer) {
       clearTimeout(viewSwitchTimer);
@@ -954,6 +1112,7 @@
       $$('[data-now-view]').forEach((b) => b.setAttribute("aria-selected", String(b.dataset.nowView === lyricTab)));
       if (lyricTab === "lyrics" && S.cur && lyricsSongId !== S.cur.id) fetchLyrics(S.cur);
       renderLyricsPlayback();
+      scheduleVideoRect();
     };
     const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (DESKTOP || !playerOpen || lyricTab === next || reduce) { paint(); return; }
@@ -977,6 +1136,242 @@
     }, 120);
   }
   $$('[data-now-view]').forEach((b) => b.addEventListener("click", () => setNowView(b.dataset.nowView)));
+
+  // Masaustu yan panel sekmeleri: SONRAKİ / ŞARKI SÖZLERİ / İLGİLİ AKIŞ / BENZER
+  // Yalnızca sağ panelin içeriği değişir; ana oynatıcıya (kapak/video/başlık/
+  // kontroller) ve playback'e dokunulmaz.
+  let sideSim = { key: null, items: [], loading: false, req: 0 };
+  let sideRel = { key: null, loading: false };
+  function syncSideRelated() {
+    const src = $("#qs-list-side");
+    const dst = $("#qs-list");
+    if (!src || !dst) return;
+    const c = S.cur;
+    if (c && sideRel.key !== c.id) sideRel = { key: null, loading: false };
+    if (src.innerHTML !== dst.innerHTML) src.innerHTML = dst.innerHTML;
+    // Dinlenen sarkinin sirasinda sonraki parca yoksa yerel oneri listesi bos
+    // kalir; bu durumda YouTube Music'in radyo ("RDAMVM") parcalarini getir.
+    if (!qs.items.length && c && String(c.id || "").startsWith("yt:") && S.online) loadSideRelated();
+  }
+  function loadSideRelated() {
+    const c = S.cur;
+    if (!c || !String(c.id || "").startsWith("yt:") || !S.online) return;
+    const key = c.id;
+    if (sideRel.loading && sideRel.key === key) return;
+    sideRel = { key, loading: true };
+    const el = $("#qs-list-side");
+    if (el) el.innerHTML = '<div class="empty-box">öneriler aranıyor…</div>';
+    call("similar", key.slice(3)).then((d) => {
+      if (!S.cur || S.cur.id !== key || sideRel.key !== key) return;
+      sideRel.loading = false;
+      const songs = ((d && d.songs) || [])
+        .map((x) => Object.assign({ kind: "song" }, x))
+        .filter((x) => x && x.id && x.id !== key);
+      if (!songs.length) {
+        const e2 = $("#qs-list-side");
+        if (e2) e2.innerHTML = '<div class="empty-box">öneri yok</div>';
+        return;
+      }
+      qs.items = songs;
+      if (qs.rev !== S.srev) qs.rev = S.srev;
+      renderQs();
+    }).catch(() => {
+      if (sideRel.key !== key) return;
+      sideRel.loading = false;
+      const e2 = $("#qs-list-side");
+      if (e2) e2.innerHTML = '<div class="empty-box">öneriler alınamadı</div>';
+    });
+  }
+  function renderSideSimilar() {
+    const listEl = $("#side-similar-list");
+    if (!listEl) return;
+    if (!sideSim.items.length) {
+      listEl.innerHTML = '<div class="empty-box">' + (sideSim.loading ? "benzer şarkılar aranıyor…" : "benzer şarkı bulunamadı") + "</div>";
+      return;
+    }
+    listEl.innerHTML = sideSim.items.map((s, k) => songRow(s, k, { remote: !s.dl })).join("");
+  }
+  function loadSideSimilar(force) {
+    const c = S.cur;
+    const note = $("#side-similar-note");
+    const listEl = $("#side-similar-list");
+    if (!listEl) return;
+    if (!c) {
+      sideSim.key = null;
+      sideSim.items = [];
+      if (note) note.textContent = "";
+      renderSideSimilar();
+      return;
+    }
+    if (!force && sideSim.key === c.id && (sideSim.loading || sideSim.items.length)) {
+      if (!sideSim.loading) renderSideSimilar();
+      return;
+    }
+    const key = c.id;
+    const rid = ++sideSim.req;
+    sideSim.key = key;
+    sideSim.items = [];
+    sideSim.loading = true;
+    if (!String(c.id).startsWith("yt:")) {
+      sideSim.loading = false;
+      if (note) note.textContent = "";
+      listEl.innerHTML = '<div class="empty-box">benzer şarkılar için YouTube parçası gerekli</div>';
+      return;
+    }
+    if (note) note.textContent = "benzer şarkılar aranıyor…";
+    listEl.innerHTML = '<div class="empty-box">benzer şarkılar aranıyor…</div>';
+    if (!S.online) {
+      sideSim.loading = false;
+      if (note) note.textContent = "";
+      listEl.innerHTML = '<div class="empty-box">internet yok</div>';
+      return;
+    }
+    // Yeni şarkı başlarken liste yenilenir; sonuç yalnızca hâlâ aynı şarkı içinse yazılır.
+    Promise.resolve(suggest([c], queue.map((q) => q.id), 20, [])).then((items) => {
+      if (rid !== sideSim.req || sideSim.key !== key) return;
+      if (!S.cur || S.cur.id !== key) return;
+      sideSim.loading = false;
+      sideSim.items = (items || []).filter((x) => x && x.id && x.id !== key);
+      if (note) note.textContent = sideSim.items.length ? "şarkıya benzer parçalar" : "";
+      renderSideSimilar();
+    }).catch(() => {
+      if (rid !== sideSim.req || sideSim.key !== key) return;
+      sideSim.loading = false;
+      if (note) note.textContent = "";
+      listEl.innerHTML = '<div class="empty-box">benzer şarkılar alınamadı</div>';
+    });
+  }
+  function setSideView(view) {
+    const tabs = $$("[data-side-view]");
+    if (!tabs.length) return;
+    if (!["queue", "lyrics", "related", "benzer"].includes(view)) view = "queue";
+    sideView = view;
+    const ytDesk = DESKTOP && MODE === "yt";
+    tabs.forEach((b) => {
+      const on = b.dataset.sideView === view;
+      b.setAttribute("aria-selected", String(on));
+      b.tabIndex = on ? 0 : -1;
+    });
+    const qp = $("#queue-panel");
+    if (qp) {
+      qp.classList.toggle("show-lyrics", view === "lyrics");
+      qp.classList.toggle("show-related", view === "related");
+      qp.classList.toggle("show-similar", view === "benzer");
+    }
+    const rel = $("#np-related");
+    const flt = $("#q-filter");
+    const cur = $("#q-current");
+    const sideLyr = $("#side-lyrics");
+    const sim = $("#side-similar");
+    if (ytDesk) {
+      // Sağ panel içi görünümler
+      if (sideLyr) {
+        sideLyr.hidden = view !== "lyrics";
+        if (view === "lyrics") {
+          if (S.cur && lyricsSongId !== S.cur.id) fetchLyrics(S.cur);
+          renderLyricsPlayback();
+        }
+      }
+      if (sim) sim.hidden = view !== "benzer";
+      if (view === "lyrics") {
+        if (rel) rel.hidden = true;
+        if (flt) flt.hidden = true;
+        if (cur) cur.hidden = true;
+      } else if (view === "related") {
+        syncSideRelated();
+        if (rel) rel.hidden = false;
+        const chips = $("#qs-chips");
+        if (flt && chips) { flt.innerHTML = chips.innerHTML; flt.hidden = !chips.children.length; }
+        if (cur) cur.hidden = false;
+        const ct = $("#np-title"), ca = $("#np-artist");
+        const qt = $("#q-current-title"), qa = $("#q-current-artist");
+        if (qt && ct) qt.textContent = ct.textContent;
+        if (qa && ca) qa.textContent = ca.textContent;
+      } else if (view === "benzer") {
+        if (rel) rel.hidden = true;
+        if (flt) flt.hidden = true;
+        if (cur) cur.hidden = true;
+        loadSideSimilar();
+      } else {
+        if (rel) rel.hidden = true;
+        const chips = $("#qs-chips");
+        if (flt && chips) { flt.innerHTML = chips.innerHTML; flt.hidden = !chips.children.length; }
+        else if (flt) flt.hidden = true;
+        if (cur) cur.hidden = false;
+        const ct = $("#np-title"), ca = $("#np-artist");
+        const qt = $("#q-current-title"), qa = $("#q-current-artist");
+        if (qt && ct) qt.textContent = ct.textContent;
+        if (qa && ca) qa.textContent = ca.textContent;
+      }
+      renderQueueSugg();
+      return;
+    }
+    // Masaüstü dışı / SC: eski davranış
+    if (sideLyr) sideLyr.hidden = true;
+    if (sim) sim.hidden = true;
+    if (view === "lyrics") {
+      setNowView("lyrics");
+      if (rel) rel.hidden = true;
+      if (flt) flt.hidden = true;
+      if (cur) cur.hidden = true;
+    } else {
+      setNowView("track");
+      if (view === "related" || view === "benzer") {
+        syncSideRelated();
+        if (rel) rel.hidden = false;
+      } else if (rel) rel.hidden = true;
+      const chips = $("#qs-chips");
+      if (flt && chips) { flt.innerHTML = chips.innerHTML; flt.hidden = !chips.children.length; }
+      else if (flt) flt.hidden = true;
+      if (cur) cur.hidden = false;
+    }
+  }
+  $$("[data-side-view]").forEach((b) => {
+    b.addEventListener("click", () => setSideView(b.dataset.sideView));
+    b.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
+      const list = $$("[data-side-view]").filter((x) => !x.disabled && x.offsetParent !== null);
+      const i = list.indexOf(b);
+      if (i < 0) return;
+      e.preventDefault();
+      let n = i;
+      if (e.key === "ArrowLeft") n = (i - 1 + list.length) % list.length;
+      else if (e.key === "ArrowRight") n = (i + 1) % list.length;
+      else if (e.key === "Home") n = 0;
+      else if (e.key === "End") n = list.length - 1;
+      list[n].focus();
+      setSideView(list[n].dataset.sideView);
+    });
+  });
+  const sideSimList = $("#side-similar-list");
+  if (sideSimList) bindSongList(sideSimList, () => sideSim.items, () => ({ kind: "side-sim" }));
+  const sideSimRefresh = $("#side-similar-refresh");
+  if (sideSimRefresh) sideSimRefresh.addEventListener("click", () => loadSideSimilar(true));
+  // q-filter haplari, qs-chips ile ayni islevi yapar (secili duruma gore yenile)
+  const qf = $("#q-filter");
+  if (qf) qf.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-chip-i]");
+    if (!b) return;
+    const src = $("[data-chip-i='" + b.dataset.chipI + "']", $("#qs-chips"));
+    if (src) src.click();
+    qf.querySelectorAll("[data-chip-i]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  });
+  // Ilgili akis satiri: ana oneri listesiyle ayni davranis (cal / ekle / menu).
+  const qss = $("#qs-list-side");
+  if (qss) qss.addEventListener("click", (e) => {
+    const row = e.target.closest(".row[data-k]");
+    if (!row) return;
+    const k = Number(row.dataset.k);
+    const it = qs.items[k];
+    if (!it) return;
+    const arl = e.target.closest("[data-artist]");
+    if (arl && !e.target.closest("[data-act]")) { e.stopPropagation(); openArtistByName(arl.dataset.artist, srcOf(it)); return; }
+    const ctx = { kind: "qsugg", k, items: qs.items };
+    const act = e.target.closest("[data-act]")?.dataset.act;
+    if (act === "add") { enqueue([it], "end"); qs.items = qs.items.filter((x) => x.id !== it.id); renderQs(); }
+    else if (act === "more") openSongMenu(it, ctx);
+    else tapSong(it, ctx);
+  });
 
   // Yatay kaydırma: sağa → Parça, sola → Şarkı sözleri.
   (function swipeNowView() {
@@ -1005,10 +1400,17 @@
     pl.addEventListener("pointercancel", () => { sw = null; });
   })();
 
+  // Söz görünümleri: #np-lyrics (mobil / SC / ana alan) ve #side-lyrics (masaüstü YT sağ panel).
+  // İkisi de aynı veriyi ve satır vurgusunu paylaşır.
   function showLyricsMessage(message) {
-    $("#lyrics-provider").textContent = message;
-    $("#lyrics-lines").innerHTML = '<div class="lyric-empty">' + esc(message) + "</div>";
-    $("#lyrics-credit").textContent = "";
+    $$(".lyrics-view").forEach((view) => {
+      const pv = view.querySelector(".lyrics-provider");
+      if (pv) pv.textContent = message;
+      const ls = view.querySelector(".lyrics-lines");
+      if (ls) ls.innerHTML = '<div class="lyric-empty">' + esc(message) + "</div>";
+      const cr = view.querySelector(".lyrics-credit");
+      if (cr) cr.textContent = "";
+    });
   }
   function fetchLyrics(song, force) {
     if (!song || prefs.lyricsEnabled === "false") { showLyricsMessage("Sözler kapalı"); return; }
@@ -1023,8 +1425,8 @@
       lyricsData = data || null;
       const lines = data && Array.isArray(data.lines) ? data.lines : [];
       if (!lines.length) { showLyricsMessage("Bu şarkı için söz bulunamadı"); return; }
-      $("#lyrics-provider").textContent = (data.providerName || "Sözler") + (data.synced ? " · senkron" : " · zaman bilgisi yok");
-      $("#lyrics-lines").innerHTML = lines.map((line) => {
+      const providerText = (data.providerName || "Sözler") + (data.synced ? " · senkron" : " · zaman bilgisi yok");
+      const linesHtml = lines.map((line) => {
         const words = Array.isArray(line.words) ? line.words : [];
         // Sağlayıcı kelimeleri boşluksuz veriyor; kelimeler arasına boşluk koy.
         const text = words.length ? words.map((w) => {
@@ -1039,36 +1441,74 @@
         credit = '<a href="' + esc(data.creditUrl || "https://unison.betterlyrics.org") + '" target="_blank" rel="noreferrer">Lyrics from Unison</a>';
         if (data.creditName) credit += ' · ' + (data.creditCurator ? '<a href="' + esc(data.creditCurator) + '" target="_blank" rel="noreferrer">' + esc(data.creditName) + '</a>' : esc(data.creditName));
       }
-      $("#lyrics-credit").innerHTML = credit;
+      $$(".lyrics-view").forEach((view) => {
+        const pv = view.querySelector(".lyrics-provider");
+        if (pv) pv.textContent = providerText;
+        const ls = view.querySelector(".lyrics-lines");
+        if (ls) ls.innerHTML = linesHtml;
+        const cr = view.querySelector(".lyrics-credit");
+        if (cr) cr.innerHTML = credit;
+        view._lastActive = -1;
+      });
       renderLyricsPlayback();
     }).catch((err) => {
       if (rid !== lyricsRequest) return;
       showLyricsMessage("Sözler alınamadı");
     });
   }
-  function renderLyricsPlayback() {
-    if (lyricTab !== "lyrics" || !lyricsData || !Array.isArray(lyricsData.lines)) return;
-    const lines = $$(".lyric-line", $("#lyrics-lines"));
-    const pos = Number(S.pos || 0);
-    let active = -1;
-    lines.forEach((el, i) => {
-      const start = Number(el.dataset.start), explicitEnd = Number(el.dataset.end);
-      const end = explicitEnd >= 0 ? explicitEnd : Number(lines[i + 1] && lines[i + 1].dataset.start || start + 5000);
-      const current = start >= 0 && pos >= start && (end <= start || pos < end);
-      el.classList.toggle("is-current", current);
-      if (current) active = i;
-      if (current && prefs.lyricsHighlight === "progress" && end > start) {
-        el.style.setProperty("--line-progress", Math.max(0, Math.min(100, ((pos - start) / (end - start)) * 100)) + "%");
-      } else el.style.removeProperty("--line-progress");
-      $$(".lyric-word", el).forEach((word) => word.classList.toggle("is-sung", Number(word.dataset.end) > 0 && pos >= Number(word.dataset.end)));
+  function renderLyricsPlayback(estPos) {
+    const sideOpen = DESKTOP && MODE === "yt" && sideView === "lyrics";
+    if (lyricTab !== "lyrics" && !sideOpen) return;
+    if (!lyricsData || !Array.isArray(lyricsData.lines)) return;
+    const pos = Number(estPos != null ? estPos : estimatedPos(performance.now()));
+    const highlight = prefs.lyricsHighlight || "progress";
+    $$(".lyrics-view").forEach((view) => {
+      const viewVisible = !view.hidden && view.offsetParent !== null;
+      if (!viewVisible) {
+        const stale = view.querySelector(".lyrics-lines");
+        if (stale) stale.innerHTML = "";
+        return;
+      }
+      const box = view.querySelector(".lyrics-lines");
+      if (!box) return;
+      const lines = $$(".lyric-line", box);
+      let rawActive = -1;
+      lines.forEach((el, i) => {
+        const start = Number(el.dataset.start), explicitEnd = Number(el.dataset.end);
+        const nextStart = lines[i + 1] ? Number(lines[i + 1].dataset.start) : -1;
+        // Satır, sonraki satır başlayana kadar etkin kalır (aradaki enstrümantal
+        // boşlukta vurgu sönmez); üst üste binmede son başlayan kazanır.
+        const effEnd = nextStart >= 0 && nextStart > start ? nextStart
+          : (explicitEnd > start ? explicitEnd : start + 5000);
+        const current = start >= 0 && pos >= start && pos < effEnd;
+        if (current) rawActive = i;
+        el.classList.toggle("is-current", current);
+        if (current && highlight === "progress" && effEnd > start) {
+          el.style.setProperty("--line-progress", Math.max(0, Math.min(100, ((pos - start) / (effEnd - start)) * 100)) + "%");
+        } else el.style.removeProperty("--line-progress");
+        $$(".lyric-word", el).forEach((word) => word.classList.toggle("is-sung", Number(word.dataset.end) > 0 && pos >= Number(word.dataset.end)));
+      });
+      // Tek seferde yalnız bir satır etkin: üst üste binde en ilerideki kazanır.
+      lines.forEach((el, i) => el.classList.toggle('is-current', i === rawActive));
+      let active = rawActive;
+      box.dataset.highlight = highlight;
+      if (active >= 0 && active !== view._lastActive) {
+        lines[active].scrollIntoView({ block: "center", behavior: "smooth" });
+        view._lastActive = active;
+      }
     });
-    $("#lyrics-lines").dataset.highlight = prefs.lyricsHighlight || "progress";
-    if (active >= 0 && active !== lastLyricActive) {
-      lines[active].scrollIntoView({ block: "center", behavior: "smooth" });
-      lastLyricActive = active;
-    }
+    lastLyricActive = -1;
   }
-  $("#lyrics-refresh").addEventListener("click", () => fetchLyrics(S.cur, true));
+  $$(".lyrics-refresh").forEach((b) => b.addEventListener("click", () => fetchLyrics(S.cur, true)));
+  // Zaman damgalı söz satırına tıkla: o satırın başına sar.
+  document.addEventListener("click", (e) => {
+    const line = e.target.closest(".lyrics-view .lyric-line");
+    if (!line) return;
+    const st = Number(line.dataset.start);
+    if (!(st >= 0)) return;
+    FM.seek(st);
+    setTimeout(() => renderLyricsPlayback(), 140);
+  });
   $("#sc-lyrics").addEventListener("click", () => setNowView("lyrics"));
   // Kalp hem mobilde hem masaüstünde çalışır (önceden yalnız masaüstü dalında bağlıydı).
   $("#np-fav").addEventListener("click", () => { if (S.cur) toggleLike(S.cur); });
@@ -1158,21 +1598,85 @@
       const off = !S.online && !s.dl;
       const cls = "row" + (i === cur ? " is-cur" : i < cur ? " is-past" : "") + (off ? " is-nope" : "");
       const meta = [];
-      if (srcOf(s)) meta.push(srcChip(s));
+      if (srcOf(s) && !(DESKTOP && MODE === "yt")) meta.push(srcChip(s));
       if (s.auto) meta.push('<span class="auto-tag">Otomatik</span>');
       if (s.dl) meta.push(s.local ? '<span class="dl">◆</span>' : '<span class="dl">↓</span>');
-      meta.push(s.artist ? '<button class="ar-link" type="button" data-artist="' + esc(s.artist) + '">' + esc(s.artist) + "</button>" : esc("—"));
-      if (s.dur) meta.push(fmt(s.dur));
+      const arQ = cleanArt(s.artist);
+      meta.push(arQ ? '<button class="ar-link" type="button" data-artist="' + esc(arQ) + '">' + esc(arQ) + "</button>" : esc("—"));
+      if (s.dur && !(DESKTOP && MODE === "yt")) meta.push(fmt(s.dur));
       h += '<div class="' + cls + '" data-i="' + i + '">' +
         '<span class="handle">≡</span>' +
         '<span class="num">' + (i === cur ? "▶" : pad(i + 1)) + "</span>" +
         artHtml(s, false) +
         '<div class="t"><div class="nm">' + esc(s.title) + '</div><div class="ar">' + meta.join(" · ") + "</div></div>" +
+        (DESKTOP && s.dur ? '<span class="pl-dur">' + esc(fmt(s.dur)) + "</span>" : "") +
         '<button class="rm" type="button" data-act="rm" aria-label="çıkar">✕</button></div>';
     });
     el.innerHTML = h;
     lastIndex = cur;
+    renderQueueSugg();
   }
+
+  // Sıradakiler paneli: kuyrukta çalacak sonraki parça yokken YT radyo önerileri
+  // (otomatik oynat) listelenir; satıra tıklayınca sıraya eklenir.
+  let qSugg = { key: null, items: [], loading: false };
+  function qNeedsSugg() {
+    if (!(DESKTOP && MODE === "yt" && S.online)) return false;
+    if (prefs.radio === "false") return false;
+    const c = S.cur;
+    if (!c || !String(c.id || "").startsWith("yt:")) return false;
+    if (sideView !== "queue") return false;
+    return !queue.length || S.index >= queue.length - 1;
+  }
+  function loadQueueSugg() {
+    const c = S.cur;
+    if (!c) return;
+    const key = c.id;
+    if (qSugg.key === key && (qSugg.loading || qSugg.items.length)) return;
+    qSugg = { key, items: [], loading: true };
+    renderQueueSugg();
+    call("similar", String(key).slice(3)).then((d) => {
+      if (!S.cur || S.cur.id !== key || qSugg.key !== key) return;
+      qSugg.loading = false;
+      qSugg.items = ((d && d.songs) || [])
+        .map((x) => Object.assign({ kind: "song" }, x))
+        .filter((x) => x && x.id && x.id !== key);
+      renderQueueSugg();
+    }).catch(() => {
+      if (qSugg.key !== key) return;
+      qSugg.loading = false;
+      renderQueueSugg();
+    });
+  }
+  function renderQueueSugg() {
+    const el = $("#queue-sugg");
+    if (!el) return;
+    if (!qNeedsSugg()) { el.hidden = true; el.innerHTML = ""; el._items = []; return; }
+    el.hidden = false;
+    const c = S.cur;
+    if (c && (qSugg.key !== c.id || (!qSugg.loading && !qSugg.items.length))) loadQueueSugg();
+    const have = new Set(queue.map((x) => x.id));
+    const list = qSugg.items.filter((x) => !have.has(x.id)).slice(0, 20);
+    el._items = list;
+    if (!list.length) {
+      el.innerHTML = '<div class="qs-head">Otomatik oynat</div><div class="empty-box">' + (qSugg.loading ? "öneriler aranıyor…" : "öneri yok") + "</div>";
+      return;
+    }
+    el.innerHTML = '<div class="qs-head">Otomatik oynat</div>' + list.map((s, k) =>
+      '<div class="row qs-row" data-qk="' + k + '" data-sid="' + esc(s.id || "") + '">' + artHtml(s, !s.dl) +
+      '<div class="t"><div class="nm">' + esc(s.title) + '</div><div class="ar">' + esc(cleanArt(s.artist) || "—") + "</div></div>" +
+      '<button class="add" type="button" data-act="add" aria-label="sıraya ekle">＋</button></div>').join("");
+  }
+  const qSuggEl = $("#queue-sugg");
+  if (qSuggEl) qSuggEl.addEventListener("click", (e) => {
+    const row = e.target.closest(".qs-row");
+    if (!row) return;
+    const it = (qSuggEl._items || [])[Number(row.dataset.qk)];
+    if (!it) return;
+    enqueue([it], "end");
+    qSugg.items = qSugg.items.filter((x) => x.id !== it.id);
+    renderQueueSugg();
+  });
 
   /** Sadece çalan şarkı değiştiyse: listeyi baştan çizmeden sınıfları güncelle. */
   function markQueue() {
@@ -1392,7 +1896,18 @@
   function renderHome() {
     const el = $("#home");
     const byId = new Map(lib.map((x) => [x.id, x]));
-    const known = (x) => (byId.has(x.id) ? Object.assign({}, x, byId.get(x.id), { kind: "song", known: true }) : x);
+    const known = (x) => {
+      if (!byId.has(x.id)) return x;
+      const l = byId.get(x.id);
+      const bad = /görüntüleme|izlenme|dinlenme|views?|plays?/i.test(l.artist || "");
+      const o = Object.assign({}, x, l);
+      if (bad && x.artist) {
+        o.artist = x.artist;
+        o.views = x.views || l.artist;
+        if (!o.album) o.album = x.album || "";
+      }
+      return Object.assign(o, { kind: "song", known: true });
+    };
     const now = Date.now();
     const mlib = HAS_SC ? lib.filter(inMode) : lib;
     const played = mlib.filter((x) => x.playedAt > 0);
@@ -1427,7 +1942,18 @@
     if (fresh.length) secs.push({ title: "Yeni eklenenler", style: "cards", items: mine(fresh), src: DEV_UP });
 
     // Masaüstü YT: hesabın ana sayfası geldiyse sadece o (music.youtube.com'daki gibi), kendi bölümlerimizi katma.
-    if (MODE === "yt" && yt.length) secs.splice(0, secs.length, ...secs.filter((x) => x.src === "YT"));
+    // "Kitaplığından": kullanıcının gerçek YT çalma listeleri (referanstaki gibi 5. sıraya).
+    if (MODE === "yt" && yt.length) {
+      const ytSecs = secs.filter((x) => x.src === "YT");
+      if (DESKTOP && pls.length && !(homeChip && homeChip.params)) {
+        const libSec = {
+          title: "Kitaplığından", style: "cards", src: "YTLIB",
+          items: pls.map((p) => ({ kind: "pl", id: p.id, title: p.name, artist: p.count + " parça", coverV: p.coverV })),
+        };
+        ytSecs.splice(Math.min(5, ytSecs.length), 0, libSec);
+      }
+      secs.splice(0, secs.length, ...ytSecs);
+    }
     document.documentElement.classList.toggle("ytm-home", !!(MODE === "yt" && moods.length));
 
     // Yeniden çizerken kaydırma yerleri kaybolmasın.
@@ -1449,7 +1975,9 @@
       return;
     }
     const cur = S.cur && S.cur.id;
-    const moodRow = MODE === "yt" && moods.length && S.online ? '<div class="ytm-chips">' + moods.map((c) =>
+    const moodOrder = ["Uykulu","Uyku","Hüzünlü","Enerjik","Keyifli","Odaklanma","Romantik","Canlandırma","Parti","Antrenman","İşe gidip gelme"];
+    const moodsOrdered = DESKTOP && MODE === "yt" ? moodOrder.map((t) => moods.find((c) => (c.title || "").toLocaleLowerCase("tr") === t.toLocaleLowerCase("tr"))).filter(Boolean).concat(moods.filter((c) => !moodOrder.some((t) => t.toLocaleLowerCase("tr") === (c.title || "").toLocaleLowerCase("tr")))) : moods;
+    const moodRow = MODE === "yt" && moods.length && S.online ? '<div class="ytm-chips">' + moodsOrdered.map((c) =>
       '<button type="button" data-mood="' + esc(c.params) + '"' + (homeChip && homeChip.params === c.params ? ' aria-pressed="true"' : "") + ">" + esc(c.title) + "</button>").join("") + "</div>" : "";
     homeSecs = secs;
     el.innerHTML = moodRow + secs.map((sec, si) => {
@@ -1457,7 +1985,12 @@
       // Masaüstü YT: bölüm başlığında ▶ Çal (music.youtube.com'da da var).
       const secSongs = sec.items.filter((x) => x.kind === "song" || !x.kind);
       const playAll = MODE === "yt" && secSongs.length > 2
-        ? '<button type="button" class="hs-play" data-playall="' + si + '">▶ Çal</button>' : "";
+        ? '<button type="button" class="hs-play" data-playall="' + si + '">' + (DESKTOP && MODE === "yt" ? "Tümünü oynat" : "▶ Çal") + '</button>' : "";
+      const secWideForce = DESKTOP && sec.style === "cards" && /programlar|canlı performanslar|müzik videoları|Özetler/i.test(sec.title || "");
+      const wideCount = sec.items.filter((x) => x.wide).length;
+      const secWide = secWideForce || wideCount * 2 > sec.items.length;
+      if (secWideForce) sec.items.forEach((x) => { x.wide = true; });
+      else if (!secWide) sec.items.forEach((x) => { x.wide = false; });
       const cells = sec.items.map((it) => {
         const h = homeItems.push(it) - 1;
         const nope = it.kind === "song" && !S.online && !it.dl ? " is-nope" : "";
@@ -1465,19 +1998,19 @@
         if (sec.style === "rows") return songRow(it, h, { remote: !it.known }).replace('data-k="', 'data-h="');
         if (sec.style === "grid") {
           return '<button type="button" class="tile' + nope + isCur + '" data-h="' + h + '">' + itemArt(it) +
-            '<span class="lbl">' + esc(it.title) + "</span></button>";
+            '<span class="lbl">' + esc(it.title) + (it.wide && !(DESKTOP && MODE === "yt") ? ' <span class="vid-tag">▶ VİDEO</span>' : '') + "</span></button>";
         }
-        return '<button type="button" class="card' + (it.kind !== "song" ? " is-list" : "") + (it.kind === "artist" ? " is-artist" : "") + nope + isCur + '" data-h="' + h + '">' + itemArt(it) +
-          '<div class="nm">' + esc(it.title) + '</div><div class="ar">' + esc(it.sub || it.artist || "") + "</div></button>";
+        return '<button type="button" class="card' + (it.kind !== "song" ? " is-list" : "") + (it.kind === "artist" ? " is-artist" : "") + (it.wide ? " is-wide" : "") + nope + isCur + '" data-h="' + h + '" data-sid="' + esc(it.id || "") + '">' + itemArt(it) +
+          '<div class="nm">' + esc(it.title) + '</div><div class="ar">' + esc(it.sub || it.artist || "") + (it.wide && !(DESKTOP && MODE === "yt") ? ' · <span class="vid-tag">▶ VİDEO</span>' : "") + "</div></button>";
       }).join("");
       return '<section class="hs"><div class="hs-head">' + (sec.avatar ? '<img class="hs-av" src="' + esc(sec.avatar) + '" alt="">' : "") +
         '<div class="tt">' + (sec.strap ? '<div class="st">' + esc(sec.strap) + "</div>" : "") +
         "<h2>" + esc(sec.title) + "</h2></div>" +
-        (DESKTOP && sec.style !== "rows" ? '<div class="hs-nav"><button type="button" class="hs-more">Diğer</button>' +
-          '<button type="button" class="hs-arrow" data-dir="-1">‹</button><button type="button" class="hs-arrow" data-dir="1">›</button></div>' : "") +
+        (DESKTOP ? '<div class="hs-nav"><button type="button" class="hs-more">Diğer</button>' +
+          '<button type="button" class="hs-arrow hs-prev" data-dir="-1">‹</button><button type="button" class="hs-arrow" data-dir="1">›</button></div>' : "") +
         playAll +
         '<span class="src">' + sec.src + "</span></div>" +
-        '<div class="hscroll hs-' + sec.style + '" data-sec="' + esc(key) + '" data-all="' + esc(sec.all || "") + '" data-allp="' + esc(sec.allParams || "") + '" data-alllists="' + esc(sec.allLists || "") + '">' + cells + "</div></section>";
+        '<div class="hscroll hs-' + sec.style + (sec.style === "cards" && secWide ? " is-wide" : "") + '" data-sec="' + esc(key) + '" data-all="' + esc(sec.all || "") + '" data-allp="' + esc(sec.allParams || "") + '" data-alllists="' + esc(sec.allLists || "") + '">' + cells + "</div></section>";
     }).join("");
     $$(".hscroll", el).forEach((h) => { if (keep[h.dataset.sec]) h.scrollLeft = keep[h.dataset.sec]; });
   }
@@ -1764,8 +2297,8 @@
     const desk = sh.kind === "artist" && !sh.loading;
     $("#sheet").classList.toggle("is-artist-desk", !!(desk && ((DESKTOP && sh.shelves) || sh.sca)));
     $("#sheet").classList.toggle("is-sc-artist", !!(desk && sh.sca));
-    if (desk && sh.sca) { renderScArtistDesk(); return; }
-    if (desk && DESKTOP && sh.shelves) { renderArtistDesk(); return; }
+    if (desk && sh.sca) { clearSheetAccent(); renderScArtistDesk(); return; }
+    if (desk && DESKTOP && sh.shelves) { clearSheetAccent(); renderArtistDesk(); return; }
     $("#sheet-hero").className = "sheet-hero";
     const songs = sh.songs || [];
     const hero = $("#sheet-hero");
@@ -1780,8 +2313,32 @@
       const btns = (sh.kind === "pl" ? '<button class="btn btn-ghost" type="button" data-hero="cover">▣ KAPAK</button>' : "") +
         (sh.kind === "artist" && songs.length ? '<button class="btn btn-solid" type="button" data-hero="play">▶ Çal</button><button class="btn btn-ghost" type="button" data-hero="shuffle">⤮ Karışık</button>' : "") +
         (sh.kind === "artist" && sh.allId ? '<button class="btn btn-ghost" type="button" data-hero="all">TÜMÜ →</button>' : "");
-      hero.innerHTML = img + '<div class="t"><div class="nm">' + esc(sh.name || "") + '</div><div class="ar">' + esc(sub) + "</div>" + btns + "</div>";
+      const totSec = songs.reduce((a, x) => a + (Number(x.dur) || 0), 0);
+      const totTxt = totSec >= 3600 ? Math.floor(totSec / 3600) + " sa " + Math.round((totSec % 3600) / 60) + " dk" : totSec >= 60 ? Math.round(totSec / 60) + " dk" : totSec > 0 ? totSec + " sn" : "";
+      const metaLine1 = sh.kind === "pl" ? "Oynatma listesi" : sh.kind === "virt" ? "Otomatik oynatma listesi" : sh.kind === "artist" ? esc(sub) : "Oynatma listesi";
+      const metaLine2 = [esc(sh.views || ""), songs.length + " parça", totTxt].filter(Boolean).join(" • ");
+      const heroMeta = '<span class="pl-kind">' + metaLine1 + '</span>' + (metaLine2 ? '<span class="pl-count">' + metaLine2 + "</span>" : "");
+      const metaParts = [esc(sub), songs.length + " parça", totTxt].filter(Boolean).join(" • ");
+      const ownerInit = (sh.ownerName || sub || "?").trim().charAt(0).toUpperCase() || "?";
+      const ownerLine = '<span class="pl-owner" aria-hidden="true">' + esc(ownerInit) + '</span>' +
+        (sh.ownerName ? '<span class="pl-owner-name">' + esc(sh.ownerName) + "</span>" : "") +
+        '<span class="pl-meta">' + metaParts + "</span>";
+      const mobLine = '<span class="pl-mob-line">' + esc(sub) + "</span>";
+      const ownerHtml = sh.kind === "pl" || sh.kind === "virt"
+        ? '<span class="pl-owner-line"><span class="pl-owner" aria-hidden="true">' + esc(ownerInit) + '</span>' + (sh.ownerName ? '<span class="pl-owner-name">' + esc(sh.ownerName) + "</span>" : "") + "</span>"
+        : ownerLine;
+      // YT Music web liste başlığı: "YouTube • 24 parça • 52 dk" + "Oynatma listesi".
+      if (DESKTOP && MODE === "yt" && (sh.kind === "pl" || sh.kind === "virt" || sh.kind === "yt")) {
+        const owner = sh.ownerName || (sh.sc ? "SoundCloud" : "YouTube");
+        const line1 = [esc(owner), songs.length + " parça", totTxt].filter(Boolean).join(" • ");
+        const isAlb = /^MPRE/.test(String(sh.id || sh.url || ""));
+        const kindLbl = sh.kind === "virt" ? "Otomatik oynatma listesi" : isAlb ? "Albüm" : "Oynatma listesi";
+        hero.innerHTML = img + '<div class="t"><div class="nm">' + esc(sh.name || "") + '</div><div class="ar"><span class="pl-meta">' + line1 + '</span><span class="pl-kind">' + kindLbl + '</span></div>' + btns + "</div>";
+      } else {
+        hero.innerHTML = img + '<div class="t"><div class="nm">' + esc(sh.name || "") + '</div><div class="ar">' + ownerHtml + heroMeta + mobLine + "</div>" + btns + "</div>";
+      }
     }
+    applySheetAccent();
     const dl = songs.filter((s) => s.dl).length;
     $("#sheet-sec").innerHTML = sh.loading ? "" : "<b>♪</b> " + songs.length + " şarkı · " + dl + " indirili" + (sh.kind === "yt" ? " · YouTube'dan" : "");
     $("#sheet-bar").hidden = !!sh.loading || !!sh.err;
@@ -2505,7 +3062,44 @@
     }
     renderPrefs();
     if (seg.dataset.pref === "playerAccent") applyPlayerAccent(S.cur);
+    if (seg.dataset.pref === "videoQuality") applyVideoQuality(b.dataset.v);
   }));
+  // Video kalitesi: seg ve mini secici ayni yolu kullanir.
+  function applyVideoQuality(v) {
+    prefs.videoQuality = v;
+    const vq0 = $("#pb-vq");
+    if (vq0 && vq0.value !== v) vq0.value = v;
+    const vq1 = $("#np-vq");
+    if (vq1 && vq1.value !== v) vq1.value = v;
+    if (S.cur && S.cur.wide) {
+      try { FM.replayCurrent(Math.round(estimatedPos(performance.now()))); } catch (e) { /* yok */ }
+      setTimeout(() => poll(), 200);
+    }
+  }
+  // Video alaninin ustundeki oynat/duraklat dugmesi (mini cubukla ayni istenir).
+  const npVplay = $("#np-vplay");
+  if (npVplay) npVplay.addEventListener("click", () => { FM.toggle(); setTimeout(poll, 100); });
+  // Video alanindaki kalite secici: mini cubuktakiyle ayni degeri paylasir.
+  const npVq = $("#np-vq");
+  if (npVq) {
+    npVq.value = prefs.videoQuality || "720";
+    npVq.addEventListener("change", () => {
+      const v = npVq.value;
+      try { FM.setPref("videoQuality", v); } catch (e) { /* yok */ }
+      applyVideoQuality(v);
+      toast("Video kalitesi: " + (v === "best" ? "En iyi" : v + "p"));
+    });
+  }
+  const pbVq = $("#pb-vq");
+  if (pbVq) {
+    pbVq.value = prefs.videoQuality || "720";
+    pbVq.addEventListener("change", () => {
+      const v = pbVq.value;
+      try { FM.setPref("videoQuality", v); } catch (e) { /* yok */ }
+      applyVideoQuality(v);
+      toast("Video kalitesi: " + (v === "best" ? "En iyi" : v + "p"));
+    });
+  }
   $$("[data-pref-switch]").forEach((sw) => sw.addEventListener("click", () => {
     const k = sw.dataset.prefSwitch;
     prefs[k] = prefs[k] === "true" ? "false" : "true";
@@ -2857,6 +3451,7 @@
     qs.items = qs.items.filter((x) => !have.has(x.id));
     $("#qs-list").innerHTML = qs.items.length ? qs.items.map((s, k) => songRow(s, k, { remote: !s.dl })).join("")
       : '<div class="empty-box">' + (S.online ? "öneri yok" : "internet yok") + "</div>";
+    if (sideView === "related") syncSideRelated();
   }
   bindSongList($("#qs-list"), () => qs.items, () => ({
     kind: "qsugg",
@@ -2961,7 +3556,10 @@
     } else {
       const est = estimatedPos(now);
       const err = pos - est;
-      posAnchor = Math.abs(err) > 600 ? pos : est + err * 0.35;
+      // Geriye sıçrama yalnızca gerçek bir seek/kopma varsa olur; backend konumu
+      // 250 ms'lik yoklamada biraz geride kalabilir, bu ilerlemeyi geri sarmasın.
+      if (err > 300 || err < -1500) posAnchor = pos;
+      else posAnchor = est + err * 0.35;
     }
     posAnchorAt = now;
     anchorTrack = tid;
@@ -2992,6 +3590,7 @@
     const txt = fmt(sec) + " / " + fmt(dur / 1000);
     const pt = $("#pb-time");
     if (pt && pt.textContent !== txt) pt.textContent = txt;
+    renderLyricsPlayback(est);
     if (playerOpen && !seeking) {
       const sk = $("#np-seek");
       if (sk) {
@@ -3005,10 +3604,12 @@
     }
   }
 
+  // Tek ilerleme dongusu: cubuk, sure ve soz vurgusu ayni tahmini konumdan yazilir.
   function stepPbRaf() {
     pbRafId = 0;
-    const m = $("#mini");
-    if (!DESKTOP || !S.playing || document.hidden || !m || m.hidden || pbSeekDrag || !(S.dur > 0)) return;
+    const miniOn = !$("#mini").hidden;
+    const lyricOn = DESKTOP && MODE === "yt" && sideView === "lyrics" && playerOpen;
+    if (!DESKTOP || !S.playing || document.hidden || (!miniOn && !lyricOn) || pbSeekDrag || !(S.dur > 0)) return;
     paintProgress(estimatedPos(performance.now()));
     pbRafId = requestAnimationFrame(stepPbRaf);
   }
@@ -3203,7 +3804,7 @@
     if (!HAS_SC) return;
     $$("#modesw [data-mode]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.mode === MODE)));
     const sc_ = MODE === "sc";
-    $("#s-q").placeholder = sc_ ? "SoundCloud'da ara" : "Şarkı, albüm, sanatçı ara ya da link yapıştır";
+    $("#s-q").placeholder = sc_ ? "SoundCloud'da ara" : "Şarkı, albüm, sanatçı veya podcast arayın";
     const lbl = sc_ ? { all: "HEPSİ", songs: "PARÇALAR", artists: "KİŞİLER", albums: "ALBÜMLER", playlists: "LİSTELER" }
       : { all: "TÜMÜ", songs: "ŞARKILAR", videos: "VİDEOLAR", albums: "ALBÜMLER", artists: "SANATÇILAR", playlists: "LİSTELER" };
     $$("#s-filter button").forEach((b) => { if (lbl[b.dataset.f]) b.textContent = lbl[b.dataset.f]; });
@@ -3228,8 +3829,13 @@
     if (!DESKTOP) return;
     const el = $("#side-lists");
     const cur = sh && sh.kind === "pl" ? sh.id : null;
+    const subOf = (p) => {
+      if (p.yt && p.id === "LM") return "Otomatik oynatma listesi";
+      if (p.id === "liked" || p.name === "Beğenilen müzikler") return "Otomatik oynatma listesi";
+      return p.count ? p.count + " parça" : "Oynatma listesi";
+    };
     const row = (p) => '<button type="button" class="side-pl' + (p.id === cur ? " is-on" : "") + '" data-pl="' + esc(p.id) + '" title="' +
-      esc(p.name) + " · " + p.count + ' şarkı"><b>' + esc(p.name) + "</b>" + srcTag(p) + "</button>";
+      esc(p.name) + " · " + subOf(p) + '"><span class="nm">' + esc(p.name) + '</span><span class="sub">' + esc(subOf(p)) + "</span></button>";
     const [yt, scl] = splitLists(J(FM.playlists(), []));
     el.innerHTML = yt.map(row).join("") + (yt.length && scl.length ? '<div class="side-sep"></div>' : "") + scl.map(row).join("") ||
       '<p class="muted mono side-empty">henüz liste yok</p>';
@@ -3496,7 +4102,7 @@
           '" data-k="' + kk + '">' + itemArt(it) + '<div class="nm">' + esc(it.title) + '</div><div class="ar">' + esc(it.sub || it.artist || "") + "</div></button>";
       }).join("");
       html += '<section class="hs art-shelf"><div class="hs-head"><div class="tt"><h2>' + esc(sec.title) + "</h2></div>" +
-        '<div class="hs-nav"><button type="button" class="hs-more">Diğer</button><button type="button" class="hs-arrow" data-dir="-1">‹</button>' +
+        '<div class="hs-nav"><button type="button" class="hs-more">Diğer</button><button type="button" class="hs-arrow hs-prev" data-dir="-1">‹</button>' +
         '<button type="button" class="hs-arrow" data-dir="1">›</button></div></div>' +
         '<div class="hscroll hs-cards' + (sec.wide ? " is-wide" : "") + '">' + cells + "</div></section>";
     });
@@ -3703,16 +4309,12 @@
       return;
     }
     const draw = () => {
-      const cur = S.cur && S.cur.id;
       el.innerHTML = feedItems.length ? feedItems.map((x, k) =>
-        '<div class="feed-it' + (x.id === cur ? " is-cur" : "") + '" data-f="' + k + '">' +
-        '<div class="feed-by mono"><b>' + esc(x.by || x.artist) + "</b> " + (x.repost ? "repostladı" : "parça paylaştı") + "</div>" +
-        '<div class="feed-row">' + itemArt(Object.assign({}, x, { known: false })) +
-        '<div class="feed-t"><button type="button" class="feed-play" data-play="' + k + '">' + (x.id === cur && S.playing ? "❚❚" : "▶") + "</button>" +
-        '<div><div class="feed-ar">' + esc(x.artist) + '</div><div class="feed-nm">' + esc(x.title) + "</div>" +
-        '<div class="feed-meta mono">' + (x.genre ? "#" + esc(x.genre) + " · " : "") + "▶ " + fmtK(x.plays) + " · ♥ " + fmtK(x.likes) + " · " + fmt(x.dur) + "</div></div></div>" +
-        '<button type="button" class="feed-more" data-menu="' + k + '">⋯</button></div></div>').join("")
+        '<div class="feed-it">' +
+        '<div class="feed-by"><b>' + esc(x.by || x.artist) + "</b> " + (x.repost ? "repostladı" : "parça paylaştı") + "</div>" +
+        scCard(x, k) + "</div>").join("")
         : '<div class="empty-box">akış boş</div>';
+      loadWaves(el);
     };
     if (!force && feedItems.length && Date.now() - feedAt < 5 * 60e3) { draw(); return; }
     spinner($("#feed-spin"), true);
@@ -3724,7 +4326,7 @@
   // --- alt çalar çubuğu ---
   let volDrag = false, pbSeekDrag = false;
   function renderBar(c, playing) {
-    setIco($("#pb-play"), playing ? "pause" : "play");
+    setIco($("#pb-play-ico") || $("#pb-play"), playing ? "pause" : "play");
     $("#pb-time").textContent = fmt((S.pos || 0) / 1000) + " / " + fmt((S.dur || 0) / 1000);
     if (!pbSeekDrag) {
       $("#pb-seek").value = S.dur ? Math.round((S.pos / S.dur) * 1000) : 0;
@@ -4123,12 +4725,15 @@
     // Akış
     $("#feed-refresh").addEventListener("click", () => renderFeed(true));
     $("#feed").addEventListener("click", (e) => {
-      const p = e.target.closest("[data-play]"), m = e.target.closest("[data-menu]");
-      if (p) {
-        const x = feedItems[Number(p.dataset.play)];
-        if (S.cur && S.cur.id === x.id) FM.toggle(); else enqueue([x], "now");
-        setTimeout(() => { poll(); renderFeed(); }, 150);
-      } else if (m) openSongMenu(feedItems[Number(m.dataset.menu)], { kind: "search" });
+      const card = e.target.closest(".scs-tr");
+      if (!card) return;
+      const x = feedItems[Number(card.dataset.k)];
+      if (!x) return;
+      const act = e.target.closest("[data-act]")?.dataset.act;
+      if (act === "add") { enqueue([x], "end"); return; }
+      if (act === "more") { openSongMenu(x, { kind: "search" }); return; }
+      if (S.cur && S.cur.id === x.id) FM.toggle(); else enqueue([x], "now");
+      setTimeout(() => { poll(); renderFeed(); }, 150);
     });
     // SoundCloud parça sayfası
     $("#sc-play").addEventListener("click", () => { FM.toggle(); setTimeout(poll, 100); });
@@ -4185,7 +4790,7 @@
     // mpv/Rust sesi sürdürür; görünür arayüz yokken köprü yoklaması gerekmez.
     // Pencere görünür olunca visibilitychange hemen poll() çağırır.
     if (document.hidden) return;
-    const delay = S.playing ? 500 : 2000;
+    const delay = S.playing ? 250 : 2000;
     pollTimer = setTimeout(() => {
       // Sunucu uykuda/kapalıysa kırmızı şerit çıkarma; sonraki turda sessizce dene.
       try { poll(); } catch (e) { if (!e.bağlantıyok) showErr(e.message); }

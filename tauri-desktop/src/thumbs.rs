@@ -17,7 +17,7 @@ fn re_scale() -> &'static Regex {
 
 pub fn upscale(u: &str) -> String {
     if u.contains("googleusercontent.com") || u.contains("ggpht.com") {
-        re_scale().replace(u, "=w544-h544-l90-rj").to_string()
+        re_scale().replace(u, "=w1024-h1024-l90-rj").to_string()
     } else {
         fix_thumb(u)
     }
@@ -27,16 +27,23 @@ pub fn is_square(u: &str) -> bool {
     u.contains("googleusercontent.com") || u.contains("ggpht.com")
 }
 
-/// Video küçük resimleri: hqdefault/sddefault 4:3 şeritli; şeritsiz mqdefault kullan.
+/// Video küçük resimleri: yüksek çözünürlüklü hq720 (1280×720) kullan.
 pub fn fix_thumb(u: &str) -> String {
     match re_fix().captures(u) {
-        Some(c) => format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", &c[1]),
+        Some(c) => format!("https://i.ytimg.com/vi/{}/hq720.jpg", &c[1]),
         None => u.to_string(),
     }
 }
 
 pub fn video_thumb(id: &str) -> String {
-    format!("https://i.ytimg.com/vi/{id}/mqdefault.jpg")
+    format!("https://i.ytimg.com/vi/{id}/hq720.jpg")
+}
+
+/// Kapak video küçük resmi mi? (i.ytimg.com/vi/.../mqdefault|hqdefault|...)
+/// Albüm kapağı googleusercontent/ggpht adreslidir; bu ayrım eski kayıtlara
+/// video bayrağı türetmek için kullanılır.
+pub fn is_video_thumb(u: &str) -> bool {
+    re_fix().is_match(u) || u.contains("i.ytimg.com/vi/")
 }
 
 /// Eski ile yeni kapaktan iyisi: kare albüm kapağı video küçük resminden üstün.

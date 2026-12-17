@@ -12,6 +12,7 @@ impl Prefs {
     pub fn new(store: FileStore) -> Self {
         let mut defaults = BTreeMap::new();
         defaults.insert("quality", "high");
+        defaults.insert("videoQuality", "720");
         defaults.insert("theme", "midnight");
         defaults.insert("style", "glass");
         defaults.insert("autoDl", "off");
@@ -55,6 +56,15 @@ impl Prefs {
 
     pub fn high(&self) -> bool {
         self.get("quality") != "low"
+    }
+    pub fn video_height(&self) -> u32 {
+        match self.get("videoQuality").as_str() {
+            "360" => 360,
+            "480" => 480,
+            "1080" => 1080,
+            "best" => 4320,
+            _ => 720,
+        }
     }
 
     pub fn skip_offline(&self) -> bool {

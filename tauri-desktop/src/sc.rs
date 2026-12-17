@@ -202,6 +202,7 @@ fn song_from(t: &Value) -> Option<Song> {
         liked: false,
         played_at: 0,
         plays: 0,
+            video: false,
     })
 }
 
