@@ -21,6 +21,8 @@ pub struct Song {
     pub liked: bool,
     pub played_at: i64,
     pub plays: i32,
+    /// Bu parça video içerikli (YouTube müzik videosu): oynatıcıda görüntü gösterilir.
+    pub video: bool,
 }
 
 impl Song {
@@ -43,6 +45,7 @@ impl Song {
             liked: false,
             played_at: 0,
             plays: 0,
+            video: false,
         }
     }
 
@@ -77,7 +80,7 @@ impl Song {
         json!({
             "id": self.id, "title": self.title, "artist": self.artist, "album": self.album, "dur": self.duration_sec,
             "thumb": self.thumb, "file": self.file, "addedAt": self.added_at, "liked": self.liked,
-            "playedAt": self.played_at, "plays": self.plays,
+            "playedAt": self.played_at, "plays": self.plays, "video": self.video,
         })
     }
 
@@ -86,7 +89,7 @@ impl Song {
             "id": self.id, "title": self.title, "artist": self.artist, "album": self.album, "dur": self.duration_sec,
             "thumb": self.thumb, "dl": self.offline(), "av": java_hash(&self.thumb), "local": self.is_local(),
             "sc": self.is_sc(), "liked": self.liked, "addedAt": self.added_at, "playedAt": self.played_at,
-            "plays": self.plays,
+            "plays": self.plays, "wide": self.video,
         })
     }
 
@@ -122,6 +125,9 @@ impl Song {
             liked: o.get("liked").and_then(|v| v.as_bool()).unwrap_or(false),
             played_at: o.get("playedAt").and_then(|v| v.as_i64()).unwrap_or(0),
             plays: o.get("plays").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
+            video: o.get("video").and_then(|v| v.as_bool()).unwrap_or(false)
+                || o.get("wide").and_then(|v| v.as_bool()).unwrap_or(false)
+                || ((o.get("id").and_then(|v| v.as_str()).unwrap_or("").starts_with("yt:")) && crate::thumbs::is_video_thumb(o.get("thumb").and_then(|v| v.as_str()).unwrap_or(""))),
         })
     }
 }
@@ -229,6 +235,7 @@ impl Library {
                 return;
             }
         };
+        let mut backfill = false;
         if let Some(a) = o.get("songs").and_then(|v| v.as_array()) {
             let mut songs = self.songs.lock().unwrap();
             for it in a {
@@ -237,6 +244,18 @@ impl Library {
                     if fixed != s.thumb {
                         let _ = std::fs::remove_file(self.art_file(&s.id));
                         s.thumb = fixed;
+                    }
+                    let upgraded = crate::thumbs::upscale(&s.thumb);
+                    if upgraded != s.thumb {
+                        let _ = std::fs::remove_file(self.art_file(&s.id));
+                        s.thumb = upgraded;
+                        backfill = true;
+                    }
+                    // Eski kayıtta bayrak yoksa video kapak adresinden türet;
+                    // bir kez işaretleyip diske yaz ki açılışlar tekrar bakmasın.
+                    if s.is_yt() && !s.video && crate::thumbs::is_video_thumb(&s.thumb) {
+                        s.video = true;
+                        backfill = true;
                     }
                     songs.insert(s.id.clone(), s);
                 }
@@ -249,6 +268,9 @@ impl Library {
                     lists.push(p);
                 }
             }
+        }
+        if backfill {
+            self.changed();
         }
     }
 
@@ -298,6 +320,7 @@ impl Library {
                         old.duration_sec
                     },
                     thumb,
+                    video: old.video || s.video,
                     file: old.file.clone().or_else(|| s.file.clone()),
                     ..old.clone()
                 }

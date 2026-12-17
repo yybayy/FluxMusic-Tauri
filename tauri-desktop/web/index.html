@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="ytm.css" />
   <link rel="stylesheet" href="mob.css" />
   <link rel="stylesheet" href="bg.css" />
+  <link rel="stylesheet" href="ytmdesk.css" />
+  <link rel="stylesheet" href="scdesk.css" />
   <link rel="icon" href="icon.png" />
 </head>
 <body>
@@ -57,9 +59,9 @@
     <section class="view" data-view="search">
       <div class="page">
         <form class="search" id="s-form" autocomplete="off">
-          <span class="ic" aria-hidden="true">&gt;</span>
+          <span class="ic" aria-hidden="true">⌕</span>
           <input id="s-q" type="search" placeholder="YouTube Music'te ara ya da link yapıştır" spellcheck="false" enterkeyhint="search" />
-          <button type="submit">ARA</button>
+          <button type="submit" class="s-go" aria-label="ara">⌕</button>
         </form>
         <div class="seg" id="s-filter">
           <button type="button" data-f="all" class="sf-all" aria-pressed="false">TÜMÜ</button>
@@ -134,7 +136,7 @@
         <button type="button" class="pb-b" id="pb-shuf" title="sıradakileri karıştır">⤮</button>
         <button type="button" class="pb-b" id="pb-back10" title="10 saniye geri sar">↶ 10</button>
         <button type="button" class="pb-b" id="pb-prev" title="önceki">|◀</button>
-        <button type="button" class="pb-b pb-big" id="pb-play" title="çal / duraklat">▶</button>
+        <button type="button" class="pb-b pb-big" id="pb-play" title="çal / duraklat"><span class="ico" id="pb-play-ico">▶</span></button>
         <button type="button" class="pb-b" id="pb-next" title="sonraki">▶|</button>
         <button type="button" class="pb-b" id="pb-forward10" title="10 saniye ileri sar">10 ↷</button>
         <button type="button" class="pb-b" id="pb-rep" title="tekrar">↻</button>
@@ -149,11 +151,11 @@
       <div class="mini-side">
         <span class="pb-time mono only-desktop" id="pb-time">0:00 / 0:00</span>
         <div class="pb-acts only-desktop">
-          <button type="button" class="pb-b" id="pb-like" title="beğen">♡</button>
-          <button type="button" class="pb-b" id="pb-more" title="diğer">⋯</button>
+          <button type="button" class="pb-b" id="pb-like" title="beğen"><span class="ico" id="pb-like-ico">♡</span></button>
+          <button type="button" class="pb-b" id="pb-more" title="diğer"><span class="ico" id="pb-more-ico">⋯</span></button>
         </div>
         <div class="pb-right only-desktop">
-          <span class="pb-vol"><button type="button" class="pb-b" id="pb-mute" title="ses">🔈</button><input type="range" id="pb-vol" min="0" max="130" step="1" value="100" aria-label="ses" /></span>
+          <select id="pb-vq" class="pb-vq" title="Video kalitesi" aria-label="Video kalitesi"><option value="360">360p</option><option value="480">480p</option><option value="720">720p</option><option value="1080">1080p</option><option value="best">En iyi</option></select><span class="pb-vol"><button type="button" class="pb-b" id="pb-mute" title="ses">🔈</button><input type="range" id="pb-vol" min="0" max="130" step="1" value="100" aria-label="ses" /></span>
           <button type="button" class="pb-b" id="pb-open" title="şu an çalıyor / sıra">▲</button>
           <button type="button" class="pb-b pb-size" id="pb-size" title="oynatıcı boyutu" aria-label="oynatıcı boyutu: kompakt">↕</button>
         </div>
@@ -161,12 +163,12 @@
     </div>
 
     <nav class="bnav" role="tablist">
-      <button type="button" role="tab" data-tab="home" aria-selected="true"><span class="g">⌂</span>ANA SAYFA</button>
+      <button type="button" role="tab" data-tab="home" aria-selected="true"><span class="g">⌂</span>Ana Sayfa</button>
       <button type="button" role="tab" data-tab="feed" aria-selected="false" class="bn-feed"><span class="g">≋</span>AKIŞ</button>
-      <button type="button" role="tab" data-tab="search" aria-selected="false"><span class="g">⌕</span>ARA</button>
-      <button type="button" role="tab" data-tab="lib" aria-selected="false"><span class="g">≡</span>KİTAPLIK</button>
+      <button type="button" role="tab" data-tab="search" aria-selected="false"><span class="g">◎</span>Keşfet</button>
+      <button type="button" role="tab" data-tab="lib" aria-selected="false"><span class="g">☰</span>Kitaplık</button>
       <div class="side-extra only-desktop">
-        <button type="button" class="side-new" id="side-new">＋ Yeni liste</button>
+        <button type="button" class="side-new" id="side-new">＋ Yeni oynatma listesi</button>
         <div class="side-lists" id="side-lists"></div>
       </div>
     </nav>
@@ -235,11 +237,12 @@
             <button type="button" data-now-view="lyrics" aria-selected="false">Şarkı sözleri</button>
           </div>
           <div class="np-track" id="np-track">
-          <div class="np-cover"><div class="art" id="np-art"></div></div>
+          <div class="np-vtext" id="np-vtext" hidden><button type="button" class="np-vplay" id="np-vplay" title="çal / duraklat" aria-label="çal / duraklat">▶</button><select id="np-vq" class="np-vq" title="Video kalitesi" aria-label="Video kalitesi"><option value="360">360p</option><option value="480">480p</option><option value="720">720p</option><option value="1080">1080p</option><option value="best">En iyi</option></select></div><div class="np-cover"><div class="art" id="np-art"></div></div>
           <div class="np-meta">
             <div class="np-title" id="np-title">sıra boş</div>
             <div class="np-artist" id="np-artist">kitaplıktan ya da aramadan şarkı ekle</div>
             <div class="np-album" id="np-album" hidden></div>
+            <div class="np-views" id="np-views" hidden></div>
             <div class="np-badges" id="np-badges"></div>
             <button class="np-fav" type="button" id="np-fav" title="beğen" aria-label="beğen">♡</button>
           </div>
@@ -262,16 +265,22 @@
             <button class="sm" type="button" id="c-rep" aria-pressed="false" title="tekrar">↻</button>
           </div>
           </div>
-          <div class="np-lyrics" id="np-lyrics" hidden>
-            <div class="lyrics-head"><span id="lyrics-provider">Söz bulununca burada görünür</span><button class="btn btn-ghost" type="button" id="lyrics-refresh" title="Sözleri yeniden ara">↻</button></div>
+          <div class="np-lyrics lyrics-view" id="np-lyrics" hidden>
+            <div class="lyrics-head"><span class="lyrics-provider" id="lyrics-provider">Söz bulununca burada görünür</span><button class="btn btn-ghost lyrics-refresh" type="button" id="lyrics-refresh" title="Sözleri yeniden ara">↻</button></div>
             <div class="lyrics-lines" id="lyrics-lines"><div class="lyric-empty">Bir şarkı çalmaya başlayınca sözler aranır.</div></div>
             <div class="lyrics-credit" id="lyrics-credit"></div>
           </div>
         </div>
 
-        <div class="panel">
+        <div class="panel" id="queue-panel">
+          <div class="np-side-tabs" role="tablist" aria-label="Sıradaki paneli">
+            <button type="button" role="tab" data-side-view="queue" aria-selected="true">SIRADAKİ</button>
+            <button type="button" role="tab" data-side-view="lyrics" aria-selected="false">ŞARKI SÖZLERİ</button>
+            <button type="button" role="tab" data-side-view="related" aria-selected="false">İLGİLİ AKIŞ</button>
+            <button type="button" role="tab" data-side-view="benzer" aria-selected="false">BENZER</button>
+          </div>
           <div class="panel-head">
-            <h2>SIRA</h2>
+            <h2>Sıradakiler</h2>
             <span class="badge" id="q-count">0</span>
             <div class="right">
               <button class="btn btn-ghost" type="button" id="q-save">KAYDET</button>
@@ -282,7 +291,26 @@
             <div class="txt"><div class="n">Otomatik oynat</div><div class="sub">Sıra bitince benzer şarkılar eklenir</div></div>
             <button class="switch" type="button" role="switch" data-pref-switch="radio" aria-checked="false"></button>
           </div>
+          <div class="opt q-current" id="q-current" hidden>
+            <div class="txt"><div class="n" id="q-current-title"></div><div class="sub" id="q-current-artist"></div></div>
+          </div>
+          <div class="chips-row q-filter" id="q-filter" hidden>
+            <button type="button" aria-pressed="true">Tümü</button>
+          </div>
           <div class="list" id="queue"></div>
+          <div class="list q-sugg-list" id="queue-sugg" hidden></div>
+          <div class="np-lyrics side-lyrics lyrics-view" id="side-lyrics" hidden>
+            <div class="lyrics-head"><span class="lyrics-provider">Söz bulununca burada görünür</span><button class="btn btn-ghost lyrics-refresh" type="button" data-lyrics-refresh title="Sözleri yeniden ara">↻</button></div>
+            <div class="lyrics-lines"><div class="lyric-empty">Bir şarkı çalmaya başlayınca sözler aranır.</div></div>
+            <div class="lyrics-credit"></div>
+          </div>
+          <div class="side-similar" id="side-similar" hidden>
+            <div class="side-similar-head"><span class="side-similar-note" id="side-similar-note">şarkıya benzer parçalar</span><button class="btn btn-ghost" type="button" id="side-similar-refresh" title="Benzer şarkıları yenile">↻</button></div>
+            <div class="list" id="side-similar-list"></div>
+          </div>
+          <div class="np-related" id="np-related" hidden>
+            <div class="list" id="qs-list-side"></div>
+          </div>
         </div>
 
         <div class="panel" id="qs-panel" hidden>
@@ -376,6 +404,17 @@
             <div class="seg" data-pref="quality">
               <button type="button" data-v="high">YÜKSEK</button>
               <button type="button" data-v="low">DÜŞÜK · AZ YER</button>
+            </div>
+          </div>
+          <div class="opt col">
+            <div class="head"><div class="n">Video kalitesi</div></div>
+            <div class="d" style="margin-top:-.35rem">▶ VİDEO parçalar için görüntü çözünürlüğü. Değişince oynayan video o konumdan yenilenir.</div>
+            <div class="seg" data-pref="videoQuality">
+              <button type="button" data-v="360">360p</button>
+              <button type="button" data-v="480">480p</button>
+              <button type="button" data-v="720">720p</button>
+              <button type="button" data-v="1080">1080p</button>
+              <button type="button" data-v="best">EN İYİ</button>
             </div>
           </div>
           <div class="opt col" id="opt-start">

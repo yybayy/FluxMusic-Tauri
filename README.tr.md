@@ -41,6 +41,20 @@ Bu repodaki kodda doğrulananlar:
 Oynatma, herkese açık akışların yt-dlp (masaüstü) / NewPipeExtractor
 (Android) ile çözülmesine dayanır.
 
+## Ekran görüntüleri
+
+| Ana sayfa | Oynatıcı |
+| --- | --- |
+| ![Ana sayfa](docs/screenshots/desktop-home.png) | ![Oynatıcı](docs/screenshots/desktop-player.png) |
+
+| Video oynatıcı | Çalma listesi |
+| --- | --- |
+| ![Video oynatıcı](docs/screenshots/desktop-video-player.png) | ![Çalma listesi](docs/screenshots/desktop-playlist.png) |
+
+| Şarkı sözleri | Keşfet |
+| --- | --- |
+| ![Şarkı sözleri](docs/screenshots/desktop-lyrics.png) | ![Keşfet](docs/screenshots/desktop-discover.png) |
+
 ## Kurulum
 
 ### Windows

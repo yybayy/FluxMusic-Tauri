@@ -39,6 +39,20 @@ Verified in the code in this repository:
 Not claimed: ad blocking, DRM bypass, or premium features. Playback uses
 public streams resolved by yt-dlp (desktop) / NewPipeExtractor (Android).
 
+## Screenshots
+
+| Home | Player |
+| --- | --- |
+| ![Home](docs/screenshots/desktop-home.png) | ![Player](docs/screenshots/desktop-player.png) |
+
+| Video player | Playlist |
+| --- | --- |
+| ![Video player](docs/screenshots/desktop-video-player.png) | ![Playlist](docs/screenshots/desktop-playlist.png) |
+
+| Lyrics | Discover |
+| --- | --- |
+| ![Lyrics](docs/screenshots/desktop-lyrics.png) | ![Discover](docs/screenshots/desktop-discover.png) |
+
 ## Install
 
 ### Windows

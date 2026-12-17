@@ -217,6 +217,36 @@ fn collect_entries(v: &Value) -> Vec<Entry> {
     out
 }
 
+/// Video içerikli YouTube parçası için görüntü + ses adresleri.
+/// YouTube müzik videolarında ses ve görüntü ayrı DASH akışlarıdır: yt-dlp'den
+/// `video+audio` istenir (`-g` iki satır döner). Tek dosyalı (muxed) bir akış
+/// bulunabilirse ses adresi boş döner. mpv iki akışı da aynı zaman çizelgesinde
+/// senkron oynatır (loadfile + audio-files-append).
+pub async fn video_urls(url: &str, max_height: u32) -> Result<(String, Option<String>), String> {
+    let exe = tool().ok_or("yt-dlp bulunamadı")?;
+    let h = if max_height == 0 { 720 } else { max_height };
+    let fmt = format!("bestvideo[height<={h}][ext=mp4][vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[height<={h}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<={h}]+bestaudio/best[ext=mp4][vcodec!=none][acodec!=none]/best");
+    let mut c = Command::new(exe);
+    c.args(["-f", fmt.as_str(), "-g", "--no-warnings", "--no-playlist", url]);
+    crate::util::hide_console_tokio(&mut c);
+    let out = c
+        .output()
+        .await
+        .map_err(|e| format!("yt-dlp çalıştırılamadı: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("video çözülemedi: {}", err.lines().last().unwrap_or("")));
+    }
+    let urls: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| l.starts_with("http"))
+        .collect();
+    let video = urls.first().cloned().ok_or_else(|| "video adresi boş".to_string())?;
+    let audio = urls.get(1).cloned();
+    Ok((video, audio))
+}
+
 /// Tek bir video/parça için ses akış adresi. `high` true ise bulunabilecek en
 /// yüksek bit hızlı ses seçilir (YouTube'da genelde Opus ~160k; oturum açık
 /// Premium çerezle 256k AAC). false ise az yer kaplayan ~128k AAC (m4a) tercih edilir.

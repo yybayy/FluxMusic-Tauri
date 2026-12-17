@@ -1,21 +1,63 @@
-/* YouTube Music mobil düzeni (yalnızca telefon + YT modu).
- * app.js'e dokunmadan yalnızca görünüm ekler: alt sekme adları/ikonları,
- * üstte arama düğmesi, tam ekran çaların alt sekmeleri.
- * Masaüstünde ve SoundCloud modunda hiçbir şey yapmaz.
+/* YouTube Music arayüz eki (telefon + masaüstü YT modu).
+ * Mobil: alt sekme adları/ikonları, üstte arama düğmesi, tam ekran çaların alt sekmeleri.
+ * Masaüstü YT: üst barda menü düğmesi + YouTube Music logosu, kenar çubuğu SVG ikonları.
+ * Masaüstü SoundCloud modunda hiçbir şey yapmaz.
  */
 (function () {
   "use strict";
-  if (window.FM_DESKTOP) return;
 
   var ICONS = {
     home: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M4 10.6 12 4l8 6.6V20a1 1 0 0 1-1 1h-4.6v-6.2H9.6V21H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>',
     explore: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m15.2 8.8-1.7 4.7-4.7 1.7 1.7-4.7z" fill="currentColor"/></svg>',
     lib: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><rect x="4" y="4" width="12" height="16" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M19 5v14M16.2 5v14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M10 13.4V8.2l-2 .9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-    search: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="11" cy="11" r="6.4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>'
+    search: '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="11" cy="11" r="6.4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m16 16 4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+    menu: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
+    logo: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#ff0033"/><path d="M9.6 7.9v8.2l7-4.1z" fill="#fff"/></svg>'
   };
 
-  var LABELS = { home: "Ana sayfa", search: "Keşfet", lib: "Kitaplık" };
+  var LABELS = { home: "Ana Sayfa", search: "Keşfet", lib: "Kitaplık" };
 
+  /* -------------------- Masaüstü: yalnızca YT modu -------------------- */
+  function deskYtm() {
+    return window.FM_DESKTOP && document.documentElement.dataset.mode === "yt";
+  }
+
+  function deskHeader() {
+    if (!deskYtm()) return;
+    var top = document.querySelector(".topbar");
+    if (!top) return;
+    if (!top.querySelector(".ytm-menu")) {
+      var menu = document.createElement("button");
+      menu.type = "button";
+      menu.className = "ytm-menu";
+      menu.id = "ytm-menu";
+      menu.setAttribute("aria-label", "menü");
+      menu.title = "menü";
+      menu.innerHTML = ICONS.menu;
+      var brand = document.createElement("span");
+      brand.className = "ytm-brand";
+      brand.innerHTML = ICONS.logo + "<span>Music</span>";
+      top.insertBefore(brand, top.firstChild);
+      top.insertBefore(menu, brand);
+      menu.addEventListener("click", function () {
+        document.documentElement.classList.toggle("ytm-side-off");
+      });
+    }
+    // Kenar çubuğu ikonları
+    var bnav = document.querySelector(".bnav");
+    if (!bnav) return;
+    Array.prototype.forEach.call(bnav.querySelectorAll("button[data-tab]"), function (b) {
+      var t = b.dataset.tab;
+      if (!(t in LABELS)) return;
+      var g = b.querySelector(".g");
+      if (g && g.dataset.ytm !== "d" + t) {
+        g.dataset.ytm = "d" + t;
+        g.innerHTML = ICONS[t === "search" ? "explore" : t];
+      }
+    });
+  }
+
+  /* -------------------- Mobil: yalnızca YT modu -------------------- */
   function isYtm() {
     return !window.FM_DESKTOP && document.documentElement.dataset.mode === "yt";
   }
@@ -82,6 +124,7 @@
   }
 
   function apply() {
+    if (window.FM_DESKTOP) { deskHeader(); return; }
     if (!isYtm()) return;
     nav();
     playerTabs();
@@ -89,7 +132,6 @@
 
   function watch() {
     apply();
-    // Mod değişimi ve çaların açılması: gözlemci ile yeniden uygula.
     try {
       new MutationObserver(apply).observe(document.documentElement, {
         attributes: true, attributeFilter: ["data-mode", "class"]

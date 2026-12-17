@@ -322,6 +322,32 @@ pub fn parse_ttml(raw: &str) -> Value {
         }
         rows.push(json!({"start": begin, "end": end, "text": text, "words": words}));
     }
+    rows.sort_by_key(|r| r.get("start").and_then(|x| x.as_i64()).unwrap_or(i64::MAX));
+    for i in 0..rows.len() {
+        let next_start = if i + 1 < rows.len() {
+            rows[i + 1].get("start").and_then(|x| x.as_i64()).unwrap_or(-1)
+        } else { -1 };
+        if next_start >= 0 {
+            let cur_end = rows[i].get("end").and_then(|x| x.as_i64()).unwrap_or(-1);
+            if cur_end > next_start {
+                if let Some(o) = rows[i].as_object_mut() {
+                    // Kelime sonları da satır sonuna taşmasın.
+                    o.insert("end".into(), json!(next_start));
+                }
+                if let Some(words) = rows[i].get_mut("words").and_then(|w| w.as_array_mut()) {
+                    for w in words.iter_mut() {
+                        if let Some(e) = w.get("end").and_then(|x| x.as_i64()) {
+                            if e > next_start {
+                                if let Some(wo) = w.as_object_mut() {
+                                    wo.insert("end".into(), json!(next_start));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     let synced = rows
         .iter()
         .any(|r| r.get("start").and_then(|x| x.as_i64()).unwrap_or(-1) >= 0);

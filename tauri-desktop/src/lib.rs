@@ -283,7 +283,11 @@ async fn static_file(st: &LocalServer, path: &str, query: Option<&str>) -> Respo
             .replace("<script src=\"app.js\"></script>", inject.as_str());
         bytes = html.into_bytes();
     }
-    reply(StatusCode::OK, mime_of(&name), bytes)
+    let mut resp = reply(StatusCode::OK, mime_of(&name), bytes);
+    // WebView2 eski app.js/css'yi önbellekten göstermesin; her açılışta taze dosya.
+    resp.headers_mut()
+        .insert("Cache-Control", HeaderValue::from_static("no-store"));
+    resp
 }
 
 fn reply(code: StatusCode, ctype: &str, body: Vec<u8>) -> Response {
@@ -484,6 +488,12 @@ fn app() {
             )
             .initialization_script("window.FM_MEDIA = true;")
             .build()?;
+            #[cfg(windows)]
+            {
+                if let Ok(h) = win.hwnd() {
+                    crate::mpv::set_app_hwnd(h.0 as isize);
+                }
+            }
             let exit_handle = app_handle.clone();
             let event_win = win.clone();
             let background_log = log_app.clone();
