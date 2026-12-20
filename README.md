@@ -9,7 +9,6 @@ This version keeps the same web interface idea, but uses a Rust core,
 mpv on desktop, and Media3 (ExoPlayer) on Android.
 
 ![Desktop](docs/screenshots/desktop-player.png)
-![Mobile](docs/screenshots/mobile-home.png)
 
 ## Features
 
@@ -53,6 +52,50 @@ public streams resolved by yt-dlp (desktop) / NewPipeExtractor (Android).
 | --- | --- |
 | ![Lyrics](docs/screenshots/desktop-lyrics.png) | ![Discover](docs/screenshots/desktop-discover.png) |
 
+## Android
+
+[Download FluxMusic-android-v0.1.1.apk](../../releases/download/v0.1.1/FluxMusic-android-v0.1.1.apk)
+for ARM64 devices running Android 7 or later. The [release page](../../releases/tag/v0.1.1)
+includes the SHA-256 checksum.
+
+**Upgrading from the GitHub v0.1.0 APK?** This build uses a debug signing key.
+Android cannot install it over the previous release signed with a different key.
+Back up your local data before uninstalling that version. Uninstalling clears app data.
+
+Open the APK. If Android prompts you, allow your browser or file manager to
+install unknown apps. You can revoke that permission after installation.
+
+### Mobile features
+
+- Switch between YouTube Music and SoundCloud. Search by song, artist or album.
+- Browse an artist's top tracks and open albums without leaving the mini player.
+- Follow synced lyrics when available or tap the cover to return to the full player.
+- Choose a light or dark theme. The player gradient follows the cover colours.
+
+| Home | Home in light mode |
+| --- | --- |
+| ![Home](docs/screenshots/01-ana-sayfa.jpg) | ![Home in light mode](docs/screenshots/10-ana-sayfa-acik.jpg) |
+
+| Search | Artist | Album |
+| --- | --- | --- |
+| ![Search](docs/screenshots/02-kesfet.jpg) | ![Artist](docs/screenshots/04-sanatci.jpg) | ![Album](docs/screenshots/05-album.jpg) |
+
+| Player | Synced lyrics | Player in light mode |
+| --- | --- | --- |
+| ![Player](docs/screenshots/06-oynatici.jpg) | ![Synced lyrics](docs/screenshots/07-sozler.jpg) | ![Player in light mode](docs/screenshots/11-oynatici-acik.jpg) |
+
+| Settings | SoundCloud search |
+| --- | --- |
+| ![Settings](docs/screenshots/08-ayarlar.jpg) | ![SoundCloud search](docs/screenshots/09-soundcloud.jpg) |
+
+### Known limitations
+
+- Playback is not fully gapless. A track may show an HTTP error before playback starts.
+- Settings may show v0.1.0 even though Android reports v0.1.1 (1001).
+- Some player controls and lyrics have low contrast in light mode.
+- SoundCloud search returned no results in our device test. SoundCloud playback
+  and music video playback were not tested in this build.
+
 ## Install
 
 ### Windows
@@ -64,9 +107,7 @@ most Windows 10/11 machines; the installer can fetch it).
 
 ### Android
 
-Download `FluxMusic_0.1.0_android_arm64.apk` from the latest release,
-allow installs from unknown sources for your browser/file manager,
-then open the APK. The app targets arm64-v8a devices (Android 7+ / minSdk 24).
+See [Android](#android) for the APK, signing information and installation steps.
 
 ### Linux
 

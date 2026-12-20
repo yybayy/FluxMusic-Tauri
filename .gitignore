@@ -31,6 +31,23 @@ tauri-desktop/gen/android/local.properties
 .claude/
 *.pem
 *.p12
+*.pfx
+*.key
+*.env
+*.env.*
+*[Cc]ookie*
+*[Tt]oken*
+*[Ss]ecret*
+*[Ss]ession*.json
+*[Ss]ession*.txt
+*.session
+*.db
+*.db-*
+*.sqlite*
+user-data/
+userdata/
+app-data/
+profiles/
 
 # Local app data / logs
 logcat*.txt
@@ -83,4 +100,14 @@ build-local/
 /portable/
 /final3_*.png
 /release-notes.md
+DURUM.md
+_tmp*
+ekran-goruntuleri/
+*.apk
+*.aab
+*.apk.sha256
+/docs/screenshots/[0-9][0-9]-*.png
+/tauri-desktop/gen/android/Microsoft/
+/tauri-desktop/*.zip
+/tauri-desktop/gen/*.zip
 tauri-desktop/_remove_lastfm*.py
