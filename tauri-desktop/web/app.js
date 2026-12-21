@@ -2418,7 +2418,9 @@
     const q = norm($("#lib-q").value.trim());
     const recs = mobHist.filter((r) => !q || norm((r.title || "") + " " + (r.artist || "")).includes(q));
     $("#lib-sec").innerHTML = "<b>↺</b> " + recs.length + " çalınan şarkı";
-    libShown = recs.map((r) => ({ id: r.id, title: r.title, artist: r.artist, kind: "song", known: true }));
+    const historySongs = DESKTOP ? new Map(lib.map(song => [song.id, song])) : null;
+    libShown = recs.map(r => historySongs?.get(r.id) ||
+      { id: r.id, title: r.title, artist: r.artist, kind: "song", known: true });
     if (!recs.length) {
       el.innerHTML = '<div class="empty-box">' + (q ? "eşleşen şarkı yok" : "henüz çalınan şarkı yok") + "</div>";
       return;
@@ -2635,7 +2637,9 @@
     if (sh.loading && !sh.name) {
       hero.innerHTML = '<div class="skel skel-cover"></div><div class="skel-lines"><i class="skel"></i><i class="skel"></i></div>';
     } else {
+      const firstCover = DESKTOP && !sh.thumb ? songs.find(song => song.thumb)?.thumb : "";
       const img = sh.kind === "pl" ? coverHtml(sh)
+        : DESKTOP && (sh.thumb || firstCover) ? deskArt(sh.thumb || firstCover, "", 320)
         : !DESKTOP && sh.thumb ? artHtml(sh, true, 600)
         : '<div class="art' + (sh.thumb ? " is-loading" : "") + '">' + (sh.thumb ? '<img decoding="async" src="' + esc(sh.thumb) + '" onload="this.parentNode&&this.parentNode.classList.add(\'has-img\')" onerror="window.__fmImgErr?window.__fmImgErr(this):this.remove()" alt="">' : "") + "</div>";
       const sub = sh.kind === "artist"
@@ -2871,7 +2875,10 @@
     }
   });
   $("#sheet-list").addEventListener("click", (e) => {
-    if (e.target.closest("[data-hero-all]") && sh && sh.allId) { e.stopPropagation(); openYtList(sh.allId, sh.name + " · tüm şarkılar"); }
+    if (e.target.closest("[data-hero-all]") && sh && sh.allId) {
+      e.stopPropagation();
+      openYtList(sh.allId, sh.name + " · tüm şarkılar", sh.thumb);
+    }
   }, true);
   makeDraggable($("#sheet-list"), (from, to) => {
     if (!sh || sh.kind !== "pl") return;
@@ -4239,7 +4246,7 @@
     if (!HAS_SC) return;
     $$("#modesw [data-mode]").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.mode === MODE)));
     const sc_ = MODE === "sc";
-    $("#s-q").placeholder = sc_ ? "SoundCloud'da ara" : "Şarkı, albüm, sanatçı veya podcast arayın";
+    $("#s-q").placeholder = sc_ ? "SoundCloud'da ara" : DESKTOP ? "Müzik ara (Ctrl+K)" : "Şarkı, albüm, sanatçı veya podcast arayın";
     const lbl = sc_ ? { all: "HEPSİ", songs: "PARÇALAR", artists: "KİŞİLER", albums: "ALBÜMLER", playlists: "LİSTELER" }
       : { all: "TÜMÜ", songs: "ŞARKILAR", videos: "VİDEOLAR", albums: "ALBÜMLER", artists: "SANATÇILAR", playlists: "LİSTELER" };
     $$("#s-filter button").forEach((b) => { if (lbl[b.dataset.f]) b.textContent = lbl[b.dataset.f]; });
