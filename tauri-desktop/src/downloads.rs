@@ -20,6 +20,8 @@ pub struct Job {
 }
 
 pub struct Downloads {
+    #[cfg(not(target_os = "android"))]
+    slots: tokio::sync::Semaphore,
     pub jobs: Mutex<Vec<Job>>,
     pub rev: AtomicI64,
 }
@@ -27,6 +29,8 @@ pub struct Downloads {
 impl Downloads {
     pub fn new() -> Self {
         Downloads {
+            #[cfg(not(target_os = "android"))]
+            slots: tokio::sync::Semaphore::new(3),
             jobs: Mutex::new(Vec::new()),
             rev: AtomicI64::new(0),
         }
@@ -43,7 +47,7 @@ impl Downloads {
             .count()
     }
     pub fn json(&self) -> Value {
-        let mut v: Vec<Value> = self
+        let v: Vec<Value> = self
             .jobs
             .lock()
             .unwrap()
@@ -56,9 +60,6 @@ impl Downloads {
                 })
             })
             .collect();
-        if v.is_empty() {
-            v = Vec::new();
-        }
         Value::Array(v)
     }
     pub fn cancel_all(&self) {
@@ -97,15 +98,6 @@ pub fn enqueue(app: &Arc<App>, ids: Vec<String>) -> usize {
         if !s.is_remote() || s.offline() {
             continue;
         }
-        {
-            let jobs = app.downloads.jobs.lock().unwrap();
-            if jobs
-                .iter()
-                .any(|j| j.id == id && (j.state == "wait" || j.state == "run"))
-            {
-                continue;
-            }
-        }
         let job = Job {
             id: id.clone(),
             title: s.title.clone(),
@@ -115,6 +107,10 @@ pub fn enqueue(app: &Arc<App>, ids: Vec<String>) -> usize {
         };
         {
             let mut jobs = app.downloads.jobs.lock().unwrap();
+            // Reserve the id under the same lock as the duplicate check.
+            if jobs.iter().any(|j| j.id == id && matches!(j.state.as_str(), "wait" | "run")) {
+                continue;
+            }
             jobs.retain(|j| j.id != id);
             jobs.push(job);
         }
@@ -141,7 +137,14 @@ fn set_state(app: &App, id: &str, state: &str, progress: f64, error: Option<Stri
 }
 
 async fn run(app: Arc<App>, id: String) {
-    set_state(&app, &id, "run", 0.0, None);
+    #[cfg(not(target_os = "android"))]
+    let Ok(_slot) = app.downloads.slots.acquire().await else { return };
+    {
+        let mut jobs = app.downloads.jobs.lock().unwrap();
+        let Some(job) = jobs.iter_mut().find(|j| j.id == id && j.state == "wait") else { return };
+        job.state = "run".into();
+    }
+    app.downloads.rev.fetch_add(1, Ordering::SeqCst);
     let result = do_run(&app, &id).await;
     match result {
         Ok(()) => set_state(&app, &id, "done", 1.0, None),

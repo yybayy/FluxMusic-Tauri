@@ -1923,6 +1923,17 @@ pub async fn search_all(app: &App, q: &str) -> Result<Value, String> {
             "musicResponsiveListItemRenderer",
         ) {
             if let Some(s) = song_of(&li) {
+                #[cfg(not(target_os = "android"))]
+                let s = {
+                    let mut song = s;
+                    if top.get("kind").is_some() && !seen.insert(song.id.clone()) {
+                        continue;
+                    }
+                    if song.artist.is_empty() && top.get("kind").and_then(Value::as_str) == Some("artist") {
+                        song.artist = text(c.get("title"));
+                    }
+                    song
+                };
                 let mut o = s.ui_json();
                 if let Some(m) = o.as_object_mut() {
                     let sub = flex_texts(&li)
@@ -1938,7 +1949,7 @@ pub async fn search_all(app: &App, q: &str) -> Result<Value, String> {
         }
         top.insert("songs".into(), json!(songs));
         if top.contains_key("kind") {
-            out.insert("top".into(), Value::Object(top.clone()));
+            out.insert("top".into(), Value::Object(top));
         }
     }
     let mut items = Vec::new();

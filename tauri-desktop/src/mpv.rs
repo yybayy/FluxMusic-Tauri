@@ -362,16 +362,19 @@ impl MpvPlayer {
     }
 
     pub fn build_snapshot(&self) -> Value {
-        let id = self.current_id();
-        let (want, state, index, count, repeat, volume) = {
+        // Read queue identity and transport state from the same revision.
+        let (id, want, state, index, count, repeat, volume, ab_a, ab_b) = {
             let g = self.inner.lock().unwrap();
             (
+                g.items.get(g.index as usize).cloned(),
                 g.want,
                 g.state,
                 g.index,
                 g.items.len() as i64,
                 g.repeat,
                 g.volume,
+                g.ab_a,
+                g.ab_b,
             )
         };
         let cur_song = id.and_then(|i| self.app.library.get(&i));
@@ -396,7 +399,7 @@ impl MpvPlayer {
         };
         json!({
             "ready": true,
-            "playing": self.is_playing(),
+            "playing": state == 3 && want && !self.paused.load(Ordering::SeqCst),
             "want": want,
             "state": state,
             "index": index,
@@ -405,8 +408,8 @@ impl MpvPlayer {
             "dur": dur_val,
             "repeat": repeat,
             "volume": volume,
-            "abA": self.inner.lock().unwrap().ab_a,
-            "abB": self.inner.lock().unwrap().ab_b,
+            "abA": ab_a,
+            "abB": ab_b,
             "cur": cur,
         })
     }
@@ -859,9 +862,9 @@ impl MpvPlayer {
                 let playing = me.is_playing();
                 let pos = me.pos_ms.load(Ordering::SeqCst);
                 let dur = me.dur_ms.load(Ordering::SeqCst);
-                let cur = me.current_id().and_then(|id| me.app.library.get(&id));
+                let current = me.current_id();
                 if playing {
-                    if let Some(c) = &cur {
+                    if let Some(c) = current.as_ref().and_then(|id| me.app.library.get(id)) {
                         me.app.history.add_seconds(&c.id, 1, &c.title, &c.artist, &c.album);
                     }
                     me.tick_ab();
@@ -871,7 +874,7 @@ impl MpvPlayer {
                 // Sıradaki parça: çalma başlar başlamaz ve biteceğine yakın
                 // önceden çözülür. Anahtar (mevcut + sonraki) değişince yeniden
                 // çalışır; kuyruğa sonradan eklenen parça da önceden hazırlanır.
-                let cid = me.current_id().unwrap_or_default();
+                let cid = current.unwrap_or_default();
                 let (next_id, repeat) = {
                     let g = me.inner.lock().unwrap();
                     let ni = (g.index.max(0) as usize) + 1;
@@ -1211,7 +1214,7 @@ impl MpvPlayer {
             match res {
                 Ok(u) => {
                     #[cfg(not(target_os = "android"))]
-                    println!("FLUX akış adresi alındı: {}", u.url.chars().take(70).collect::<String>());
+                    println!("FLUX akış hazır (video={})", u.video);
                     let want = me.inner.lock().unwrap().want;
                     // Önce yeni dosyayı yükle (eski ses kesilir), sonra istenen
                     // duraklat/çal durumunu uygula — eski parça arada duyulmaz.
@@ -2307,10 +2310,9 @@ pub fn wire(player: &Arc<MpvPlayer>) {
 /// Win32: mpv video penceresini bulma, sahiplendirme ve konumlandırma.
 #[cfg(windows)]
 mod win {
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
-    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    use windows_sys::Win32::Foundation::{HWND, LPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClientRect, GetWindowLongPtrW, GetWindowThreadProcessId,         IsWindow, IsWindowVisible, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE,
+        EnumWindows, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow, IsWindowVisible, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE,
         SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE,
         WS_EX_TOOLWINDOW,
     };
@@ -2376,22 +2378,6 @@ mod win {
     pub fn show(raw: isize, visible: bool) {
         unsafe {
             ShowWindow(h(raw), if visible { SW_SHOWNOACTIVATE } else { SW_HIDE });
-        }
-    }
-
-    /// Ana pencerenin istemci alanının ekran koordinatı (sol üst).
-    pub fn client_origin(raw: isize) -> Option<(i32, i32)> {
-        unsafe {
-            let w = h(raw);
-            let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-            if GetClientRect(w, &mut rc) == 0 {
-                return None;
-            }
-            let mut pt = POINT { x: 0, y: 0 };
-            if ClientToScreen(w, &mut pt) == 0 {
-                return None;
-            }
-            Some((pt.x, pt.y))
         }
     }
 }
