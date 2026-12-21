@@ -234,6 +234,30 @@ fn first_thumbs(node: &Value) -> Option<Vec<Value>> {
 }
 
 /// YouTube Music video tipi: "video" (resmi klip / canlı performans) oynatılabilir video sayılır.
+#[cfg(target_os = "android")]
+fn is_music_video(r: &Value) -> bool {
+    let id = r.pointer("/playlistItemData/videoId").or_else(|| r.get("videoId"))
+        .or_else(|| r.pointer("/navigationEndpoint/watchEndpoint/videoId"))
+        .and_then(Value::as_str);
+    fn kind(v: &Value, id: Option<&str>, depth: u8) -> Option<bool> {
+        if depth > 16 { return None; }
+        if let Some(other) = v.get("videoId").and_then(Value::as_str) {
+            if id.is_some_and(|target| target != other) { return None; }
+        }
+        if let Some(t) = v.get("musicVideoType").and_then(Value::as_str) {
+            return Some(matches!(t, "MUSIC_VIDEO_TYPE_OMV" | "MUSIC_VIDEO_TYPE_UGC"
+                | "OMV" | "UGC" | "MUSIC_VIDEO_TYPE_USER_GENERATED_CONTENT"));
+        }
+        match v {
+            Value::Object(m) => m.values().find_map(|x| kind(x, id, depth + 1)),
+            Value::Array(a) => a.iter().find_map(|x| kind(x, id, depth + 1)),
+            _ => None,
+        }
+    }
+    kind(r, id, 0).unwrap_or(false)
+}
+
+#[cfg(not(target_os = "android"))]
 fn is_music_video(r: &Value) -> bool {
     fn scan(v: &Value, depth: i32) -> bool {
         if depth > 8 || v.is_null() { return false; }
@@ -999,12 +1023,21 @@ pub async fn playlist_page(
         first(&r0, "musicPlaylistShelfRenderer").or_else(|| first(&r0, "musicShelfRenderer"));
     let mut out: Vec<Song> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
+    #[cfg(target_os = "android")]
+    let album_info = clean.starts_with("OLAK5uy").then(|| (
+        album_artist(head.as_ref()), last_thumb(head.as_ref().and_then(|h| h.get("thumbnail")))
+    ));
     let mut cur = shelf.unwrap_or_else(|| r0.clone());
     let mut pages = 0;
     loop {
         for it in all(&cur, "musicResponsiveListItemRenderer") {
             if let Some(s) = song_of(&it) {
                 if seen.insert(s.id.clone()) {
+                    #[cfg(target_os = "android")]
+                    let s = match &album_info {
+                        Some((artist, cover)) => album_track(s, artist, cover),
+                        None => s,
+                    };
                     out.push(s);
                 }
             }
@@ -1097,7 +1130,7 @@ fn panel_songs(r: &Value) -> Vec<Song> {
             liked: false,
             played_at: 0,
             plays: 0,
-            video: false,
+            video: cfg!(target_os = "android") && is_music_video(&v),
         });
     }
     out
@@ -1837,7 +1870,7 @@ pub async fn search_all(app: &App, q: &str) -> Result<Value, String> {
                 liked: false,
                 played_at: 0,
                 plays: 0,
-            video: false,
+            video: cfg!(target_os = "android") && is_music_video(&c),
             };
             seen.insert(s.id.clone());
             top.insert("song".into(), s.ui_json());
@@ -2026,6 +2059,46 @@ fn search_row(li: &Value) -> Option<Value> {
 }
 
 /// Albüm sayfası (MPRE…): ad + şarkılar.
+#[cfg(target_os = "android")]
+fn album_artist(header: Option<&Value>) -> String {
+    let Some(h) = header else { return String::new() };
+    let mut names = Vec::new();
+    for field in ["straplineTextOne", "subtitle", "longBylineText", "shortBylineText"] {
+        if let Some(runs) = h.pointer(&format!("/{field}/runs")).and_then(Value::as_array) {
+            for run in runs {
+                let artist = run.pointer("/navigationEndpoint/browseEndpoint/browseId")
+                    .and_then(Value::as_str).is_some_and(|id| id.starts_with("UC"));
+                let name = run.get("text").and_then(Value::as_str).unwrap_or("").trim();
+                if artist && !name.is_empty() && !names.contains(&name) { names.push(name); }
+            }
+        }
+        if !names.is_empty() { return names.join(", "); }
+    }
+    for field in ["straplineTextOne", "shortBylineText", "longBylineText", "subtitle"] {
+        let line = text(h.get(field));
+        for part in line.split(['•', '·']).map(str::trim) {
+            if !part.is_empty() && !is_kind_token(part) && !is_dur_token(part)
+                && !is_views_token(part) && !part.chars().all(|ch| ch.is_ascii_digit())
+                && !matches!(part, "—" | "-" | "Album" | "Albüm") {
+                return part.to_owned();
+            }
+        }
+    }
+    String::new()
+}
+
+#[cfg(target_os = "android")]
+fn album_track(mut song: Song, artist: &str, cover: &str) -> Song {
+    if matches!(song.artist.trim(), "" | "—" | "-") || is_views_token(&song.artist) {
+        song.artist = artist.to_owned();
+    }
+    if !song.video && !cover.is_empty() &&
+        (song.thumb.is_empty() || crate::thumbs::is_video_thumb(&song.thumb)) {
+        song.thumb = cover.to_owned();
+    }
+    song
+}
+
 pub async fn album(app: &App, id: &str) -> Result<Value, String> {
     let t0 = std::time::Instant::now();
     let r = post(app, "browse", json!({"browseId": id}), "", false).await?;
@@ -2035,9 +2108,15 @@ pub async fn album(app: &App, id: &str) -> Result<Value, String> {
         let n = text(head.as_ref().and_then(|h| h.get("title")));
         if n.is_empty() { "albüm".to_string() } else { n }
     };
+    #[cfg(target_os = "android")]
+    let artist = album_artist(head.as_ref());
+    #[cfg(target_os = "android")]
+    let cover = last_thumb(head.as_ref().and_then(|h| h.get("thumbnail")));
     let mut songs = Vec::new();
     for it in all(&r, "musicResponsiveListItemRenderer") {
         if let Some(s) = song_of(&it) {
+            #[cfg(target_os = "android")]
+            let s = album_track(s, &artist, &cover);
             songs.push(s.ui_json());
         }
     }
@@ -2170,19 +2249,10 @@ async fn audio_url_inner(video_id: &str, high: bool) -> Result<String, String> {
     #[cfg(target_os = "android")]
     {
         let _ = high;
-        if let Some(u) = cache_get(video_id, true) {
-            println!("FLUX çözümleme: önbellek {video_id}");
-            return Ok(u);
-        }
-        let t0 = std::time::Instant::now();
-        let url = crate::mobile::resolve_yt(video_id)
-            .ok_or_else(|| "YouTube akışı çözülemedi".to_string())?;
-        println!(
-            "FLUX çözümleme bitti: {video_id} · {} ms",
-            t0.elapsed().as_millis()
-        );
-        cache_put(video_id, true, &url);
-        return Ok(url);
+        // Android has one expiry and invalidation authority in YtResolver.
+        let id = video_id.to_owned();
+        return tokio::task::spawn_blocking(move || crate::mobile::resolve_yt(&id))
+            .await.ok().flatten().ok_or_else(|| "YouTube akışı çözülemedi".to_owned());
     }
     #[allow(unreachable_code)]
     {
@@ -2262,7 +2332,7 @@ fn vd_cache() -> &'static Mutex<Option<(String, Instant)>> {
 fn vd_cached() -> Option<String> {
     let g = vd_cache().lock().unwrap();
     match &*g {
-        Some((vd, at)) if at.elapsed() < Duration::from_secs(600) => Some(vd.clone()),
+        Some((vd, at)) if at.elapsed() < Duration::from_secs(1800) => Some(vd.clone()),
         _ => None,
     }
 }
@@ -2387,19 +2457,6 @@ async fn visionos_player(video_id: &str, fresh: bool) -> Result<Value, String> {
     Ok(v)
 }
 
-async fn probe_stream(u: &str) -> bool {
-    let code = tokio::time::timeout(
-        Duration::from_secs(10),
-        net::client()
-            .get(u)
-            .header("Range", "bytes=0-0")
-            .header("User-Agent", VISIONOS_UA)
-            .send(),
-    )
-    .await;
-    matches!(code, Ok(Ok(r)) if r.status().as_u16() == 206 || r.status().as_u16() == 200)
-}
-
 async fn visionos_audio_url_once(video_id: &str, high: bool, fresh: bool) -> Result<String, String> {
     let v = visionos_player(video_id, fresh).await?;
     let sd = v.get("streamingData").unwrap();
@@ -2425,12 +2482,9 @@ async fn visionos_audio_url_once(video_id: &str, high: bool, fresh: bool) -> Res
     }
     let chosen = if high { best } else { low };
     let u = chosen.map(|(_, s)| s).ok_or_else(|| "ses formatı yok".to_string())?;
-    // Kota 403'ünü erken yakala: adres gerçekten iniyor mu?
-    if probe_stream(&u).await {
-        Ok(u)
-    } else {
-        Err("VISIONOS adres yoklaması başarısız".to_string())
-    }
+    // Hız: adresi oynatma öncesi doğrulamıyoruz; bozuksa mpv hatası +
+    // mevcut yeniden deneme yolu devreye girer. Bu, bir ağ round-trip'i kazandırır.
+    Ok(u)
 }
 
 /// VISIONOS player yanıtından video + ses adresleri (mp4/avc1 tercih edilir).
@@ -2497,13 +2551,8 @@ async fn visionos_video_urls(video_id: &str, max_height: u32) -> Result<(String,
     }
     let (_, _, vurl) = best.ok_or_else(|| "video formatı yok".to_string())?;
     let aurl = audio.map(|(_, u)| u);
-    let (vok, aok) = match &aurl {
-        Some(a) => tokio::join!(probe_stream(&vurl), probe_stream(a)),
-        None => (probe_stream(&vurl).await, true),
-    };
-    if !vok || !aok {
-        return Err("VISIONOS video adres yoklaması başarısız".to_string());
-    }
+    // Hız: adresleri oynatma öncesi doğrulamıyoruz; bozuk URL olursa
+    // mpv hatası + mevcut yeniden deneme yolu devreye girer.
     Ok((vurl, aurl))
 }
 

@@ -36,6 +36,10 @@ include_dir = "0.7"
 jni = "0.21"
 ndk-context = "0.1"
 
+# Masaüstünde Discord Rich Presence (Discord IPC). Android'de kullanılmaz.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+discord-rich-presence = "1"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

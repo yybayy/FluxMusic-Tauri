@@ -257,6 +257,38 @@ pub async fn audio_url(url: &str, high: bool) -> Result<String, String> {
     } else {
         "bestaudio[ext=m4a]/bestaudio/best"
     };
+    // node var mı? (web_embedded istemcisi için gerekli) — bir kez kontrol et.
+    static HAS_NODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let has_node = *HAS_NODE.get_or_init(|| {
+        let mut c = std::process::Command::new("node");
+        c.arg("--version");
+        crate::util::hide_console(&mut c);
+        c.output().map(|o| o.status.success()).unwrap_or(false)
+    });
+    if has_node {
+        let mut c = Command::new(&exe);
+        c.args([
+            "--js-runtimes", "node",
+            "--extractor-args", "youtube:player-client=web_embedded",
+            "-f", fmt, "-g", "--no-warnings", "--no-playlist", url,
+        ]);
+        crate::util::hide_console_tokio(&mut c);
+        if let Ok(out) = c.output().await {
+            if out.status.success() {
+                let u = String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if !u.is_empty() && !u.contains("rqh=1") {
+                    return Ok(u);
+                }
+            }
+        }
+    }
+    // Varsayılan yol (visionos dahil): bazı adresler rqh=1 içerebilir;
+    // bunlar oynatıcıda 403 verebilir ama son çare olarak denenir.
     let mut c = Command::new(exe);
     c.args(["-f", fmt, "-g", "--no-warnings", "--no-playlist", url]);
     crate::util::hide_console_tokio(&mut c);

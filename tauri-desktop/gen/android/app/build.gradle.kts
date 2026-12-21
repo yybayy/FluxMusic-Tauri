@@ -29,6 +29,10 @@ android {
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
     signingConfigs {
+        // Keep the existing debug identity when the SDK home is read-only.
+        System.getenv("FLUX_DEBUG_STORE")?.let { path ->
+            getByName("debug").storeFile = file(path)
+        }
         create("release") {
             val ks = System.getenv("FLUX_KEYSTORE") ?: "fluxmusic-release.keystore"
             storeFile = file(ks)
@@ -56,7 +60,10 @@ android {
             }
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("release")
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("release").takeIf {
+                it.storeFile?.isFile == true
+            } ?: signingConfigs.getByName("debug")
             proguardFiles(
                 *fileTree(".") {
                   include("**/*.pro")

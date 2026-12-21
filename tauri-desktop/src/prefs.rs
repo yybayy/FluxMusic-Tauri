@@ -13,6 +13,8 @@ impl Prefs {
         let mut defaults = BTreeMap::new();
         defaults.insert("quality", "high");
         defaults.insert("videoQuality", "720");
+        #[cfg(target_os = "android")]
+        defaults.insert("playMusicVideos", "false");
         defaults.insert("theme", "midnight");
         defaults.insert("style", "glass");
         defaults.insert("autoDl", "off");

@@ -6,6 +6,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.graphics.Color
+import android.widget.FrameLayout
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -25,6 +28,12 @@ class MainActivity : TauriActivity() {
   private val insets = intArrayOf(0, 0, 0, 0)
   // Klavye (IME) yüksekliği; arama kutusu klavyenin altında kalmasın.
   private var imeHeight = 0
+  // Uygulama içi video yüzeyi (WebView üstünde, kapak alanına yerleşir).
+  private var videoBox: FrameLayout? = null
+  private var videoView: TextureView? = null
+  private var videoVisible = false
+  private val videoPx = intArrayOf(0, 0, 0, 0)
+  private var videoAspect = 16f / 9f
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -143,6 +152,86 @@ class MainActivity : TauriActivity() {
     // Ekran kapalı/arka planda WebView'i duraklat: müzik serviste devam eder.
     webView?.onPause()
     webView?.pauseTimers()
+  }
+
+  /** Web katmanından gelen video dikdörtgeni (CSS piksel + dpr). */
+  fun setVideoRect(visible: Boolean, x: Int, y: Int, w: Int, h: Int, dpr: Double) {
+    runOnUiThread {
+      videoVisible = visible
+      val s = if (dpr > 0) dpr else resources.displayMetrics.density.toDouble()
+      videoPx[0] = (x * s).toInt()
+      videoPx[1] = (y * s).toInt()
+      videoPx[2] = (w * s).toInt()
+      videoPx[3] = (h * s).toInt()
+      updateVideoLayout()
+    }
+  }
+
+  /** Oynatıcının bildirdiği video en-boy oranı. */
+  fun setVideoAspect(w: Int, h: Int) {
+    if (w <= 0 || h <= 0) return
+    videoAspect = w.toFloat() / h.toFloat()
+    runOnUiThread { updateVideoLayout() }
+  }
+
+  private fun ensureVideoView(): TextureView {
+    videoView?.let { tv ->
+      val box = videoBox
+      if (box != null && box.parent == null) addContentView(box, ViewGroup.LayoutParams(1, 1))
+      return tv
+    }
+    val box = FrameLayout(this)
+    box.setBackgroundColor(Color.BLACK)
+    box.isClickable = false
+    box.isFocusable = false
+    box.visibility = View.GONE
+    val tv = TextureView(this)
+    tv.isClickable = false
+    tv.isFocusable = false
+    box.addView(tv, FrameLayout.LayoutParams(1, 1))
+    addContentView(box, ViewGroup.LayoutParams(1, 1))
+    videoBox = box
+    videoView = tv
+    PlaybackService.attachVideoView(tv)
+    return tv
+  }
+
+  private fun updateVideoLayout() {
+    val rw = videoPx[2]
+    val rh = videoPx[3]
+    if (!videoVisible || rw <= 0 || rh <= 0) {
+      videoBox?.visibility = View.GONE
+      return
+    }
+    val tv = ensureVideoView()
+    val box = videoBox ?: return
+    var vw = rw
+    var vh = rh
+    if (videoAspect > 0f) {
+      val rectAspect = rw.toFloat() / rh.toFloat()
+      if (videoAspect > rectAspect) {
+        vw = rw
+        vh = (rw / videoAspect).toInt()
+      } else {
+        vh = rh
+        vw = (rh * videoAspect).toInt()
+      }
+    }
+    val blp = box.layoutParams
+    blp.width = rw.coerceAtLeast(1)
+    blp.height = rh.coerceAtLeast(1)
+    box.layoutParams = blp
+    box.x = videoPx[0].toFloat()
+    box.y = videoPx[1].toFloat()
+
+    val tlp = tv.layoutParams as FrameLayout.LayoutParams
+    tlp.width = vw.coerceAtLeast(1)
+    tlp.height = vh.coerceAtLeast(1)
+    tv.layoutParams = tlp
+    tv.x = (rw - vw) / 2f
+    tv.y = (rh - vh) / 2f
+    if (box.visibility != View.VISIBLE) box.visibility = View.VISIBLE
+    box.bringToFront()
   }
 
   private fun findWebView(v: View): WebView? {

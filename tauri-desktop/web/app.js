@@ -50,11 +50,82 @@
     const cb = waiting.get(id);
     waiting.delete(id);
     if (!cb) return;
+    if (!DESKTOP && json?.length > 65536) {
+      mobileJSON(json).then(r => {
+        if (r.ok) cb.res(r.data); else cb.rej(new Error(r.error || "hata"));
+      }, cb.rej);
+      return;
+    }
     let r;
     try { r = JSON.parse(json); } catch (e) { cb.rej(e); return; }
     if (r.ok) cb.res(r.data); else cb.rej(new Error(r.error || "hata"));
   };
+  function idleTask(fn) {
+    if (window.requestIdleCallback) requestIdleCallback(fn, {timeout: 500});
+    else setTimeout(fn, 16);
+  }
+  // Large native responses are parsed off the UI thread. Transfer long
+  // arrays in small messages, retaining the original order.
+  function mobileJSON(raw) {
+    if (!raw || raw.length < 65536 || !window.Worker)
+      return Promise.resolve().then(() => JSON.parse(raw));
+    return new Promise((resolve, reject) => {
+      let worker, url;
+      const rows = [];
+      function close() {
+        worker?.terminate();
+        if (url) URL.revokeObjectURL(url);
+      }
+      function fallback() {
+        close();
+        idleTask(() => {
+          try { resolve(JSON.parse(raw)); } catch (err) { reject(err); }
+        });
+      }
+      try {
+        url = URL.createObjectURL(new Blob([`
+          onmessage = ({data}) => {
+            const value = JSON.parse(data);
+            if (Array.isArray(value)) {
+              for (let i = 0; i < value.length; i += 128)
+                postMessage({part: value.slice(i, i + 128)});
+              postMessage({done: true});
+            } else postMessage({value});
+          };`], {type: "text/javascript"}));
+        worker = new Worker(url);
+        worker.onerror = fallback;
+        worker.onmessage = ({data}) => {
+          if (data.part) { rows.push(...data.part); return; }
+          close();
+          resolve(data.done ? rows : data.value);
+        };
+        worker.postMessage(raw);
+      } catch (_) { fallback(); }
+    });
+  }
+
+  const backgroundCalls = [];
+  let busyCalls = 0;
+  function drainBackground() {
+    while (busyCalls < 3 && backgroundCalls.length) {
+      busyCalls++;
+      const {name, args, res, rej} = backgroundCalls.shift();
+      invokeCall(name, args).then(res, rej).finally(() => {
+        busyCalls--;
+        drainBackground();
+      });
+    }
+  }
   function call(name, ...args) {
+    if (!DESKTOP && ["home", "playHistory", "similar", "syncAccount", "listenStats"].includes(name)) {
+      return new Promise((res, rej) => {
+        backgroundCalls.push({name, args, res, rej});
+        idleTask(drainBackground);
+      });
+    }
+    return invokeCall(name, args);
+  }
+  function invokeCall(name, args) {
     return new Promise((res, rej) => {
       const id = ++reqN;
       waiting.set(id, { res, rej });
@@ -89,10 +160,18 @@
    * Kapak: kitaplıktaki şarkılar telefondaki kopyadan (https://fm.art/…, Kotlin
    * yakalıyor; yoksa bir kez indirip saklıyor). Arama sonuçları doğrudan uzaktan.
    */
-  function artHtml(song, remote) {
+  function artHtml(song, remote, px = 120) {
     let src = "";
-    if (song) src = remote ? (song.thumb || "") : ART + encodeURIComponent(song.id) + (song.av ? "?v=" + song.av : "");
+    const fb = (song && song.thumb) ? String(song.thumb) : "";
+    if (song) src = remote ? fb : ART + encodeURIComponent(song.id) + (song.av ? "?v=" + song.av : "");
     if (!src && song && song.id) src = ART + encodeURIComponent(song.id) + (song.av ? "?v=" + song.av : "");
+    if (!DESKTOP) {
+      const sz = (u, px) => String(u || "").replace(/=w\d+-h\d+([^&]*)/, "=w" + px + "-h" + px + "$1").replace(/=s\d+([^&]*)/, "=s" + px + "$1");
+      const srcSized = src ? sz(src, px) : "";
+      const fbSized = fb ? sz(fb, px) : "";
+      const safeFb = fbSized && fbSized !== srcSized ? esc(fbSized) : "";
+      return '<div class="art' + (srcSized ? " is-loading" : "") + '">' + (srcSized ? '<img loading="lazy" decoding="async" data-cover="' + esc(srcSized) + '"' + (safeFb ? ' data-fb="' + safeFb + '"' : "") + ' onload="this.parentNode&&this.parentNode.classList.add(\'has-img\')" onerror="window.__fmImgErr?window.__fmImgErr(this):this.remove()" alt="">' : "") + "</div>";
+    }
     return '<div class="art">' + (src ? '<img loading="lazy" decoding="async" src="' + esc(src) + '" onerror="this.remove()" alt="">' : "") + "</div>";
   }
 
@@ -130,6 +209,12 @@
 
   /** Aksan rengini mini çalara ve tam ekran çalara birlikte yaz (degrade arka plan için). */
   function setAccent(color) {
+    if (!DESKTOP) {
+      if (setAccent.last === color) return;
+      if (playerOpen && !document.hidden && setAccent.last && color)
+        window.fmFadeBackdrop?.($("#player"));
+      setAccent.last = color;
+    }
     const strong = vividAccent(color);
     ["#mini", "#player"].forEach((sel) => {
       const el = $(sel);
@@ -154,13 +239,15 @@
       setAccent(coverAccent);
       return;
     }
-    if (pendingAccentId === song.id) return;
+    if (pendingAccentId === song.id && (DESKTOP ||
+        applyPlayerAccent.pendingImage === $(playerOpen ? "#np-art img" : "#mini-art img"))) return;
     coverAccentId = song.id;
     coverAccent = coverAccentCache.get(song.id) || "";
     if (coverAccent) { setAccent(coverAccent); return; }
-    const img = $("#mini-art img");
+    const img = !DESKTOP && playerOpen ? $("#np-art img") : $("#mini-art img");
     if (!img) return;
     pendingAccentId = song.id;
+    if (!DESKTOP) applyPlayerAccent.pendingImage = img;
     const read = () => {
       if (pendingAccentId === song.id) pendingAccentId = null;
       if (coverAccentId !== song.id || !img.naturalWidth) return;
@@ -187,7 +274,7 @@
         setAccent(color);
       } catch (_) { /* kapak okunamıyorsa sabit tema aksanı kullanılır */ }
     };
-    if (img.complete) read();
+    if (img.complete && (DESKTOP || img.naturalWidth)) read();
     else {
       img.addEventListener("load", read, { once: true });
       img.addEventListener("error", () => { if (pendingAccentId === song.id) pendingAccentId = null; }, { once: true });
@@ -229,7 +316,7 @@
     if (!el) return;
     const img = $("#sheet-hero .art img");
     if (!sh || !(sh.kind === "pl" || sh.kind === "virt" || sh.kind === "yt") || !img) { clearSheetAccent(); return; }
-    const key = img.getAttribute("src") || "";
+    const key = img.getAttribute("src") || (!DESKTOP && img.dataset.cover) || "";
     if (!key) { clearSheetAccent(); return; }
     const set = (color) => {
       if (!color) { clearSheetAccent(); return; }
@@ -245,7 +332,7 @@
       if (color) sheetAccentCache.set(key, color);
       set(color);
     };
-    if (img.complete) read();
+    if (img.complete && (DESKTOP || img.naturalWidth)) read();
     else {
       img.addEventListener("load", read, { once: true });
       img.addEventListener("error", read, { once: true });
@@ -271,7 +358,14 @@
     return ART + encodeURIComponent("pl:" + p.id) + "?v=" + (p.coverV || 0);
   }
   function coverHtml(p) {
-    return '<div class="art"><img loading="lazy" decoding="async" src="' + esc(coverUrl(p)) + '" onerror="this.remove()" alt=""></div>';
+    const src = coverUrl(p);
+    if (!DESKTOP) {
+      const fb = (p && (p.thumb || (p.songs && p.songs[0] && p.songs[0].thumb))) || "";
+      const fbSized = fb ? String(fb).replace(/=w\d+-h\d+([^&]*)/, "=w240-h240$1").replace(/=s\d+([^&]*)/, "=s240$1") : "";
+      const safeFb = fbSized && fbSized !== src ? esc(fbSized) : "";
+      return '<div class="art' + (src ? " is-loading" : "") + '"><img loading="lazy" decoding="async" data-cover="' + esc(src) + '"' + (safeFb ? ' data-fb="' + safeFb + '"' : "") + ' onload="this.parentNode&&this.parentNode.classList.add(\'has-img\')" onerror="window.__fmImgErr?window.__fmImgErr(this):this.remove()" alt=""></div>';
+    }
+    return '<div class="art"><img loading="lazy" decoding="async" src="' + esc(src) + '" onerror="this.remove()" alt=""></div>';
   }
 
   let toastTimer = 0;
@@ -442,7 +536,7 @@
   let videoRectKey = "";
   let videoRectRaf = 0;
   function syncVideoRect() {
-    if (!DESKTOP || MODE !== "yt" || !window.FM || typeof window.FM.videoRect !== "function") return;
+    if (MODE !== "yt" || !window.FM || typeof window.FM.videoRect !== "function") return;
     const el = $(".np-cover");
     const np = $("#np");
     const pl = $("#player");
@@ -468,7 +562,7 @@
     } catch (_) { videoRectKey = ""; }
   }
   function scheduleVideoRect() {
-    if (!DESKTOP || MODE !== "yt") return;
+    if (MODE !== "yt") return;
     if (!videoRectRaf) videoRectRaf = requestAnimationFrame(() => { videoRectRaf = 0; syncVideoRect(); });
     // Açılış/kapanış geçişi bittikten sonra son konumu uygula.
     setTimeout(syncVideoRect, 300);
@@ -491,7 +585,7 @@
   window.addEventListener("resize", scheduleVideoRect);
   const nowPageEl = $("#now-page");
   if (nowPageEl) nowPageEl.addEventListener("scroll", scheduleVideoRect, { passive: true });
-  if (window.ResizeObserver) { const ro = new ResizeObserver(() => layoutChrome()); ro.observe($("#mini")); ro.observe($(".topbar")); }
+  if (window.ResizeObserver) { const ro = new ResizeObserver(() => layoutChrome()); ro.observe($("#mini")); ro.observe($(".topbar")); const cover = $(".np-cover"); if (cover) ro.observe(cover); }
 
   // --- tam ekran: çalar ve ayarlar -------------------------------------------------------
 
@@ -509,6 +603,7 @@
       setNowView("lyrics");
     }
     showOver($("#player"));
+    if (!DESKTOP) renderNow();
     if (HAS_SC) renderScPage();
     renderMini();
     $("#now-page").scrollTop = 0;
@@ -782,7 +877,7 @@
       if (s.album) meta.push(esc(cleanArt(s.album)));
       if (s.dur && !(DESKTOP && MODE === "yt")) meta.push(fmt(s.dur));
     }
-    return '<div class="row' + (off ? " is-nope" : "") + '" data-k="' + k + '" data-sid="' + esc(s.id || "") + '">' +
+    return '<div class="row' + (!DESKTOP && s.id && s.id === S.cur?.id ? " is-cur" : "") + (off ? " is-nope" : "") + '" data-k="' + k + '" data-sid="' + esc(s.id || "") + '">' +
       (o.handle ? '<span class="handle">≡</span>' : "") +
       artHtml(s, o.remote) +
       '<div class="t"><div class="nm">' + esc(s.title) + '</div><div class="ar">' + meta.join(" · ") + "</div></div>" +
@@ -1008,13 +1103,16 @@
     const c = S.cur;
     const np = $("#np");
     np.classList.toggle("is-on", !!S.playing);
-    const npKey = c ? [c.id, c.wide ? 1 : 0, c.thumb || ""].join("|") : null;
+    const npKey = c ? [c.id, c.wide ? 1 : 0, c.thumb || ""].join("|") + (!DESKTOP ? "|" + c.artist : "") : null;
     if (npKey !== npId) {
       npId = npKey;
-      $("#np-art").outerHTML = artHtml(c, false).replace('<div class="art">', '<div class="art" id="np-art">');
-      $("#np-title").textContent = c ? c.title : "sıra boş";
+      const npArt = $("#np-art");
+      if (npArt) npArt.outerHTML = artHtml(c, false, !DESKTOP ? 600 : 120).replace(/<div class="art([^"]*)"/, '<div class="art$1" id="np-art"');
+      const npTitle = $("#np-title");
+      if (npTitle) npTitle.textContent = c ? c.title : "sıra boş";
       const av = artistViews(c);
-      $("#np-artist").textContent = c ? (av.artist || "—") : "";
+      const npArtist = $("#np-artist");
+      if (npArtist) npArtist.textContent = c ? (av.artist || "—") : "";
       const vw = $("#np-views");
       if (vw) {
         vw.hidden = !(c && av.views);
@@ -1026,7 +1124,7 @@
         alb.textContent = c ? (c.album || "") : "";
       }
       $("#np-artist").classList.toggle("is-link", !!(c && !c.local && av.artist));
-      const isWide = !!(c && (c.wide || /maxresdefault|hqdefault|hq720/.test(c.thumb || "")));
+      const isWide = !DESKTOP ? !!c?.wide : !!(c && (c.wide || /maxresdefault|hqdefault|hq720/.test(c.thumb || "")));
       np.classList.toggle("is-wide", isWide);
       const covEl = np.querySelector(".np-cover");
       if (covEl) covEl.classList.toggle("is-wide", isWide);
@@ -1073,14 +1171,14 @@
 
     paintAbMarkers();
     const dur = (S.dur || 0) / 1000, pos = (S.pos || 0) / 1000;
-    if (!seeking) {
+    if (!seeking && (DESKTOP || (playerOpen && !document.hidden))) {
       const v = dur > 0 ? Math.round((pos / dur) * 1000) : 0;
       const sk = $("#np-seek");
       sk.value = v;
       sk.style.setProperty("--p", v / 10 + "%");
       $("#np-pos").textContent = fmt(pos);
     }
-    $("#np-dur").textContent = fmt(dur || (c && c.dur) || 0);
+    if (DESKTOP || (playerOpen && !document.hidden)) $("#np-dur").textContent = fmt(dur || (c && c.dur) || 0);
 
     const rep = $("#c-rep");
     rep.setAttribute("aria-pressed", String(S.repeat > 0));
@@ -1108,6 +1206,7 @@
       lyricTab = next;
       $("#player").classList.toggle("lyrics-open", lyricTab === "lyrics");
       np.classList.toggle("lyric-mode", lyricTab === "lyrics");
+      if (!DESKTOP) $("#np-vtext").hidden = !S.cur?.wide || lyricTab === "lyrics";
       $("#np-lyrics").hidden = lyricTab !== "lyrics";
       $$('[data-now-view]').forEach((b) => b.setAttribute("aria-selected", String(b.dataset.nowView === lyricTab)));
       if (lyricTab === "lyrics" && S.cur && lyricsSongId !== S.cur.id) fetchLyrics(S.cur);
@@ -1246,7 +1345,12 @@
     if (!tabs.length) return;
     if (!["queue", "lyrics", "related", "benzer"].includes(view)) view = "queue";
     sideView = view;
-    const ytDesk = DESKTOP && MODE === "yt";
+    if (!DESKTOP && view === "lyrics") {
+      document.body.classList.remove("sheet-open");
+      setNowView("lyrics");
+      return;
+    }
+    const ytDesk = (DESKTOP && MODE === "yt") || !DESKTOP;
     tabs.forEach((b) => {
       const on = b.dataset.sideView === view;
       b.setAttribute("aria-selected", String(on));
@@ -1347,6 +1451,35 @@
   if (sideSimList) bindSongList(sideSimList, () => sideSim.items, () => ({ kind: "side-sim" }));
   const sideSimRefresh = $("#side-similar-refresh");
   if (sideSimRefresh) sideSimRefresh.addEventListener("click", () => loadSideSimilar(true));
+  if (!DESKTOP) {
+    window.__FM_MOB_PLAYER = {
+      cur: () => S.cur,
+      downloadRevision: () => S.drev,
+      idle: idleTask,
+      like: () => { if (S.cur) toggleLike(S.cur); },
+      addToList: () => { if (S.cur) pickList([S.cur]); else toast("çalan şarkı yok", true); },
+      download: () => {
+        if (!S.cur) return;
+        if (S.cur.dl && !S.cur.local) { FM.deleteDownload(S.cur.id); toast("indirme silindi"); }
+        else if (!S.cur.local) { const n = FM.download(JSON.stringify([S.cur])); toast(n ? "↓ indiriliyor" : "zaten indiriliyor"); }
+      },
+      share: () => {
+        if (!S.cur) return;
+        const id = String(S.cur.id || "");
+        const url = S.cur.url || (id.startsWith("yt:") ? "https://music.youtube.com/watch?v=" + id.slice(3) : "");
+        if (!url) { toast("paylaşılacak bağlantı yok", true); return; }
+        if (navigator.share) {
+          navigator.share({ title: S.cur.title || "FluxMusic", text: (S.cur.artist ? S.cur.artist + " - " : "") + (S.cur.title || ""), url }).catch(() => {});
+        } else if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(() => toast("Bağlantı kopyalandı"), () => toast("Kopyalanamadı", true));
+        }
+      },
+      setSideView: (v) => setSideView(v),
+      setNowView: (v) => setNowView(v),
+      getNowView: () => lyricTab,
+      getSideView: () => sideView,
+    };
+  }
   // q-filter haplari, qs-chips ile ayni islevi yapar (secili duruma gore yenile)
   const qf = $("#q-filter");
   if (qf) qf.addEventListener("click", (e) => {
@@ -1457,7 +1590,7 @@
     });
   }
   function renderLyricsPlayback(estPos) {
-    const sideOpen = DESKTOP && MODE === "yt" && sideView === "lyrics";
+    const sideOpen = (!DESKTOP || MODE === "yt") && sideView === "lyrics";
     if (lyricTab !== "lyrics" && !sideOpen) return;
     if (!lyricsData || !Array.isArray(lyricsData.lines)) return;
     const pos = Number(estPos != null ? estPos : estimatedPos(performance.now()));
@@ -1466,7 +1599,7 @@
       const viewVisible = !view.hidden && view.offsetParent !== null;
       if (!viewVisible) {
         const stale = view.querySelector(".lyrics-lines");
-        if (stale) stale.innerHTML = "";
+        if (DESKTOP && stale) stale.innerHTML = "";
         return;
       }
       const box = view.querySelector(".lyrics-lines");
@@ -1596,7 +1729,7 @@
     let h = "";
     queue.forEach((s, i) => {
       const off = !S.online && !s.dl;
-      const cls = "row" + (i === cur ? " is-cur" : i < cur ? " is-past" : "") + (off ? " is-nope" : "");
+      const cls = "row" + (i === cur ? " is-cur" : DESKTOP && i < cur ? " is-past" : "") + (off ? " is-nope" : "");
       const meta = [];
       if (srcOf(s) && !(DESKTOP && MODE === "yt")) meta.push(srcChip(s));
       if (s.auto) meta.push('<span class="auto-tag">Otomatik</span>');
@@ -1621,7 +1754,7 @@
   // (otomatik oynat) listelenir; satıra tıklayınca sıraya eklenir.
   let qSugg = { key: null, items: [], loading: false };
   function qNeedsSugg() {
-    if (!(DESKTOP && MODE === "yt" && S.online)) return false;
+    if (!(S.online && (!DESKTOP || MODE === "yt"))) return false;
     if (prefs.radio === "false") return false;
     const c = S.cur;
     if (!c || !String(c.id || "").startsWith("yt:")) return false;
@@ -1651,6 +1784,12 @@
   function renderQueueSugg() {
     const el = $("#queue-sugg");
     if (!el) return;
+    if (!DESKTOP) {
+      const signature = [qNeedsSugg(), S.cur?.id, qrev, qSugg.loading].join("|");
+      if (el._sig === signature && el._source === qSugg.items) return;
+      el._sig = signature;
+      el._source = qSugg.items;
+    }
     if (!qNeedsSugg()) { el.hidden = true; el.innerHTML = ""; el._items = []; return; }
     el.hidden = false;
     const c = S.cur;
@@ -1681,6 +1820,17 @@
   /** Sadece çalan şarkı değiştiyse: listeyi baştan çizmeden sınıfları güncelle. */
   function markQueue() {
     if (lastIndex === S.index) return;
+    if (!DESKTOP) {
+      const rows = $("#queue").children;
+      for (const i of [lastIndex, S.index]) {
+        const row = rows[i];
+        if (!row || !row.hasAttribute("data-i")) continue;
+        row.classList.toggle("is-cur", i === S.index);
+        $(".num", row).textContent = i === S.index ? String.fromCharCode(9654) : pad(i + 1);
+      }
+      lastIndex = S.index;
+      return;
+    }
     lastIndex = S.index;
     $$("#queue .row").forEach((r) => {
       const i = Number(r.dataset.i);
@@ -1764,10 +1914,14 @@
     m.hidden = (playerOpen && !wide()) || !c;
     m.classList.toggle("is-open", playerOpen);
     if (m.hidden !== wasHidden || !renderMini.laid) { renderMini.laid = true; layoutChrome(); }
-    if (m.hidden) return;
+    if (m.hidden) { if (!DESKTOP && playerOpen) applyPlayerAccent(c); return; }
     m.dataset.playerSize = prefs.playerSize || "compact";
     m.dataset.pageHidden = String(document.hidden);
     m.classList.toggle("is-playing", !!S.playing);
+    if (!DESKTOP && c.id === miniId && c.artist && $("#mini-artist")?.textContent !== c.artist) {
+      const artist = $("#mini-artist");
+      if (artist) artist.textContent = c.artist;
+    }
     if (c.id !== miniId) {
       miniId = c.id;
       pbSeekDrag = false;
@@ -1775,10 +1929,14 @@
       if (sb) { sb.value = 0; sb.style.setProperty("--p", "0%"); }
       const bbl = $("#pb-bubble");
       if (bbl) bbl.hidden = true;
-      $("#mini-art").outerHTML = artHtml(c, false).replace('<div class="art">', '<div class="art" id="mini-art">');
-      $("#mini-title-text").textContent = c.title;
-      $("#mini-artist").textContent = c.artist || "—";
-      $("#mini-title").classList.remove("is-overflow");
+      const miniArt = $("#mini-art");
+      if (miniArt) miniArt.outerHTML = artHtml(c, false).replace(/<div class="art([^"]*)"/, '<div class="art$1" id="mini-art"');
+      const miniTitle = $("#mini-title-text");
+      if (miniTitle) miniTitle.textContent = c.title;
+      const miniArtist = $("#mini-artist");
+      if (miniArtist) miniArtist.textContent = c.artist || "—";
+      const miniTitleWrap = $("#mini-title");
+      if (miniTitleWrap) miniTitleWrap.classList.remove("is-overflow");
       requestAnimationFrame(() => { if (miniId === c.id) syncMiniOverflow(); });
     }
     applyPlayerAccent(c);
@@ -1786,9 +1944,9 @@
     $("#pb-size").setAttribute("aria-label", "oynatıcı boyutu: " + ({ large: "büyük", compact: "kompakt", thin: "ince" }[m.dataset.playerSize] || "kompakt"));
     const playing = S.want && S.state !== 4;
     const b = $("#mini-play");
-    setIco(b, playing ? "pause" : "play");
-    b.classList.toggle("is-on", !!S.playing);
-    $("#mini-prog").style.width = S.dur ? ((S.pos / S.dur) * 100).toFixed(2) + "%" : "0";
+    if (b) { setIco(b, playing ? "pause" : "play"); b.classList.toggle("is-on", !!S.playing); }
+    const mp = $("#mini-prog");
+    if (mp) mp.style.width = S.dur ? ((S.pos / S.dur) * 100).toFixed(2) + "%" : "0";
     if (DESKTOP) renderBar(c, playing);
   }
   $("#mini").addEventListener("click", (e) => {
@@ -1817,7 +1975,8 @@
     set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* yok */ } },
   };
   // Moda göre ana sayfa önbelleği: {at, acct, data:[{title, strap, rows, items}]}
-  const homes = { yt: J(store.get("fm.home"), null), sc: J(store.get("fm.home.sc"), null) };
+  let initialLibrary = null, initialQueue = null;
+  const homes = !DESKTOP ? {yt: null, sc: null} : { yt: J(store.get("fm.home"), null), sc: J(store.get("fm.home.sc"), null) };
   let homeBusy = false;
   let homeItems = [];
   window.__homeItems = homeItems;
@@ -1879,17 +2038,34 @@
       if (tab === "home" && MODE === m) renderHome();
     }).catch((e) => {
       if (force) toast("ana sayfa alınamadı: " + e.message, true);
+      // Hata durumunda kullanıcıya yeniden deneme seçeneği sun.
+      const el = $("#home");
+      if (el && !(homes[MODE] && homes[MODE].data && homes[MODE].data.length)) {
+        el.innerHTML = '<div class="panel home-empty"><div class="panel-head"><h2>ANA SAYFA YÜKLENEMEDİ</h2></div>' +
+          '<p class="panel-desc">' + esc(e && e.message ? e.message : "bağlantı hatası") + '</p>' +
+          '<div class="row-btns"><button class="btn btn-solid" type="button" id="he-retry">↻ YENİDEN DENE</button></div></div>';
+        const rb = $("#he-retry");
+        if (rb) rb.addEventListener("click", () => { homeBusy = false; loadHome(true); });
+      }
     }).finally(() => {
       homeBusy = false;
       spinner($("#home-spin"), false);
     });
   }
 
-  function itemArt(it) {
+  function itemArt(it, targetPx = 240) {
     let src = "";
+    const fb = (it && it.thumb) ? String(it.thumb) : "";
     if (it.kind === "pl") src = coverUrl(it);
-    else if (it.kind === "list" || it.kind === "album") src = it.thumb || "";
-    else src = it.known ? ART + encodeURIComponent(it.id) + (it.av ? "?v=" + it.av : "") : (it.thumb || "");
+    else if (it.kind === "list" || it.kind === "album") src = fb;
+    else src = it.known ? ART + encodeURIComponent(it.id) + (it.av ? "?v=" + it.av : "") : fb;
+    if (!DESKTOP) {
+      const sz = (u, px) => String(u || "").replace(/=w\d+-h\d+([^&]*)/, "=w" + px + "-h" + px + "$1").replace(/=s\d+([^&]*)/, "=s" + px + "$1");
+      const useSrc = src ? sz(src, targetPx) : (fb ? sz(fb, targetPx) : "");
+      const fbSized = fb ? sz(fb, targetPx) : "";
+      const safeFb = fbSized && fbSized !== useSrc ? esc(fbSized) : "";
+      return '<div class="art' + (useSrc ? " is-loading" : "") + '">' + (useSrc ? '<img loading="lazy" decoding="async" data-cover="' + esc(useSrc) + '"' + (safeFb ? ' data-fb="' + safeFb + '"' : "") + ' onload="this.parentNode&&this.parentNode.classList.add(\'has-img\')" onerror="window.__fmImgErr?window.__fmImgErr(this):this.remove()" alt="">' : "") + "</div>";
+    }
     return '<div class="art">' + (src ? '<img loading="lazy" decoding="async" src="' + esc(src) + '" onerror="this.remove()" alt="">' : "") + "</div>";
   }
 
@@ -1901,6 +2077,7 @@
       const l = byId.get(x.id);
       const bad = /görüntüleme|izlenme|dinlenme|views?|plays?/i.test(l.artist || "");
       const o = Object.assign({}, x, l);
+      if (!DESKTOP && typeof x.musicVideo === "boolean") o.musicVideo = x.musicVideo;
       if (bad && x.artist) {
         o.artist = x.artist;
         o.views = x.views || l.artist;
@@ -1997,7 +2174,7 @@
         const isCur = it.kind === "song" && it.id === cur ? " is-cur" : "";
         if (sec.style === "rows") return songRow(it, h, { remote: !it.known }).replace('data-k="', 'data-h="');
         if (sec.style === "grid") {
-          return '<button type="button" class="tile' + nope + isCur + '" data-h="' + h + '">' + itemArt(it) +
+          return '<button type="button" class="tile' + nope + isCur + '" data-h="' + h + '"' + (!DESKTOP ? ' data-sid="' + esc(it.id || "") + '"' : '') + '>' + itemArt(it, 120) +
             '<span class="lbl">' + esc(it.title) + (it.wide && !(DESKTOP && MODE === "yt") ? ' <span class="vid-tag">▶ VİDEO</span>' : '') + "</span></button>";
         }
         return '<button type="button" class="card' + (it.kind !== "song" ? " is-list" : "") + (it.kind === "artist" ? " is-artist" : "") + (it.wide ? " is-wide" : "") + nope + isCur + '" data-h="' + h + '" data-sid="' + esc(it.id || "") + '">' + itemArt(it) +
@@ -2074,6 +2251,8 @@
   // --- KİTAPLIK ------------------------------------------------------------------------------------
 
   const LIB_MODES = [["lists", "LİSTELER"], ["dl", "İNDİRİLENLER"]];
+  // Telefon: kitaplık görünümleri Listeler → Beğenilenler → Geçmiş → İndirilenler.
+  const MOB_LIB_MODES = [["lists", "LİSTELER"], ["liked", "BEĞENİLENLER"], ["history", "GEÇMİŞ"], ["dl", "İNDİRİLENLER"]];
   const dlOpen = new Set();
   let libMode = "lists";
   let libShown = [];
@@ -2081,11 +2260,39 @@
   const LIB_LIMIT = 400;
   let libLimit = LIB_LIMIT;
 
+  // Mobil: bu oturumdaki beğeni değişiklikleri (YT LM listesi eşitlenene kadar görünümü taze tutar).
+  const mobLikeOv = new Map();
+  /** Mobil BEĞENİLENLER kaynağı: YouTube "Beğendiğim müzikler" (yt:LM) listesi + yerel beğeniler. */
+  function mobLikedSongs() {
+    if (!DESKTOP && MODE === "yt") {
+      const lm = J(FM.playlists(), []).find((p) => p.src === "yt:LM");
+      if (lm) {
+        const p = J(FM.playlist(lm.id), null);
+        if (p && Array.isArray(p.songs) && p.songs.length) {
+          const byId = new Map(lib.map((x) => [x.id, x]));
+          const seen = new Set();
+          const out = [];
+          for (const r of p.songs) {
+            seen.add(r.id);
+            if (mobLikeOv.get(r.id) === false) continue;
+            const k = byId.get(r.id);
+            out.push(k || Object.assign({ liked: true }, r));
+          }
+          for (const s of lib) {
+            if (s.liked && !seen.has(s.id)) out.push(s);
+          }
+          return out;
+        }
+      }
+    }
+    return lib.filter((s) => s.liked);
+  }
+
   function libFiltered() {
     const q = norm($("#lib-q").value.trim());
     let arr = lib;
     if (libMode === "dl") arr = arr.filter((s) => s.dl);
-    else if (libMode === "liked") arr = arr.filter((s) => s.liked);
+    else if (libMode === "liked") arr = mobLikedSongs();
     if (q) arr = arr.filter((s) => norm(s.title + " " + s.artist).includes(q));
     return arr;
   }
@@ -2116,16 +2323,58 @@
     }).join("");
   }
   let libGroups = [];
+  let mobHist = null, mobHistBusy = false;
+  function renderMobHistory(el) {
+    if (mobHist === null) {
+      $("#lib-sec").innerHTML = "<b>↺</b> geçmiş yükleniyor…";
+      el.innerHTML = '<div class="empty-box">geçmiş yükleniyor…</div>';
+      if (!mobHistBusy) {
+        mobHistBusy = true;
+        call("playHistory").then((recs) => {
+          mobHist = Array.isArray(recs) ? recs : [];
+          mobHistBusy = false;
+          if (tab === "lib" && libMode === "history") renderLib();
+        }).catch(() => {
+          mobHist = [];
+          mobHistBusy = false;
+          if (tab === "lib" && libMode === "history") renderLib();
+        });
+      }
+      return;
+    }
+    const q = norm($("#lib-q").value.trim());
+    const recs = mobHist.filter((r) => !q || norm((r.title || "") + " " + (r.artist || "")).includes(q));
+    $("#lib-sec").innerHTML = "<b>↺</b> " + recs.length + " çalınan şarkı";
+    libShown = recs.map((r) => ({ id: r.id, title: r.title, artist: r.artist, kind: "song", known: true }));
+    if (!recs.length) {
+      el.innerHTML = '<div class="empty-box">' + (q ? "eşleşen şarkı yok" : "henüz çalınan şarkı yok") + "</div>";
+      return;
+    }
+    const agoTxt = (at) => {
+      const d = Date.now() - (at || 0), m = Math.floor(d / 60000);
+      if (d < 60000) return "az önce";
+      if (m < 60) return m + " dk önce";
+      if (m < 1440) return Math.floor(m / 60) + " sa önce";
+      const dt = new Date(at);
+      return dt.toLocaleDateString("tr-TR", { day: "numeric", month: "short" });
+    };
+    const part = recs.slice(0, libLimit);
+    el.innerHTML = part.map((r, k) => {
+      const sub = [cleanArt(r.artist || ""), agoTxt(r.at)].filter(Boolean).join(" · ");
+      return songRow(libShown[k], k, { sub: sub || undefined });
+    }).join("");
+  }
 
   function renderLib() {
     const scLibOn = HAS_SC && MODE === "sc";
     $('[data-view="lib"] .page').classList.toggle("is-sclib", scLibOn);
     $("#sclib").hidden = !scLibOn;
     if (scLibOn) { renderScLib(); return; }
-    $("#lib-mode-name").textContent = (LIB_MODES.find((m) => m[0] === libMode) || LIB_MODES[0])[1];
+    const LMODES = DESKTOP ? LIB_MODES : MOB_LIB_MODES;
+    $("#lib-mode-name").textContent = (LMODES.find((m) => m[0] === libMode) || LMODES[0])[1];
     const isLists = libMode === "lists";
     $("#lib-bar").hidden = isLists || (libMode === "dl" && !$("#lib-q").value.trim());
-    $("#lib-q").placeholder = isLists ? "listelerde ara" : "şarkı ara (internetsiz çalışır)";
+    $("#lib-q").placeholder = isLists ? "listelerde ara" : libMode === "history" ? "geçmişte ara" : "şarkı ara (internetsiz çalışır)";
     const el = $("#lib-list");
 
     if (isLists) {
@@ -2158,6 +2407,7 @@
       return;
     }
 
+    if (!DESKTOP && libMode === "history") { renderMobHistory(el); return; }
     if (libMode === "dl" && !$("#lib-q").value.trim()) { renderDlGroups(el); return; }
     libShown = libFiltered();
     const dl = lib.filter((s) => s.dl).length;
@@ -2206,8 +2456,10 @@
 
   // Görünüm düğmesi: dokun → sonraki (LİSTELER → İNDİRİLENLER → BEĞENİLENLER → TÜM ŞARKILAR).
   $("#lib-mode").addEventListener("click", () => {
-    const i = LIB_MODES.findIndex((m) => m[0] === libMode);
-    libMode = LIB_MODES[(i + 1) % LIB_MODES.length][0];
+    const modes = DESKTOP ? LIB_MODES : MOB_LIB_MODES;
+    const i = modes.findIndex((m) => m[0] === libMode);
+    libMode = modes[(i + 1) % modes.length][0];
+    if (!DESKTOP && libMode === "history") mobHist = null;
     libLimit = LIB_LIMIT;
     $("#lib-list").scrollTop = 0;
     replay($("#lib-list"), "a-sw");
@@ -2291,7 +2543,8 @@
   }
   function renderSheet() {
     if (!sh) return;
-    $("#sheet-title").textContent = sh.kind === "artist" ? "SANATÇI" : "LİSTE";
+    $("#sheet-title").textContent = sh.kind === "artist" ? "SANATÇI"
+      : (!DESKTOP ? (sh.kind === "yt" && /^MPRE/.test(String(sh.id || sh.url || "")) ? "ALBÜM" : "ÇALMA LİSTESİ") : "LİSTE");
     $("#sheet").classList.toggle("is-artist", sh.kind === "artist");
     // SoundCloud profili telefonda da; YT raflı sanatçı sayfası sadece masaüstünde.
     const desk = sh.kind === "artist" && !sh.loading;
@@ -2306,16 +2559,20 @@
       hero.innerHTML = '<div class="skel skel-cover"></div><div class="skel-lines"><i class="skel"></i><i class="skel"></i></div>';
     } else {
       const img = sh.kind === "pl" ? coverHtml(sh)
-        : '<div class="art">' + (sh.thumb ? '<img src="' + esc(sh.thumb) + '" onerror="this.remove()" alt="">' : "") + "</div>";
+        : !DESKTOP && sh.thumb ? artHtml(sh, true, 600)
+        : '<div class="art' + (sh.thumb ? " is-loading" : "") + '">' + (sh.thumb ? '<img decoding="async" src="' + esc(sh.thumb) + '" onload="this.parentNode&&this.parentNode.classList.add(\'has-img\')" onerror="window.__fmImgErr?window.__fmImgErr(this):this.remove()" alt="">' : "") + "</div>";
       const sub = sh.kind === "artist"
         ? (sh.monthly || sh.subs || "sanatçı")
         : sh.kind === "pl" ? (sh.yt ? (sh.sc ? "SoundCloud" : "YouTube") : "liste") : sh.kind === "virt" ? "beğenilenler" : "YouTube";
-      const btns = (sh.kind === "pl" ? '<button class="btn btn-ghost" type="button" data-hero="cover">▣ KAPAK</button>' : "") +
-        (sh.kind === "artist" && songs.length ? '<button class="btn btn-solid" type="button" data-hero="play">▶ Çal</button><button class="btn btn-ghost" type="button" data-hero="shuffle">⤮ Karışık</button>' : "") +
-        (sh.kind === "artist" && sh.allId ? '<button class="btn btn-ghost" type="button" data-hero="all">TÜMÜ →</button>' : "");
+      const btns = (!DESKTOP && MODE === "yt")
+        ? (sh.kind === "artist" && songs.length ? '<button class="btn btn-ghost" type="button" data-hero="shuffle" aria-label="Karışık"></button><button class="btn btn-solid" type="button" data-hero="play" aria-label="Oynat"></button>' : "")
+        : ((sh.kind === "pl" ? '<button class="btn btn-ghost" type="button" data-hero="cover">▣ KAPAK</button>' : "") +
+          (sh.kind === "artist" && songs.length ? '<button class="btn btn-solid" type="button" data-hero="play">▶ Çal</button><button class="btn btn-ghost" type="button" data-hero="shuffle">⤮ Karışık</button>' : "") +
+          (sh.kind === "artist" && sh.allId ? '<button class="btn btn-ghost" type="button" data-hero="all">TÜMÜ →</button>' : ""));
       const totSec = songs.reduce((a, x) => a + (Number(x.dur) || 0), 0);
       const totTxt = totSec >= 3600 ? Math.floor(totSec / 3600) + " sa " + Math.round((totSec % 3600) / 60) + " dk" : totSec >= 60 ? Math.round(totSec / 60) + " dk" : totSec > 0 ? totSec + " sn" : "";
-      const metaLine1 = sh.kind === "pl" ? "Oynatma listesi" : sh.kind === "virt" ? "Otomatik oynatma listesi" : sh.kind === "artist" ? esc(sub) : "Oynatma listesi";
+      const isAlbMob = !DESKTOP && sh.kind === "yt" && /^MPRE/.test(String(sh.id || sh.url || ""));
+      const metaLine1 = sh.kind === "pl" ? "Oynatma listesi" : sh.kind === "virt" ? "Otomatik oynatma listesi" : sh.kind === "artist" ? esc(sub) : (isAlbMob ? "Albüm" : "Oynatma listesi");
       const metaLine2 = [esc(sh.views || ""), songs.length + " parça", totTxt].filter(Boolean).join(" • ");
       const heroMeta = '<span class="pl-kind">' + metaLine1 + '</span>' + (metaLine2 ? '<span class="pl-count">' + metaLine2 + "</span>" : "");
       const metaParts = [esc(sub), songs.length + " parça", totTxt].filter(Boolean).join(" • ");
@@ -2729,9 +2986,11 @@
       else items.push({ g: "↓", t: "İndir", fn: () => { const n = FM.download(JSON.stringify([song])); toast(n ? "↓ indiriliyor" : "zaten indiriliyor"); } });
     }
     items.push({ g: song.liked ? "♡" : "♥", t: song.liked ? "Beğeniyi kaldır" : "Beğen", fn: () => {
+      const want = !song.liked;
       FM.remember(JSON.stringify([song]));
-      FM.like(song.id, !song.liked);
-      toast(song.liked ? "beğeni kaldırıldı" : "♥ beğenildi");
+      FM.like(song.id, want);
+      mobLikeOv.set(song.id, want);
+      toast(want ? "♥ beğenildi" : "beğeni kaldırıldı");
     } });
     items.push({ g: "≡", t: "Listeye ekle", fn: () => pickList([song]) });
     if (ctx && ctx.kind === "pl" && ctx.pid) {
@@ -3042,6 +3301,7 @@
   // --- AYAR ------------------------------------------------------------------------------------------
 
   function renderPrefs() {
+    if (!DESKTOP) $('[data-pref="videoQuality"]').closest(".opt").hidden = prefs.playMusicVideos !== "true";
     document.documentElement.dataset.theme = prefs.theme || "midnight";
     document.documentElement.dataset.style = prefs.style || "glass";
     $$("[data-pref]").forEach((seg) => {
@@ -3099,6 +3359,15 @@
       applyVideoQuality(v);
       toast("Video kalitesi: " + (v === "best" ? "En iyi" : v + "p"));
     });
+  }
+  if (!DESKTOP) {
+    const quality = $('[data-pref="videoQuality"]').closest(".opt");
+    const option = document.createElement("div");
+    option.className = "opt mobile-video-option";
+    option.innerHTML = '<div class="txt"><div class="n" id="video-setting-title">Videolu şarkıları video ile oynat</div>' +
+      '<div class="d" id="video-setting-desc">Kapalıyken yalnızca kapak görseli gösterilir ve veri tasarrufu sağlanır.</div></div>' +
+      '<button class="switch" type="button" role="switch" data-pref-switch="playMusicVideos" aria-labelledby="video-setting-title" aria-describedby="video-setting-desc"></button>';
+    quality.before(option);
   }
   $$("[data-pref-switch]").forEach((sw) => sw.addEventListener("click", () => {
     const k = sw.dataset.prefSwitch;
@@ -3620,14 +3889,24 @@
   }
 
   /** Yalnız ilerleme değişti: çubuğu ve süreleri yaz, sayfayı yeniden çizme. */
+  let lastMobileTick = -Infinity;
+  function mobileTime(el, value) {
+    if (el.textContent === value) return;
+    if (el.firstChild && el.firstChild.nodeType === 3) el.firstChild.data = value;
+    else el.textContent = value;
+  }
   function tickProgress() {
+    if (!DESKTOP) {
+      const now = performance.now();
+      if (document.hidden || (!playerOpen && $("#mini").hidden) || now - lastMobileTick < 250) return;
+      lastMobileTick = now;
+    }
     const dur = S.dur || 0, pos = S.pos || 0;
     syncPosAnchor(pos);
     const pct = dur > 0 ? Math.min(100, Math.max(0, (pos / dur) * 100)).toFixed(2) : "0";
     const m = $("#mini");
     if (!m.hidden) {
       if (!DESKTOP) {
-        m.style.setProperty("--player-progress", pct + "%");
         $("#mini-prog").style.width = pct + "%";
       } else if (!pbSeekDrag) {
         paintProgress(estimatedPos(performance.now()));
@@ -3640,18 +3919,30 @@
     if (!DESKTOP && !seeking) {
       const v = dur > 0 ? Math.min(1000, Math.max(0, Math.round((pos / dur) * 1000))) : 0;
       const sk = $("#np-seek");
-      sk.value = v;
-      sk.style.setProperty("--p", v / 10 + "%");
-      $("#np-pos").textContent = fmt(pos / 1000);
+      if (Number(sk.value) !== v) {
+        sk.value = v;
+        sk.style.setProperty("--p", v / 10 + "%");
+      }
+      mobileTime($("#np-pos"), fmt(pos / 1000));
     }
-    if (S.cur && S.cur.sc && typeof scTick === "function") scTick();
+    if (S.cur && S.cur.sc && typeof scTick === "function" && (DESKTOP || scActive())) scTick();
     renderLyricsPlayback();
   }
 
   function poll() {
+    if (!DESKTOP && document.hidden) return;
     const s = J(FM.state(), null);
     if (!s) return;
+    if (!DESKTOP && S.cur?.id !== s.cur?.id) {
+      for (const id of [S.cur?.id, s.cur?.id]) {
+        if (!id) continue;
+        const key = CSS.escape(String(id));
+        $$('[data-sid="' + key + '"], .scs-tr[data-id="' + key + '"]').forEach(el =>
+          el.classList.toggle("is-cur", id === s.cur?.id));
+      }
+    }
     S = s;
+    if (!DESKTOP) window.fmPlaybackStatus?.(s);
     checkSleepTimer();
     // Hız ölçümü: dokunulan şarkı ilk kez çalmaya başladığında gecikmeyi logla.
     if (tapAt && s.cur && s.cur.id === tapId && s.playing && !lastPlaying) {
@@ -3667,8 +3958,9 @@
       s.count, s.index, s.online, s.dlActive, s.repeat, s.dur, s.volume,
       s.qrev, s.lrev, s.arev, s.screv, s.drev, s.ytReady,
     ].join("|");
-    const onlyPos = sig === pollSig;
-    pollSig = sig;
+    const viewSig = !DESKTOP ? sig + "|" + !!s.cur?.wide + "|" + s.cur?.artist : sig;
+    const onlyPos = viewSig === pollSig;
+    pollSig = viewSig;
     if (onlyPos) {
       tickProgress();
       if (settingsOpen && ticks % 4 === 0) pollLogs();
@@ -3679,12 +3971,18 @@
     const libChanged = s.lrev !== lrev;
     if (libChanged) {
       lrev = s.lrev;
-      lib = J(FM.library(), []);
+      lib = !DESKTOP && initialLibrary?.rev === s.lrev ? initialLibrary.songs : J(FM.library(), []);
     }
     if (s.qrev !== qrev || libChanged) {
       qrev = s.qrev;
-      queue = J(FM.queue(), []);
-      renderQueue();
+      const nextQueue = !DESKTOP && initialQueue?.rev === s.qrev && initialQueue.libRev === s.lrev
+        ? initialQueue.items : J(FM.queue(), []);
+      const unchanged = !DESKTOP && !libChanged && nextQueue.length === queue.length &&
+        nextQueue.every((x, i) => x.id === queue[i].id && x.auto === queue[i].auto &&
+          x.dl === queue[i].dl && x.title === queue[i].title && x.artist === queue[i].artist &&
+          x.dur === queue[i].dur && x.thumb === queue[i].thumb && x.av === queue[i].av);
+      queue = nextQueue;
+      if (unchanged) markQueue(); else renderQueue();
       if (prefs.radio === "true" && qs.items.length) renderQs();
     } else {
       markQueue();
@@ -3722,6 +4020,7 @@
     renderConn();
     renderNow();
     renderMini();
+    if (!DESKTOP && playerOpen) window.dispatchEvent(new Event("fm-player-state"));
     syncPosAnchor(S.pos || 0);
     if (DESKTOP) paintProgress(estimatedPos(performance.now()));
     if (DESKTOP && S.playing && S.dur > 0 && !pbSeekDrag) startPbRaf(); else stopPbRaf();
@@ -4363,6 +4662,11 @@
       const want = !likedNow(c);
       call("scLike", c.id, want).then(() => {
         if (scPage.data && scPage.data.id === c.id) { scPage.data.liked = want; scPage.data.likes += want ? 1 : -1; renderScPage(); }
+        const k = lib.find((x) => x.id === c.id);
+        if (k) k.liked = want; else if (want) lib.unshift(Object.assign({}, c, { liked: true }));
+        if (S.cur && S.cur.id === c.id) S.cur.liked = want;
+        renderNow();
+        if (playerOpen) renderMini();
         toast(want ? "♥ SoundCloud'da beğenildi" : "beğeni kaldırıldı");
       }).catch((e) => toast(e.message, true));
       return;
@@ -4371,6 +4675,7 @@
     // yoksa çekirdek beğeniyi sessizce atıyordu.
     const want = !likedNow(c);
     const song = Object.assign({}, c, { liked: want });
+    mobLikeOv.set(c.id, want);
     FM.remember(JSON.stringify([song]));
     FM.like(c.id, want);
     // İyimser güncelleme: kalp ağ beklemeden dolsun/boşalsın.
@@ -4411,7 +4716,9 @@
     $("#sc-tsub").textContent = d ? [d.genre && "#" + d.genre, ago(d.created)].filter(Boolean).map((x) => " · " + x).join("") : "";
     const art = (d && d.thumb) || c.thumb || "";
     const a = $("#sc-art");
-    if (a.dataset.src !== art) { a.dataset.src = art; a.innerHTML = art ? '<img src="' + esc(art) + '" alt="" onerror="this.remove()">' : ""; }
+    if (a.dataset.src !== art) { a.dataset.src = art; a.innerHTML = !DESKTOP && art
+      ? '<img loading="lazy" decoding="async" data-cover="' + esc(art) + '" alt="" onerror="window.__fmImgErr(this)">'
+      : art ? '<img src="' + esc(art) + '" alt="" onerror="this.remove()">' : ""; }
     $("#sc-likes").textContent = d ? fmtK(d.likes) : "—";
     $("#sc-like").classList.toggle("is-on", !!(d && d.liked));
     $("#sc-like").firstChild.textContent = d && d.liked ? "♥ " : "♡ ";
@@ -4457,6 +4764,11 @@
   function drawWave() {
     const cv = $("#sc-canvas");
     if (!cv || $("#sc-hero").hidden) return;
+    if (!DESKTOP && window.fmDrawWave) {
+      window.fmDrawWave(cv, scPage.wave);
+      updateWaveProgress();
+      return;
+    }
     const w = cv.clientWidth, h = cv.clientHeight;
     if (!w || !h) return;
     const dpr = window.devicePixelRatio || 1;
@@ -4485,16 +4797,28 @@
     }
   }
 
+  function updateWaveProgress() {
+    const duration = S.dur || scPage.data?.dur || (S.cur?.dur || 0) * 1000;
+    const clip = $("#sc-wave-fill");
+    if (clip) clip.style.width = (duration ? Math.min(100, 100 * (S.pos || 0) / duration) : 0) + "%";
+  }
   let bubbleAt = -1;
   function scTick() {
-    if (!scActive()) { if (playerOpen) renderScPage(); return; }
+    if (!scActive()) { if (playerOpen && (DESKTOP || $("#player").classList.contains("is-sc"))) renderScPage(); return; }
     if (S.cur.id !== scPage.id) { loadScPage(S.cur.id); return; }
-    $("#sc-pos").textContent = fmt((S.pos || 0) / 1000);
-    $("#sc-dur").textContent = fmt((S.dur || (scPage.data && scPage.data.dur) || 0) / 1000);
+    if (!DESKTOP && (document.hidden || !playerOpen)) return;
+    if (!DESKTOP) mobileTime($("#sc-pos"), fmt((S.pos || 0) / 1000));
+    else $("#sc-pos").textContent = fmt((S.pos || 0) / 1000);
+    const duration = fmt((S.dur || (scPage.data && scPage.data.dur) || 0) / 1000);
+    if (!DESKTOP) mobileTime($("#sc-dur"), duration);
+    else $("#sc-dur").textContent = duration;
     setIco($("#sc-play"), S.want && S.state !== 4 ? "pause" : "play");
     const inp = $("#sc-cin");
-    if (document.activeElement !== inp) inp.placeholder = fmt((S.pos || 0) / 1000) + "'da yorum yap";
-    drawWave();
+    if (document.activeElement !== inp) {
+      const hint = fmt((S.pos || 0) / 1000) + "'da yorum yap";
+      if (DESKTOP || inp.placeholder !== hint) inp.placeholder = hint;
+    }
+    if (!DESKTOP) updateWaveProgress(); else drawWave();
     // Çalan saniyeye denk gelen yorum: dalganın üstünde kısa bir balon.
     const pos = S.pos || 0;
     const hit = (scPage.comments || []).find((c) => c.at >= 0 && c.at <= pos && pos - c.at < 2500);
@@ -4783,7 +5107,7 @@
 
   renderPrefs();
   renderAccount();
-  try { poll(); } catch (e) { if (!e.bağlantıyok) showErr(e.message + " (ilk yükleme)"); }
+  if (DESKTOP) try { poll(); } catch (e) { if (!e.bağlantıyok) showErr(e.message + " (ilk yükleme)"); }
   let pollTimer = 0;
   function schedulePoll() {
     clearTimeout(pollTimer);
@@ -4804,8 +5128,35 @@
     try { poll(); } catch (e) { if (!e.bağlantıyok) showErr(e.message); }
     schedulePoll();
   });
-  schedulePoll();
-  renderHome();
+  if (!DESKTOP) {
+    requestAnimationFrame(() => requestAnimationFrame(() => idleTask(async () => {
+      const mode = MODE;
+      const readHome = async m => {
+        const raw = store.get(m === "sc" ? "fm.home.sc" : "fm.home");
+        if (!raw || homes[m]) return;
+        const cached = await mobileJSON(raw).catch(() => null);
+        if (!homes[m]) homes[m] = cached;
+      };
+      try {
+        await readHome(mode);
+        const first = J(FM.state(), null);
+        if (first && lrev < 0) {
+          const songs = await mobileJSON(FM.library());
+          if (lrev < 0) initialLibrary = {rev: first.lrev, songs};
+          await new Promise(idleTask);
+          const items = await mobileJSON(FM.queue());
+          if (qrev < 0) initialQueue = {rev: first.qrev, libRev: first.lrev, items};
+        }
+      } catch (_) { /* poll retries through the normal bridge */ }
+      try { poll(); } catch (err) { showErr(err.message); }
+      initialQueue = initialLibrary = null;
+      schedulePoll();
+      idleTask(() => readHome(mode === "yt" ? "sc" : "yt"));
+    })));
+  } else {
+    schedulePoll();
+    renderHome();
+  }
   try { if (FM.boot) FM.boot("ready"); } catch (e) { /* yok */ }
 
   // --- tarayıcıda geliştirme için sahte köprü ----------------------------------------------------------
@@ -4991,7 +5342,7 @@
   }
   const histClear = $("#hist-clear");
   if (histClear) histClear.addEventListener("click", () => {
-    call("clearHistory").then(() => { renderListenStats(); toast("geçmiş temizlendi"); })
+    call("clearHistory").then(() => { mobHist = null; renderListenStats(); toast("geçmiş temizlendi"); })
       .catch((e) => toast("temizlenemedi: " + e.message, true));
   });
 

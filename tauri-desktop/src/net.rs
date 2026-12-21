@@ -10,9 +10,11 @@ static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 pub fn client() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(15))
+            .connect_timeout(std::time::Duration::from_secs(10))
             .timeout(std::time::Duration::from_secs(30))
             .user_agent(UA)
+            .pool_max_idle_per_host(8)
+            .tcp_keepalive(std::time::Duration::from_secs(60))
             .build()
             .expect("http client")
     })

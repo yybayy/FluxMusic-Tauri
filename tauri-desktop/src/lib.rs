@@ -6,6 +6,8 @@
 pub mod bridge;
 pub mod browserlogin;
 pub mod ctx;
+#[cfg(not(target_os = "android"))]
+pub mod discord_rpc;
 pub mod desktop;
 pub mod downloads;
 pub mod extract;
@@ -70,7 +72,10 @@ where
 struct LocalServer {
     token: String,
     port: u16,
+    #[cfg(not(target_os = "android"))]
     bridge: Arc<bridge::Bridge>,
+    #[cfg(target_os = "android")]
+    bridge: tokio::sync::watch::Receiver<Option<Arc<bridge::Bridge>>>,
     /// Geliştirme: arayüz klasörü diskte ise oradan; yoksa gömülü kopyadan.
     web: Option<PathBuf>,
     /// Başarısız uzak kapaklar sonsuza kadar birikmesin (LRU-512).
@@ -78,6 +83,17 @@ struct LocalServer {
 }
 
 impl LocalServer {
+    #[cfg(not(target_os = "android"))]
+    fn core(&self) -> Arc<bridge::Bridge> {
+        self.bridge.clone()
+    }
+
+    #[cfg(target_os = "android")]
+    fn core(&self) -> Arc<bridge::Bridge> {
+        // Only reached after the request gate in handle_req.
+        self.bridge.borrow().as_ref().expect("bridge ready").clone()
+    }
+
     fn read_web(&self, rel: &str) -> Option<Vec<u8>> {
         if let Some(dir) = &self.web {
             let f = dir.join(rel);
@@ -107,7 +123,7 @@ impl LocalServer {
 
     /// Kapak yolu (Kotlin Server.artFile): `pl:` ön eki liste kapağıdır.
     async fn resolve_art(&self, id: &str) -> Option<PathBuf> {
-        let lib = &self.bridge.app.library;
+        let lib = &self.core().app.library;
         if let Some(pid) = id.strip_prefix("pl:") {
             let cover = lib.cover_file(pid);
             if cover.is_file() {
@@ -148,7 +164,7 @@ impl LocalServer {
     }
 
     async fn song_art(&self, id: &str) -> Option<PathBuf> {
-        let app = &self.bridge.app;
+        let app = &self.core().app;
         let f = app.library.art_file(id);
         if !f.is_file() && !self.has_no_art(id) {
             if let Some(s) = app.library.get(id) {
@@ -183,6 +199,15 @@ async fn handle_req(State(st): State<Arc<LocalServer>>, req: Request) -> Respons
         return reply(StatusCode::FORBIDDEN, "text/plain", b"host".to_vec());
     }
     let path = parts.uri.path();
+    // Serve the HTML, styles and fonts immediately. The first script makes
+    // synchronous bridge calls, so wait here instead of blocking the WebView.
+    #[cfg(target_os = "android")]
+    if path == "/app.js" || path.starts_with("/fm/") || path.starts_with("/art/") {
+        let mut ready = st.bridge.clone();
+        if ready.wait_for(Option::is_some).await.is_err() {
+            return reply(StatusCode::SERVICE_UNAVAILABLE, "text/plain", Vec::new());
+        }
+    }
     if let Some(name) = path.strip_prefix("/fm/") {
         return fm(&st, &parts.method, &parts.headers, body, name).await;
     }
@@ -223,9 +248,9 @@ async fn fm(
         .unwrap_or_default();
 
     let (ty, text) = if bridge::Bridge::is_async(name) {
-        ("s".to_string(), st.bridge.call_async(name, &args).await)
+        ("s".to_string(), st.core().call_async(name, &args).await)
     } else {
-        match st.bridge.call_sync(name, &args) {
+        match st.core().call_sync(name, &args) {
             Ok(p) => p,
             Err(()) => {
                 return reply(
@@ -339,7 +364,7 @@ pub fn run() {
     app();
 }
 
-fn app() {
+fn init_bridge() -> Arc<bridge::Bridge> {
     // Veriler: Windows %APPDATA%\fluxtube-music, Linux ~/.local/share/fluxtube-music.
     let data_dir = data_dir();
     let app = Arc::new(ctx::App::new(data_dir));
@@ -391,25 +416,74 @@ fn app() {
             if let Err(e) = p.start().await {
                 p.app().log.add("ERR", &e);
             }
+            // Masaüstünde Discord Rich Presence: çalan şarkı profilinde görünsün.
+            #[cfg(not(target_os = "android"))]
+            crate::discord_rpc::spawn(p.clone());
         });
     }
 
-    let bridge = Arc::new(bridge::Bridge::new(
-        app.clone(),
-        player.clone(),
-        version.clone(),
-    ));
+    Arc::new(bridge::Bridge::new(app, player, version))
+}
 
+#[cfg(target_os = "android")]
+fn app() {
+    let (publish, ready) = tokio::sync::watch::channel(None);
+    std::thread::spawn(move || {
+        let core = init_bridge();
+        core.app.log.add("SYS", "Android ready");
+        let _ = publish.send(Some(core));
+    });
+
+    // Reserve the configured origin concurrently with Tauri startup. Only
+    // socket readiness is required before the first navigation.
+    let server_ready = ready.clone();
+    let listener = std::thread::spawn(move || {
+        let (token, port, std_listener) = {
+            let l = StdListener::bind("127.0.0.1:47615").expect("127.0.0.1:47615");
+            l.set_nonblocking(true).ok();
+            ("android-local".to_string(), 47615u16, l)
+        };
+        let state = Arc::new(LocalServer {
+            token,
+            port,
+            bridge: server_ready,
+            web: web_dir(),
+            no_art: Mutex::new(Vec::new()),
+        });
+        spawn(async move {
+            let listener = tokio::net::TcpListener::from_std(std_listener).expect("Android listener");
+            let router = Router::new().fallback(handle_req).with_state(state);
+            if let Err(err) = axum::serve(listener, router).await {
+                eprintln!("Android HTTP: {err}");
+            }
+        });
+    });
+    let builder = tauri::Builder::default();
+    let context = tauri::generate_context!();
+    listener.join().expect("Android HTTP startup");
+    let tauri_app = builder.build(context).expect("tauri");
+    tauri_app.run(move |_, event| {
+        let Some(core) = ready.borrow().clone() else { return };
+        match event {
+            tauri::RunEvent::ExitRequested { .. } => {
+                core.app.downloads.cancel_all();
+                core.player.stop();
+            }
+            tauri::RunEvent::Exit => core.player.stop(),
+            _ => {}
+        }
+    });
+}
+
+#[cfg(not(target_os = "android"))]
+fn app() {
+    let bridge = init_bridge();
+    let app = bridge.app.clone();
+    let player = bridge.player.clone();
+    let version = env!("CARGO_PKG_VERSION");
     // Arayüz sunucusu: portu şimdi ayır (pencere açılmadan önce bilinsin).
     // Port kalıcı tutulur: böylece webview origin'i (127.0.0.1:<port>) değişmez ve
     // localStorage (ana sayfa önbelleği, tema, kitaplık görünümü) her açılışta korunur.
-    // Android: pencere URL'si yapılandırmada sabit olduğu için port/token sabit.
-    #[cfg(target_os = "android")]
-    let (token, port, std_listener) = {
-        let l = StdListener::bind("127.0.0.1:47615").expect("127.0.0.1:47615");
-        l.set_nonblocking(true).ok();
-        ("android-local".to_string(), 47615u16, l)
-    };
     #[cfg(not(target_os = "android"))]
     let (token, port, std_listener) = {
         let token = random_token();
@@ -592,8 +666,6 @@ fn app() {
             #[cfg(not(windows))]
             let _ = &win;
             }
-            #[cfg(target_os = "android")]
-            let _ = (&url, &web_data, &background_generation, &backgrounded);
             Ok(())
         })
         .build(tauri::generate_context!())

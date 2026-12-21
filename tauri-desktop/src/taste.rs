@@ -130,6 +130,17 @@ impl Taste {
             recent.push(song.id.clone());
             truncate_recent(&mut recent);
         }
+        // Dinleme sıklığı sinyali: her başlatmada parça ve sanatçı sayacı artar.
+        {
+            let mut songs = self.songs.lock().unwrap();
+            let e = songs.entry(song.id.clone()).or_default();
+            e.plays += 1;
+        }
+        {
+            let mut artists = self.artists.lock().unwrap();
+            let e = Self::artist_entry(&mut artists, &song.artist);
+            e.plays += 1;
+        }
         self.save();
     }
 
@@ -214,6 +225,45 @@ impl Taste {
         recent.iter().rev().take(n).cloned().collect()
     }
 
+    /// Geçmişteki toplam atlanan/ses oranı (keşif ağırlığını ayarlamak için).
+    pub fn skip_ratio(&self) -> f64 {
+        let songs = self.songs.lock().unwrap();
+        let (mut plays, mut skips) = (0u32, 0u32);
+        for e in songs.values() {
+            plays += e.plays;
+            skips += e.skips;
+        }
+        if plays + skips == 0 {
+            0.0
+        } else {
+            skips as f64 / (plays + skips) as f64
+        }
+    }
+
+    /// Kaç şarkı geçmişi var (soğuk başlangıç tespiti).
+    pub fn history_len(&self) -> usize {
+        self.recent.lock().unwrap().len()
+    }
+
+    /// En baskın sanatçının payı (0..1). Yüksekse çeşitlendirme artırılır.
+    pub fn top_artist_share(&self) -> f64 {
+        let artists = self.artists.lock().unwrap();
+        if artists.is_empty() {
+            return 0.0;
+        }
+        let vals: Vec<f64> = artists
+            .values()
+            .map(|e| (e.score.max(0.0) + 1.0) + e.plays as f64 * 0.1)
+            .collect();
+        let total: f64 = vals.iter().sum();
+        let max = vals.iter().cloned().fold(0.0f64, f64::max);
+        if total <= 0.0 {
+            0.0
+        } else {
+            max / total
+        }
+    }
+
     /// Keşif için en çok sevilen sanatçılar (en yüksek puanlı).
     pub fn top_artists(&self, n: usize) -> Vec<String> {
         let artists = self.artists.lock().unwrap();
@@ -285,8 +335,37 @@ pub fn mix(
     let mut similar = clean(similar);
     let mut discover = clean(discover);
 
-    let n_same = target * 4 / 10;
-    let n_similar = target * 4 / 10;
+    // Dinamik oranlar: sabit 40/40/20 yerine geçmiş, atlanma ve çeşitlilik sinyallerine göre.
+    let history = taste.history_len();
+    let skip_ratio = taste.skip_ratio();
+    let concentration = taste.top_artist_share();
+    let (mut w_same, mut w_sim, mut w_disc) = (0.4f64, 0.4f64, 0.2f64);
+    if history < 10 {
+        // Soğuk başlangıç: keşfi artır.
+        w_disc += 0.2;
+        w_same -= 0.1;
+        w_sim -= 0.1;
+    }
+    if concentration > 0.4 {
+        // Tek sanatçı baskın: çeşitlendirmeyi artır.
+        w_disc += 0.15;
+        w_same -= 0.15;
+    }
+    if skip_ratio > 0.3 {
+        // Çok atlama: keşfi artır, aynı sanatçıyı azalt.
+        w_disc += 0.1;
+        w_same -= 0.05;
+        w_sim -= 0.05;
+    }
+    w_same = w_same.clamp(0.1, 0.6);
+    w_sim = w_sim.clamp(0.1, 0.6);
+    w_disc = w_disc.clamp(0.1, 0.6);
+    let sum = w_same + w_sim + w_disc;
+    w_same /= sum;
+    w_sim /= sum;
+    w_disc /= sum;
+    let n_same = (target as f64 * w_same).round() as usize;
+    let n_similar = (target as f64 * w_sim).round() as usize;
     let n_discover = target.saturating_sub(n_same + n_similar);
 
     let mut out: Vec<Song> = Vec::with_capacity(target);
@@ -377,7 +456,8 @@ mod tests {
         let a = out.iter().filter(|s| s.artist == "A").count();
         let b = out.iter().filter(|s| s.artist == "B").count();
         let c = out.iter().filter(|s| s.artist == "C").count();
-        assert_eq!((a, b, c), (4, 4, 2));
+        // Soğuk başlangıç (geçmiş yok): keşif ağırlığı daha yüksek.
+        assert_eq!((a, b, c), (3, 3, 4));
     }
 
     #[test]

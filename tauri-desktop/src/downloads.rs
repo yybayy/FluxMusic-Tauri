@@ -171,19 +171,11 @@ async fn do_run(app: &Arc<App>, id: &str) -> Result<(), String> {
             Ok(st) => (st.url, "m4a".into(), st.hls),
             Err(_) => {
                 let vid = crate::sc::video_for(app, Some(&s)).await?;
-                (
-                    crate::ytmusic::audio_url(&vid, high).await?,
-                    yt_ext.into(),
-                    false,
-                )
+                yt_dl_stream(&vid, high, yt_ext).await?
             }
         }
     } else {
-        (
-            crate::ytmusic::audio_url(&s.video_id(), high).await?,
-            yt_ext.into(),
-            false,
-        )
+        yt_dl_stream(&s.video_id(), high, yt_ext).await?
     };
     let music_dir = app.library.music_dir.lock().unwrap().clone();
     let dest = music_dir.join(format!("{base}.{suffix}"));
@@ -349,4 +341,30 @@ pub async fn save_art(app: &App, s: &Song) {
         }
     }
     let _ = now_ms();
+}
+
+async fn yt_dl_stream(vid: &str, high: bool, yt_ext: &str) -> Result<(String, String, bool), String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = (high, yt_ext);
+        let vid = vid.to_string();
+        let u = tokio::task::spawn_blocking(move || crate::mobile::resolve_yt(&vid))
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "YouTube akışı çözülemedi".to_string())?;
+        let ext = if u.contains("mime=audio%2Fwebm") || u.contains("mime=audio/webm") {
+            "webm"
+        } else {
+            "m4a"
+        };
+        return Ok((u, ext.into(), false));
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Ok((
+            crate::ytmusic::audio_url(vid, high).await?,
+            yt_ext.into(),
+            false,
+        ))
+    }
 }

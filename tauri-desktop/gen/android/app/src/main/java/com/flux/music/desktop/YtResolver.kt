@@ -36,6 +36,76 @@ object YtResolver {
     @Volatile
     private var npReady = false
 
+    // Adresleri çözen istemcinin User-Agent'ı. googlevideo bazı akışlarda
+    // farklı UA ile 403 verir; oynatıcı bu adresler için aynı UA'yı gönderir.
+    private val uaByUrl = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    @Synchronized private fun tag(u: String, ua: String): String {
+        if (uaByUrl.size >= 8) uaByUrl.keys.firstOrNull()?.let { uaByUrl.remove(it) }
+        uaByUrl[u] = ua
+        return u
+    }
+
+    fun uaFor(url: String): String? = uaByUrl[url]
+
+    /**
+     * Önce önbellekteki resolver UA'sını döner; yoksa (ör. Rust tarafından çözülen
+     * veya süreç yeniden başlamış adreslerde) URL'deki `c=` istemcisinden çıkarır.
+     */
+    fun uaForSmart(url: String): String? {
+        uaByUrl[url]?.let { return it }
+        val c = Regex("[?&]c=([^&]+)").find(url)?.groupValues?.get(1)?.uppercase() ?: return null
+        return when {
+            c.startsWith("VISIONOS") -> VISIONOS_UA
+            c.startsWith("IOS_PRODUCER") -> IOS_PRODUCER_UA
+            c.startsWith("ANDROID") -> UA
+            else -> null
+        }
+    }
+
+    // Çözülen ses adresleri TTL önbelleği (expire - 10 min) ve eş zamanlı çözüm tekilleştirme.
+    private data class CachedUrl(val url: String, val expiresAtMs: Long)
+    private val urlCache = java.util.concurrent.ConcurrentHashMap<String, CachedUrl>()
+    private class Flight(val task: java.util.concurrent.FutureTask<String?>, var users: Int = 0)
+    private val inFlight = mutableMapOf<String, Flight>()
+    private val workers = java.util.concurrent.Executors.newFixedThreadPool(5)
+    private val visible = java.util.concurrent.Executors.newFixedThreadPool(2)
+    private var pending = emptyList<java.util.concurrent.Future<*>>()
+    private val primed = java.util.concurrent.atomic.AtomicBoolean()
+    @Volatile private var newPipeUrls = emptySet<String>()
+
+    @Synchronized fun warmVisible(ids: String, ctx: android.content.Context?) {
+        pending.forEach { it.cancel(true) }
+        pending = ids.split(',').filter { it.matches(Regex("[A-Za-z0-9_-]{11}")) }.distinct().take(6).map { id ->
+            visible.submit {
+                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                audioUrlByVideoId(id, ctx)
+            }
+        }
+    }
+
+    fun sourceOf(url: String): String? = if (url in newPipeUrls) "NEWPIPE"
+        else Regex("[?&]c=([A-Za-z0-9_]+)").find(url)?.groupValues?.get(1)
+
+    @Synchronized private fun remember(id: String, url: String) {
+        val expiry = parseExpireMs(url)
+        if (expiry <= System.currentTimeMillis()) return
+        if (urlCache.size >= 8 && !urlCache.containsKey(id))
+            urlCache.minByOrNull { it.value.expiresAtMs }?.let { invalidate(it.key) }
+        urlCache[id] = CachedUrl(url, expiry)
+    }
+
+    private fun parseExpireMs(url: String): Long {
+        val now = System.currentTimeMillis()
+        val expSec = Regex("[?&]expire=(\\d+)").find(url)?.groupValues?.get(1)?.toLongOrNull()
+        return if (expSec != null) (expSec * 1000L - 600_000L).coerceAtMost(now + 5 * 3600_000L) else 0L
+    }
+
+    fun invalidate(videoId: String) {
+        if (videoId.isBlank()) return
+        urlCache.remove(videoId)?.let { uaByUrl.remove(it.url) }
+    }
+
     // visitorData önbelleği: değer ziyaretçiye bağlıdır, videoya değil.
     // Sayfa indirme/ayrıştırma (~300-600 ms) parça başına tekrarlanmaz.
     @Volatile private var vdCached: String? = null
@@ -50,8 +120,9 @@ object YtResolver {
     private fun vdClear() { vdCached = null }
 
     private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(6, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
@@ -64,44 +135,254 @@ object YtResolver {
         }
     }
 
-    /** videoId'den en yüksek bitrate'li ses adresini alır; olmazsa null. */
+    /** videoId'den en yüksek bitrate'li ses adresini alır; TTL önbellekli ve eş zamanlı tekilleştirilmiş. */
+    fun warmRestored(vid: String, ctx: android.content.Context) {
+        if (primed.compareAndSet(false, true)) workers.execute { runCatching { fetchVisitorData(vid) } }
+        bounded(vid, null, ctx, restored = true)
+    }
+
+    // Match the player's initial GET. A byte-range probe alone can succeed on a rejected stream.
+    private fun rejected(url: String): Boolean {
+        val request = Request.Builder().url(url)
+            .header("User-Agent", uaForSmart(url) ?: PlaybackService.UA)
+            .header("Accept", "*/*").build()
+        val call = client.newCall(request)
+        call.timeout().timeout(900, TimeUnit.MILLISECONDS)
+        return runCatching {
+            call.execute().use {
+                android.util.Log.d("FluxResolve", "FLUX ön kontrol: kod=" + it.code)
+                it.code in setOf(403, 410, 416)
+            }
+        }.getOrDefault(false)
+    }
+
     fun audioUrlByVideoId(videoId: String, ctxForPo: android.content.Context? = null): String? {
-        // 0) VISIONOS + taze visitorData (PO-token'sız, kota yok). PC yolu bu.
-        visionosAudioUrl(videoId)?.let { return it }
-        // 0b) IOS_PRODUCER: çocuk videolarında VISIONOS "kullanılamıyor" der;
-        // bu istemci adresi kota reddi olmadan verir (yt-dlp/NewPipe yolu).
-        iosProducerAudioUrl(videoId)?.let { return it }
-        android.util.Log.w("FluxResolve", "FLUX IOS_PRODUCER başarısız, ANDROID yoluna düşüldü")
-        // Token videoId'ye de bağlı: önceden basılmış token bu videoya geçersiz.
-        // Hedef video için taze token bekle (WebView oynatıcısı basar).
-        // PO basımı arka plan işidir; çözümlemeyi bekletmek arayüzü dondurur.
-        // Basılmış token varsa kullan; yoksa tokensız/NewPipe yoluna geç.
-        if (ctxForPo != null) {
-            try { PoMinter.ensureFor(ctxForPo, videoId) } catch (e: Throwable) {
-                android.util.Log.e("FluxResolve", "FLUX PO başlatma hatası: ${e.message}")
+        val vid = videoId.removePrefix("yt:")
+        val now = System.currentTimeMillis()
+        urlCache[vid]?.let { c ->
+            if (c.expiresAtMs > now) return c.url
+            urlCache.remove(vid)
+        }
+        if (primed.compareAndSet(false, true)) workers.execute { runCatching { fetchVisitorData(vid) } }
+        return bounded(vid, null, ctxForPo)
+    }
+
+    fun resolveAudioAlternate(videoId: String, avoidClient: String?, ctxForPo: android.content.Context? = null): String? {
+        val vid = videoId.removePrefix("yt:")
+        invalidate(vid)
+        return bounded(vid, avoidClient?.uppercase(), ctxForPo)
+    }
+
+    private fun bounded(vid: String, avoid: String?, ctx: android.content.Context?, restored: Boolean = false): String? {
+        val key = vid + ":" + avoid.orEmpty()
+        val background = restored || android.os.Process.getThreadPriority(android.os.Process.myTid()) >=
+            android.os.Process.THREAD_PRIORITY_BACKGROUND
+        val flight = synchronized(inFlight) {
+            inFlight.getOrPut(key) {
+                val task = java.util.concurrent.FutureTask<String?> {
+                    val tid = android.os.Process.myTid()
+                    val priority = android.os.Process.getThreadPriority(tid)
+                    try {
+                        if (background) android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                        val first = resolveAudioChain(vid, avoid, ctx)
+                        if (restored && first != null && rejected(first)) {
+                            resolveAudioChain(vid, sourceOf(first) ?: "NEWPIPE", ctx)
+                                ?: resolveAudioChain(vid, null, ctx)
+                        } else first
+                    } finally {
+                        if (background) runCatching { android.os.Process.setThreadPriority(priority) }
+                    }
+                }
+                workers.execute(task)
+                Flight(task)
+            }.also { it.users++ }
+        }
+        return try {
+            flight.task.get(6, TimeUnit.SECONDS)?.also { remember(vid, it) }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            null
+        } catch (_: Exception) {
+            null
+        } finally {
+            synchronized(inFlight) {
+                flight.users--
+                if (flight.users == 0) {
+                    inFlight.remove(key)
+                    if (!flight.task.isDone) flight.task.cancel(true)
+                }
             }
         }
-        val pair = PoMinter.currentFor(videoId)
-        if (pair != null) {
-            innertubeAudioUrl(videoId, pair.first, pair.second)?.let { return it }
+    }
+
+    private fun resolveAudioChain(videoId: String, avoidClient: String?, ctxForPo: android.content.Context?): String? {
+        val t0 = System.currentTimeMillis()
+        // 0) Önce NEWPIPE: tüm diğer istemciler şu an rqh=1 döndüğü için
+        // gereksiz ~0.6-0.8 sn ön deneme kaybını ortadan kaldırır.
+        if (avoidClient == null || !avoidClient.startsWith("NEWPIPE")) {
+            try {
+                initNp()
+                val info = org.schabi.newpipe.extractor.stream.StreamInfo
+                    .getInfo("https://www.youtube.com/watch?v=$videoId")
+                val npUrl = info.audioStreams
+                    .filter { it.isUrl && it.content.isNotEmpty() }
+                    .maxByOrNull { it.averageBitrate }?.content
+                if (npUrl != null) {
+                    android.util.Log.d("FluxResolve", "FLUX çözüldü: client=NEWPIPE ms=${System.currentTimeMillis() - t0}")
+                    synchronized(this) { newPipeUrls = (newPipeUrls.toList().takeLast(7) + npUrl).toSet() }
+                    return npUrl
+                }
+            } catch (e: Throwable) {
+                android.util.Log.w("FluxResolve", "FLUX NewPipe başarısız, yedek istemcilere geçildi: " + e.javaClass.simpleName)
+            }
+        }
+        if (Thread.interrupted()) return null
+        val skipVision = avoidClient != null && avoidClient.startsWith("VISIONOS")
+        // 1) Yedek: VISIONOS + visitorData.
+        if (!skipVision) {
+            visionosAudioUrl(videoId)?.let {
+                android.util.Log.d("FluxResolve", "FLUX çözüldü: client=VISIONOS ms=${System.currentTimeMillis() - t0}")
+                return it
+            }
+        }
+        // 2) Yedek: IOS_PRODUCER.
+        if (avoidClient == null || !avoidClient.startsWith("IOS_PRODUCER")) {
+            iosProducerAudioUrl(videoId)?.let {
+                android.util.Log.d("FluxResolve", "FLUX çözüldü: client=IOS_PRODUCER ms=${System.currentTimeMillis() - t0}")
+                return it
+            }
+        }
+        android.util.Log.w("FluxResolve", "FLUX IOS_PRODUCER başarısız, ANDROID yoluna düşüldü")
+        if (Thread.currentThread().isInterrupted) return null
+        if (ctxForPo != null) {
+            try { PoMinter.ensureFor(ctxForPo, videoId) } catch (e: Throwable) {
+            }
+        }
+        if (avoidClient?.startsWith("ANDROID") != true) PoMinter.currentFor(videoId)?.let { pair ->
+            innertubeAudioUrl(videoId, pair.first, pair.second)?.let {
+                android.util.Log.d("FluxResolve", "FLUX çözüldü: client=ANDROID ms=${System.currentTimeMillis() - t0}")
+                return it
+            }
             android.util.Log.w("FluxResolve", "FLUX PO'lu çözüm başarısız, tokensıza düşüldü")
         }
-        PoMinter.currentFor(videoId)?.let {
-            innertubeAudioUrl(videoId, it.first, it.second)?.let { return it }
-            android.util.Log.w("FluxResolve", "FLUX PO'lu tekrar başarısız")
+        if (avoidClient == null || !avoidClient.startsWith("ANDROID")) {
+            innertubeAudioUrl(videoId, null, null)?.let {
+                android.util.Log.d("FluxResolve", "FLUX çözüldü: client=ANDROID ms=${System.currentTimeMillis() - t0}")
+                return it
+            }
         }
-        innertubeAudioUrl(videoId, null, null)?.let { return it }
-        return try {
-            initNp()
-            val info = org.schabi.newpipe.extractor.stream.StreamInfo
-                .getInfo("https://www.youtube.com/watch?v=$videoId")
-            info.audioStreams
-                .filter { it.isUrl && it.content.isNotEmpty() }
-                .maxByOrNull { it.averageBitrate }?.content
-        } catch (e: Throwable) {
-            android.util.Log.e("FluxResolve", "FLUX NewPipe yedeği de başarısız: " + e.javaClass.simpleName + ": " + e.message)
-            null
+        return null
+    }
+
+    /**
+     * Medya çözümleme (Android): ses ya da video.
+     * video=true ise seçilen kaliteye (maxHeight) uygun görüntü + ses adreslerini JSON döner:
+     * {"url": video, "audio"?: ses, "video": true}. Bulunamazsa ses akışına düşer.
+     */
+    fun resolveMedia(videoId: String, wantVideo: Boolean, height: Int, ctxForPo: android.content.Context? = null): String? {
+        if (wantVideo) {
+            visionosMedia(videoId, height)?.let { return it.toString() }
+            iosProducerMedia(videoId, height)?.let { return it.toString() }
         }
+        val a = audioUrlByVideoId(videoId, ctxForPo) ?: return null
+        return JSONObject().put("url", a).put("video", false).toString()
+    }
+
+    private fun addPot(u0: String, pot: String?): String {
+        if (pot == null || pot.isEmpty() || u0.contains("pot=")) return u0
+        return u0 + (if (u0.contains("?")) "&" else "?") + "pot=" + java.net.URLEncoder.encode(pot, "UTF-8")
+    }
+
+    /** streamingData içinden en iyi ses akışını seç (varsa PO-token ekle). */
+    private fun pickAudio(sd: JSONObject, pot: String?, ua: String): YtPick? {
+        val arr = JSONArray()
+        sd.optJSONArray("adaptiveFormats")?.let { for (i in 0 until it.length()) it.optJSONObject(i)?.let { f -> arr.put(f) } }
+        sd.optJSONArray("formats")?.let { for (i in 0 until it.length()) it.optJSONObject(i)?.let { f -> arr.put(f) } }
+        var best: YtPick? = null
+        for (i in 0 until arr.length()) {
+            val f = arr.optJSONObject(i) ?: continue
+            val mime = f.optString("mimeType")
+            val u0 = f.optString("url")
+            if (!mime.startsWith("audio/") || u0.isEmpty()) continue
+            val br = f.optInt("bitrate", 0)
+            val len = f.optString("contentLength").toLongOrNull() ?: 0L
+            if (best == null || br > best.bitrate) best = YtPick(0, br, tag(addPot(u0, pot), ua), len)
+        }
+        return best
+    }
+
+    /**
+     * streamingData'dan video + (gerekirse) ses seç. Önce ses+görüntü tek parça
+     * (progressive) akış tercih edilir; istenen kalite yalnız adaptive ise ayrı
+     * görüntü ve ses adresleri döner. Adresler Range ile yoklanır.
+     */
+    private fun mediaFromStreamingData(sd: JSONObject, maxHeight: Int, ua: String, pot: String?): JSONObject? {
+        val hMax = if (maxHeight <= 0) 720 else maxHeight
+        var mux: YtPick? = null
+        val formats = sd.optJSONArray("formats")
+        if (formats != null) for (i in 0 until formats.length()) {
+            val f = formats.optJSONObject(i) ?: continue
+            val mime = f.optString("mimeType")
+            val u0 = f.optString("url")
+            if (u0.isEmpty() || !mime.startsWith("video/")) continue
+            val hasAudio = f.optString("audioQuality").isNotEmpty() || f.has("audioBitrate") || mime.contains("mp4a") || mime.contains("opus")
+            if (!hasAudio) continue
+            val h = f.optInt("height", 0)
+            if (h <= 0 || h > hMax) continue
+            val br = f.optInt("bitrate", 0)
+            if (mux == null || h > mux.height || (h == mux.height && br > mux.bitrate)) {
+                mux = YtPick(h, br, addPot(u0, pot), f.optString("contentLength").toLongOrNull() ?: 0L)
+            }
+        }
+        var vid: YtPick? = null
+        var vidScore = -1
+        var aud: YtPick? = null
+        val adaptive = sd.optJSONArray("adaptiveFormats")
+        if (adaptive != null) for (i in 0 until adaptive.length()) {
+            val f = adaptive.optJSONObject(i) ?: continue
+            val mime = f.optString("mimeType")
+            val u0 = f.optString("url")
+            if (u0.isEmpty()) continue
+            val len = f.optString("contentLength").toLongOrNull() ?: 0L
+            if (mime.startsWith("audio/")) {
+                val br = f.optInt("bitrate", 0)
+                if (aud == null || br > aud.bitrate) aud = YtPick(0, br, addPot(u0, pot), len)
+            } else if (mime.startsWith("video/")) {
+                val h = f.optInt("height", 0)
+                if (h <= 0 || h > hMax) continue
+                val mp4 = if (mime.contains("mp4")) 1 else 0
+                val score = h * 1000 + mp4 * 400 + minOf(f.optInt("bitrate", 0) / 10000, 399)
+                if (score > vidScore) {
+                    vidScore = score
+                    vid = YtPick(h, f.optInt("bitrate", 0), addPot(u0, pot), len)
+                }
+            }
+        }
+        // Muxed akış en az adaptive kalite kadar iyiyse tek akış kullan.
+        val useMux = mux != null && (vid == null || mux.height >= vid.height)
+        if (useMux && probeOk(mux!!.url, ua, mux.len)) {
+            return JSONObject().put("url", tag(mux.url, ua)).put("video", true)
+        }
+        if (vid != null && aud != null && probeOk(vid.url, ua, vid.len) && probeOk(aud.url, ua, aud.len)) {
+            return JSONObject().put("url", tag(vid.url, ua))
+                .put("audio", tag(aud.url, ua)).put("video", true)
+        }
+        if (mux != null && !useMux && probeOk(mux.url, ua, mux.len)) {
+            return JSONObject().put("url", tag(mux.url, ua)).put("video", true)
+        }
+        return null
+    }
+
+    private fun visionosMedia(videoId: String, maxHeight: Int): JSONObject? {
+        visionosData(videoId, false)?.let { sd -> mediaFromStreamingData(sd, maxHeight, VISIONOS_UA, null)?.let { return it } }
+        vdClear()
+        visionosData(videoId, true)?.let { sd -> mediaFromStreamingData(sd, maxHeight, VISIONOS_UA, null)?.let { return it } }
+        return null
+    }
+
+    private fun iosProducerMedia(videoId: String, maxHeight: Int): JSONObject? {
+        val sd = iosProducerData(videoId) ?: return null
+        return mediaFromStreamingData(sd, maxHeight, IOS_PRODUCER_UA, null)
     }
 
     /** Eski giriş: tam URL'den videoId çıkarır. */
@@ -126,7 +407,6 @@ object YtResolver {
             val html = client.newCall(rq).execute().use { it.body?.string() ?: "" }
             Regex("\"visitorData\":\"([^\"]+)\"").find(html)?.groupValues?.get(1)?.also { vdStore(it) }
         } catch (e: Throwable) {
-            android.util.Log.w("FluxResolve", "FLUX visitorData alınamadı: ${e.message}")
             null
         }
     }
@@ -142,13 +422,24 @@ object YtResolver {
      * PO-token gerekmez (PC yt-dlp yolu); adres Range ile yoklanır, 206 değilse reddedilir.
      */
     private fun visionosAudioUrl(videoId: String): String? {
-        visionosAudioUrlOnce(videoId, false)?.let { return it }
-        // Önbellekteki visitorData bayatlamış olabilir: bir kez taze sayfayla dene.
-        vdClear()
-        return visionosAudioUrlOnce(videoId, true)
+        var sd = visionosData(videoId, false)
+        if (sd == null) {
+            // Önbellekteki visitorData bayatlamış olabilir: bir kez taze sayfayla dene.
+            vdClear()
+            sd = visionosData(videoId, true) ?: return null
+        }
+        val best = pickAudio(sd, null, VISIONOS_UA) ?: return null
+        return if (probeOk(best.url, VISIONOS_UA, best.len)) best.url else null
     }
 
     private fun visionosAudioUrlOnce(videoId: String, fresh: Boolean): String? {
+        val sd = visionosData(videoId, fresh) ?: return null
+        val best = pickAudio(sd, null, VISIONOS_UA) ?: return null
+        return if (probeOk(best.url, VISIONOS_UA, best.len)) best.url else null
+    }
+
+    /** VISIONOS player yanıtından streamingData'yı al (ses ve video ortak yol). */
+    private fun visionosData(videoId: String, fresh: Boolean): JSONObject? {
         return try {
             val vd = if (fresh) {
                 // Tazeleme: önce önbelleği atla, sayfadan yeniden al.
@@ -194,32 +485,20 @@ object YtResolver {
             val j = JSONObject(raw)
             val ps = j.optJSONObject("playabilityStatus")
             val status = ps?.optString("status") ?: "?"
-            android.util.Log.d("FluxResolve", "FLUX VISIONOS durumu: $status ${ps?.optString("reason") ?: ""}")
-            val sd = j.optJSONObject("streamingData") ?: return null
-            val arr = JSONArray()
-            sd.optJSONArray("adaptiveFormats")?.let { for (i in 0 until it.length()) it.optJSONObject(i)?.let { f -> arr.put(f) } }
-            sd.optJSONArray("formats")?.let { for (i in 0 until it.length()) it.optJSONObject(i)?.let { f -> arr.put(f) } }
-            var best: Triple<Int, String, Long>? = null
-            for (i in 0 until arr.length()) {
-                val f = arr.optJSONObject(i) ?: continue
-                val mime = f.optString("mimeType")
-                val u = f.optString("url")
-                if (!mime.startsWith("audio") || u.isEmpty()) continue
-                val br = f.optInt("bitrate", 0)
-                val len = f.optString("contentLength").toLongOrNull() ?: 0L
-                if (best == null || br > best!!.first) best = Triple(br, u, len)
-            }
-            val u = best?.second ?: return null
-            // Kota 403'ü erken yakala: adresin başı ve ~1 MB sonrası iniyor mu?
-            if (probeOk(u, VISIONOS_UA, best!!.third)) u else null
+            return j.optJSONObject("streamingData")
         } catch (e: Throwable) {
-            android.util.Log.e("FluxResolve", "FLUX VISIONOS hatası: " + e.javaClass.simpleName + ": " + e.message)
             null
         }
     }
 
     /** Adresin başı ve (uzunsa) ~1 MB sonrası iniyor mu? Kota 403'ünü oynatıcıya gitmeden yakalar. */
     private fun probeOk(url: String, ua: String, contentLength: Long): Boolean {
+        // rqh=1: bu adres kotaya takılmış; yoklama 206 dönse bile oynatıcıda 403 verir
+        // (PO-token yoksa). Başka istemci yolunu denemek için reddet.
+        if (url.contains("rqh=1") && !url.contains("pot=")) {
+            android.util.Log.d("FluxResolve", "FLUX adres rqh=1 (kota), reddedildi")
+            return false
+        }
         fun check(range: String): Int {
             return try {
                 val rq = Request.Builder().url(url)
@@ -246,6 +525,12 @@ object YtResolver {
      * PO-token gerekmez, adresler kota 403 vermeden iner (yt-dlp 2026.12 yolu).
      */
     private fun iosProducerAudioUrl(videoId: String): String? {
+        val sd = iosProducerData(videoId) ?: return null
+        val best = pickAudio(sd, null, IOS_PRODUCER_UA) ?: return null
+        return if (probeOk(best.url, IOS_PRODUCER_UA, best.len)) best.url else null
+    }
+
+    private fun iosProducerData(videoId: String): JSONObject? {
         return try {
             val vd = fetchVisitorData(videoId) ?: return null
             val cli = JSONObject()
@@ -286,25 +571,8 @@ object YtResolver {
             val j = JSONObject(raw)
             val ps = j.optJSONObject("playabilityStatus")
             val status = ps?.optString("status") ?: "?"
-            android.util.Log.d("FluxResolve", "FLUX IOS_PRODUCER durumu: $status ${ps?.optString("reason") ?: ""}")
-            val sd = j.optJSONObject("streamingData") ?: return null
-            val arr = JSONArray()
-            sd.optJSONArray("adaptiveFormats")?.let { for (i in 0 until it.length()) it.optJSONObject(i)?.let { f -> arr.put(f) } }
-            sd.optJSONArray("formats")?.let { for (i in 0 until it.length()) it.optJSONObject(i)?.let { f -> arr.put(f) } }
-            var best: Triple<Int, String, Long>? = null
-            for (i in 0 until arr.length()) {
-                val f = arr.optJSONObject(i) ?: continue
-                val mime = f.optString("mimeType")
-                val u = f.optString("url")
-                if (!mime.startsWith("audio") || u.isEmpty()) continue
-                val br = f.optInt("bitrate", 0)
-                val len = f.optString("contentLength").toLongOrNull() ?: 0L
-                if (best == null || br > best!!.first) best = Triple(br, u, len)
-            }
-            val u = best?.second ?: return null
-            if (probeOk(u, IOS_PRODUCER_UA, best!!.third)) u else null
+            return j.optJSONObject("streamingData")
         } catch (e: Throwable) {
-            android.util.Log.e("FluxResolve", "FLUX IOS_PRODUCER hatası: " + e.javaClass.simpleName + ": " + e.message)
             null
         }
     }
@@ -355,10 +623,8 @@ object YtResolver {
             val req = rb.build()
             val raw = client.newCall(req).execute().use { it.body?.string() ?: "" }
             val j = JSONObject(raw)
-            android.util.Log.d("FluxResolve", "FLUX Innertube(ilk 600): " + raw.take(600))
             val ps = j.optJSONObject("playabilityStatus")
             val status = ps?.optString("status") ?: "?"
-            android.util.Log.d("FluxResolve", "FLUX Innertube durumu: $status ${ps?.optString("reason") ?: ""} streamVar=${j.has("streamingData")} pot=${pot != null}")
             val sd = j.optJSONObject("streamingData") ?: run {
                 android.util.Log.w("FluxResolve", "FLUX Innertube: streamingData yok, anahtarlar=${j.keys().asSequence().toList()}")
                 return null
@@ -381,12 +647,11 @@ object YtResolver {
                 if (best == null || br > best!!.first) best = Triple(br, u, len)
             }
             val u = best?.second
-            android.util.Log.d("FluxResolve", "FLUX Innertube: " + if (u == null) "adres yok" else u.take(60) + " potVar=${u.contains("&pot=")}")
             // Adresin gerçekten indirilebildiğini anında yokla (baş + ~1 MB).
             if (u != null && !probeOk(u, UA, best!!.third)) return null
+            if (u != null) tag(u, UA)
             u
         } catch (e: Throwable) {
-            android.util.Log.e("FluxResolve", "FLUX Innertube hatası: " + e.javaClass.simpleName + ": " + e.message)
             null
         }
     }
@@ -415,10 +680,13 @@ object YtResolver {
     }
 }
 
+private class YtPick(val height: Int, val bitrate: Int, val url: String, val len: Long)
+
 private class NpDownloader : Downloader() {
     private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(6, TimeUnit.SECONDS)
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 

@@ -139,7 +139,36 @@ async fn lrclib(title: &str, artist: &str, duration_ms: i64) -> Option<Value> {
     None
 }
 
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+static LYRICS_CACHE: OnceLock<Mutex<HashMap<String, Value>>> = OnceLock::new();
+fn lyrics_cache() -> &'static Mutex<HashMap<String, Value>> {
+    LYRICS_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 pub async fn fetch(app: &App, id: &str, title: &str, artist: &str, duration_ms: i64) -> Value {
+    if app.prefs.get("lyricsEnabled") != "true" {
+        return empty("Lyrics are disabled");
+    }
+    // Önbellek: aynı şarkı için tekrar istek yapma.
+    {
+        let c = lyrics_cache().lock().unwrap();
+        if let Some(v) = c.get(id) {
+            return v.clone();
+        }
+    }
+    let result = fetch_uncached(app, id, title, artist, duration_ms).await;
+    {
+        let mut c = lyrics_cache().lock().unwrap();
+        if c.len() >= 256 {
+            c.clear();
+        }
+        c.insert(id.to_string(), result.clone());
+    }
+    result
+}
+
+async fn fetch_uncached(app: &App, id: &str, title: &str, artist: &str, duration_ms: i64) -> Value {
     if app.prefs.get("lyricsEnabled") != "true" {
         return empty("Lyrics are disabled");
     }

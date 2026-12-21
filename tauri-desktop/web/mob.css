@@ -19,8 +19,10 @@
   }
   html:not(.desktop) .topbar { background: #0d0b12; }
 
-  /* Ekran dışı bölümleri çizdirme: kaydırma sırasında büyük kazanç. */
-  html:not(.desktop) .hs,
+  /* Android WebView: content-visibility: auto yatay raf kapaklarının yüklenmesini engeller. */
+  html:not(.desktop) .hs {
+    content-visibility: visible !important;
+  }
   html:not(.desktop) .scl-sec,
   html:not(.desktop) #sclib .scl-sec {
     content-visibility: auto;
@@ -141,7 +143,7 @@
   html:not(.desktop)[data-mode="sc"] .scl-card .art,
   html:not(.desktop)[data-mode="sc"] .art {
     border-radius: 10px;
-    box-shadow: 0 8px 20px -12px rgba(0, 0, 0, 0.9);
+    box-shadow: none;
   }
   html:not(.desktop)[data-mode="sc"] .card .nm { font: 600 0.86rem/1.3 var(--sans); color: #fff; }
   html:not(.desktop)[data-mode="sc"] .card .ar { color: var(--text-3); }
@@ -158,7 +160,7 @@
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 14px;
     background: #1b1b20;
-    box-shadow: 0 12px 28px -14px #000;
+    box-shadow: none;
     overflow: hidden;
   }
   html:not(.desktop)[data-mode="sc"] .mini .prog { background: var(--accent); height: 2px; }
@@ -173,7 +175,7 @@
   }
   html:not(.desktop)[data-mode="sc"] #now-page { background: none; }
   html:not(.desktop)[data-mode="sc"] #np { box-shadow: none; }
-  html:not(.desktop)[data-mode="sc"] #np .ctl .big { background: var(--accent); color: #120600; box-shadow: 0 10px 26px -8px var(--accent); transition: transform 120ms ease; }
+  html:not(.desktop)[data-mode="sc"] #np .ctl .big { background: var(--accent); color: #120600; box-shadow: none; transition: transform 120ms ease; }
   html:not(.desktop)[data-mode="sc"] #np .ctl .big:active { transform: scale(0.92); }
   html:not(.desktop)[data-mode="sc"] .sc-play { background: rgba(0, 0, 0, 0.58); border: 1px solid rgba(255, 255, 255, 0.14); }
   html:not(.desktop)[data-mode="sc"] .sc-pill,
@@ -379,7 +381,7 @@
   html:not(.desktop) #sheet.is-artist .sheet-hero { flex-direction: column; align-items: center; text-align: center; gap: 0.85rem; }
   html:not(.desktop) #sheet.is-artist .sheet-hero .art {
     width: min(46vw, 10.5rem); height: min(46vw, 10.5rem);
-    border-radius: 50%; overflow: hidden; box-shadow: 0 16px 34px -20px #000;
+    border-radius: 50%; overflow: hidden; box-shadow: none;
   }
   html:not(.desktop) #sheet.is-artist .sheet-hero .nm { font: 700 1.5rem/1.25 var(--sans); }
   html:not(.desktop) #sheet.is-artist .sheet-hero .ar { color: var(--text-2); }
@@ -492,7 +494,7 @@
   html:not(.desktop) #np .np-cover .art {
     width: 100%; height: auto; aspect-ratio: 1;
     border-radius: 24px; border: 1px solid rgba(255,255,255,.20); overflow: hidden;
-    box-shadow: 0 22px 55px -20px rgba(0,0,0,.75), 0 0 44px -12px color-mix(in srgb, var(--player-accent, #2b4a8a) 55%, transparent);
+    box-shadow: none;
   }
   html:not(.desktop) #np .np-cover::before { display: none; }
   /* Baslik + kalp */
@@ -571,7 +573,7 @@
     background: color-mix(in srgb, var(--player-accent, #3c68a6) 68%, #6ea6f5); color: #fff; border: none;
     /* Renk tonu kapaktan, doygunluk ve parlaklık sabit: koyu/soluk kapakta da okunur. */
     background: oklch(from var(--player-accent, #3c68a6) 0.6 calc(c * 2.2) h);
-    box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--player-accent, #73aff5) 45%, #e6f0ff), 0 0 14px 0 rgba(90,150,235,.20);
+    box-shadow: none;
   }
   html:not(.desktop) #np .ctl .big .ico { width: 2rem; height: 2rem; }
   html:not(.desktop) #np .ctl .big.is-on { background: rgba(70,110,190,.42); }
@@ -591,7 +593,7 @@
     position: relative; z-index: 4;
     color: var(--text-2); font: 500 0.8rem/1.2 var(--sans);
     text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    transition: transform 120ms ease, background-color 140ms ease;
+    transition: transform 120ms ease;
   }
   .mnext:active { transform: scale(0.985); background: rgba(255, 255, 255, 0.11); }
   .mnext b { color: var(--text); font-weight: 600; }
@@ -604,7 +606,7 @@
     padding: 0 0.9rem calc(1.1rem + var(--sab));
     transform: translateY(105%);
     transition: transform 0.26s cubic-bezier(0.22, 0.8, 0.3, 1);
-    box-shadow: 0 -18px 44px -22px rgba(0, 0, 0, 0.95);
+    box-shadow: none;
     /* Kapalıyken ekran dışında: dokunmayı yutmasın (mini çalar/alt menü tıklanabilir kalsın). */
     pointer-events: none;
   }
@@ -810,7 +812,7 @@
     width: min(94vw, 58vh, 34rem) !important; height: auto !important; aspect-ratio: 1 / 1 !important;
     flex: none !important; margin: auto !important; overflow: hidden;
     border-radius: 14px !important; border: none !important; background: #1a1a1f !important;
-    box-shadow: 0 22px 44px -26px rgba(0, 0, 0, 0.95);
+    box-shadow: none;
   }
   html:not(.desktop) #player.is-sc .sc-art img {
     position: absolute; inset: 0; width: 100% !important; height: 100% !important;
@@ -856,12 +858,12 @@
 
   /* İlerleme çubuğu 500 ms'lik yoklamada sıçramasın: yumuşak dolsun. */
   html:not(.desktop) .mini .prog,
-  html:not(.desktop) #pb-seek { transition: width 0.48s linear; }
+  html:not(.desktop) #pb-seek { transition: none; }
 
   /* Dokunma geri bildirimi: yalnız renk (ucuz); zıplama yok. */
   html:not(.desktop) .row,
   html:not(.desktop) .scl-card,
-  html:not(.desktop) .card { transition: background-color 120ms ease; }
+  html:not(.desktop) .card { transition: none; }
 
   /* Kapak resimleri: boyama sınırı, kaydırma sırasında daha az iş. */
   html:not(.desktop) .art { contain: paint; }
@@ -933,7 +935,7 @@
     padding: 0.5rem 0.6rem !important;
     gap: 0.6rem !important;
     overflow: hidden !important;
-    box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.85) !important;
+    box-shadow: none !important;
   }
   html:not(.desktop) .mini .art {
     width: 2.5rem !important; height: 2.5rem !important; flex: none !important;
@@ -1127,7 +1129,7 @@
     font: 600 clamp(1.02rem, 4.5vw, 1.4rem)/1.45 var(--sans);
     color: rgba(255,255,255,.42);
     opacity: 1; transform: none;
-    transition: color 200ms ease, background-color 200ms ease;
+    transition: none;
   }
   html:not(.desktop) #np.lyric-mode .lyric-line::before {
     left: 0.15rem; top: 0.55rem; bottom: 0.55rem;
@@ -1259,3 +1261,2998 @@
   from { opacity: 0; transform: translateX(-30px); }
   to { opacity: 1; transform: none; }
 }
+
+
+/* ==========================================================================
+   Aşama 1: FluxMusic Mobil Tasarım Sistemi (Koyu/Açık Tema, Üst Çubuk,
+   Alt Navigasyon, Mini Player, Ana Sayfa Rafları)
+   ========================================================================== */
+@media (max-width: 899px) {
+  /* ---- Tema Tokenları: Koyu (varsayılan) & Açık ----------------------------- */
+  html:not(.desktop) {
+    --mob-bg: #0b0b0f;
+    --mob-surface-1: #14141a;
+    --mob-surface-2: #1c1c24;
+    --mob-surface-3: #262632;
+    --mob-text: #f5f5f8;
+    --mob-text-2: #b4b4c2;
+    --mob-text-3: #7a7a8c;
+    --mob-border: rgba(255, 255, 255, 0.08);
+    --mob-border-strong: rgba(255, 255, 255, 0.16);
+    --mob-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+
+    --bg-0: var(--mob-bg);
+    --glass: var(--mob-surface-1);
+    --glass-2: var(--mob-surface-2);
+    --panel: var(--mob-surface-1);
+    --panel-2: var(--mob-surface-2);
+    --panel-solid: var(--mob-surface-1);
+    --well: var(--mob-surface-2);
+    --text: var(--mob-text);
+    --text-2: var(--mob-text-2);
+    --text-3: var(--mob-text-3);
+    --line: var(--mob-border);
+    --line-strong: var(--mob-border-strong);
+    --hover: rgba(255, 255, 255, 0.07);
+    --ytm-text: var(--mob-text);
+    --ytm-text-2: var(--mob-text-2);
+    --ytm-chip: var(--mob-surface-2);
+    --ytm-chip-active: var(--accent);
+    --ytm-pill: var(--mob-surface-2);
+  }
+
+  html:not(.desktop)[data-mode="yt"] {
+    --accent: #ff2d46;
+    --accent-dim: #e01b35;
+    --accent-soft: rgba(255, 45, 70, 0.16);
+    --accent-line: rgba(255, 45, 70, 0.45);
+    --red: #ff2d46;
+    --red-soft: rgba(255, 45, 70, 0.16);
+    --red-line: rgba(255, 45, 70, 0.45);
+    --on-accent: #ffffff;
+  }
+
+  html:not(.desktop)[data-mode="sc"] {
+    --accent: #ff5b12;
+    --accent-dim: #e64a00;
+    --accent-soft: rgba(255, 91, 18, 0.16);
+    --accent-line: rgba(255, 91, 18, 0.48);
+    --red: #ff5b12;
+    --red-soft: rgba(255, 91, 18, 0.16);
+    --red-line: rgba(255, 91, 18, 0.48);
+    --on-accent: #120600;
+  }
+
+  html:not(.desktop)[data-theme="light"] {
+    --mob-bg: #f7f7fa;
+    --mob-surface-1: #ffffff;
+    --mob-surface-2: #efeff4;
+    --mob-surface-3: #e3e3ec;
+    --mob-text: #111116;
+    --mob-text-2: #4a4a57;
+    --mob-text-3: #767685;
+    --mob-border: rgba(17, 17, 22, 0.08);
+    --mob-border-strong: rgba(17, 17, 22, 0.16);
+    --mob-shadow: 0 6px 20px rgba(17, 17, 22, 0.10);
+    --hover: rgba(17, 17, 22, 0.06);
+  }
+
+  html:not(.desktop)[data-theme="light"][data-mode="yt"] {
+    --accent: #e11d48;
+    --accent-dim: #be123c;
+    --accent-soft: rgba(225, 29, 72, 0.12);
+    --accent-line: rgba(225, 29, 72, 0.36);
+    --red: #e11d48;
+    --on-accent: #ffffff;
+  }
+
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] {
+    --accent: #ea4c00;
+    --accent-dim: #c93f00;
+    --accent-soft: rgba(234, 76, 0, 0.12);
+    --accent-line: rgba(234, 76, 0, 0.38);
+    --red: #ea4c00;
+    --on-accent: #ffffff;
+  }
+
+  html:not(.desktop) body,
+  html:not(.desktop)[data-mode="yt"] body,
+  html:not(.desktop)[data-mode="sc"] body {
+    background: var(--mob-bg) !important;
+    color: var(--mob-text);
+  }
+
+  /* Ayarlarda açık tema renk örneği */
+  html:not(.desktop) .themes button[data-v="light"] .sw {
+    background: linear-gradient(135deg, #f7f7fa 50%, #e11d48 50%);
+    border: 1px solid rgba(128, 128, 140, 0.35);
+  }
+
+  /* ---- Üst Çubuk (Topbar) ------------------------------------------------ */
+  html:not(.desktop) .topbar,
+  html:not(.desktop)[data-mode="yt"] .topbar,
+  html:not(.desktop)[data-mode="sc"] .topbar {
+    background: var(--mob-bg) !important;
+    border-bottom: 1px solid var(--mob-border);
+    border-radius: 0;
+    padding: max(0.45rem, var(--sat, 0px)) 0.75rem 0.45rem;
+    gap: 0.45rem;
+    min-height: 54px;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  html:not(.desktop) .topbar .brand {
+    position: static !important;
+    left: auto !important;
+    top: auto !important;
+    transform: none !important;
+    pointer-events: auto !important;
+    order: 2;
+    flex: 1 !important;
+    min-width: 0;
+    color: var(--mob-text) !important;
+    font: 700 0.9rem/1 var(--sans) !important;
+    letter-spacing: 0.03em !important;
+    text-align: left !important;
+    padding-left: 0.15rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  html:not(.desktop) .topbar .brand b {
+    color: var(--accent);
+  }
+
+  html:not(.desktop) .modesw {
+    order: 1;
+    background: var(--mob-surface-2);
+    border: 1px solid var(--mob-border);
+    border-radius: 999px;
+    padding: 3px;
+  }
+  html:not(.desktop) .topbar .conn { order: 3; }
+  html:not(.desktop) .topbar .mob-top-search { order: 4; }
+  html:not(.desktop) .topbar .mob-top-theme { order: 5; }
+  html:not(.desktop) .topbar .me { order: 6; }
+  html:not(.desktop) .topbar .gear { order: 7; }
+  html:not(.desktop) .modesw button {
+    min-width: 38px;
+    min-height: 32px;
+    border-radius: 999px;
+    color: var(--mob-text-2);
+  }
+  html:not(.desktop) .modesw button[aria-selected="true"] {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+
+  html:not(.desktop) .mob-top-btn,
+  html:not(.desktop) .topbar .me,
+  html:not(.desktop) .topbar .gear {
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+    min-height: 36px !important;
+    border-radius: 999px;
+    display: grid;
+    place-items: center;
+    background: var(--mob-surface-2) !important;
+    border: 1px solid var(--mob-border) !important;
+    color: var(--mob-text) !important;
+    padding: 0;
+    flex-shrink: 0;
+  }
+  html:not(.desktop) .mob-top-btn:active,
+  html:not(.desktop) .topbar .me:active,
+  html:not(.desktop) .topbar .gear:active {
+    transform: scale(0.92);
+    background: var(--mob-surface-3);
+  }
+
+  /* ---- Alt Navigasyon (Bottom Nav - Material 3 Hap) --------------------- */
+  html:not(.desktop) .bnav,
+  html:not(.desktop)[data-mode="yt"] .bnav,
+  html:not(.desktop)[data-mode="sc"] .bnav {
+    background: var(--mob-surface-1) !important;
+    border: none;
+    border-top: 1px solid var(--mob-border);
+    border-radius: 0;
+    margin: 0;
+    padding: 0.35rem 0.25rem max(0.35rem, var(--sab, 0px));
+    min-height: 60px;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  html:not(.desktop) .bnav > button,
+  html:not(.desktop)[data-mode="yt"] .bnav > button,
+  html:not(.desktop)[data-mode="sc"] .bnav > button {
+    border-top: none !important;
+    color: var(--mob-text-3);
+    font: 500 0.7rem/1.15 var(--sans);
+    gap: 0.22rem;
+    padding: 0.3rem 0.2rem;
+    min-height: 48px;
+    justify-content: center;
+  }
+
+  html:not(.desktop) .bnav > button .g {
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 30px;
+    border-radius: 999px;
+    color: inherit;
+    transition: transform 120ms ease;
+  }
+
+  html:not(.desktop) .bnav > button:active .g {
+    transform: scale(0.92);
+  }
+
+  html:not(.desktop) .bnav > button[aria-selected="true"],
+  html:not(.desktop)[data-mode="yt"] .bnav > button[aria-selected="true"],
+  html:not(.desktop)[data-mode="sc"] .bnav > button[aria-selected="true"] {
+    color: var(--mob-text) !important;
+    font-weight: 700;
+  }
+
+  html:not(.desktop) .bnav > button[aria-selected="true"]::after,
+  html:not(.desktop) .bnav > button[aria-selected="true"]::before {
+    content: none !important;
+    display: none !important;
+  }
+
+  html:not(.desktop) .bnav > button[aria-selected="true"] .g,
+  html:not(.desktop)[data-mode="yt"] .bnav > button[aria-selected="true"] .g,
+  html:not(.desktop)[data-mode="sc"] .bnav > button[aria-selected="true"] .g {
+    background: var(--accent-soft);
+    color: var(--accent) !important;
+  }
+
+  /* ---- Mini Player ------------------------------------------------------- */
+  html:not(.desktop) .mini,
+  html:not(.desktop)[data-mode="yt"] .mini,
+  html:not(.desktop)[data-mode="sc"] .mini {
+    margin: 0 8px 6px;
+    border-radius: 14px;
+    background: var(--mob-surface-2) !important;
+    border: 1px solid var(--mob-border);
+    box-shadow: none;
+    padding: 7px 10px;
+    min-height: 60px;
+    gap: 10px;
+    overflow: hidden;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  html:not(.desktop) .mini .prog,
+  html:not(.desktop)[data-mode="yt"] .mini .prog,
+  html:not(.desktop)[data-mode="sc"] .mini .prog {
+    top: auto;
+    bottom: 0;
+    height: 2.5px;
+    background: var(--accent);
+    opacity: 1;
+    border-radius: 0 2px 2px 0;
+  }
+
+  html:not(.desktop) .mini .art {
+    width: 44px;
+    height: 44px;
+    border-radius: 9px;
+    flex-shrink: 0;
+  }
+
+  html:not(.desktop) .mini .nm {
+    font: 600 0.88rem/1.25 var(--sans);
+    color: var(--mob-text) !important;
+  }
+
+  html:not(.desktop) .mini .ar {
+    font: 400 0.75rem/1.25 var(--sans);
+    color: var(--mob-text-2) !important;
+  }
+
+  html:not(.desktop) .mini button.b {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    border-radius: 999px;
+    border: none;
+    color: var(--mob-text) !important;
+    background: transparent;
+  }
+  html:not(.desktop) .mini button.b:active {
+    background: var(--hover);
+    transform: scale(0.9);
+  }
+  html:not(.desktop) .mini button.b.is-on {
+    color: var(--accent);
+  }
+
+  /* ---- Ana Sayfa Rafları & Çipler --------------------------------------- */
+  html:not(.desktop) .home-page {
+    padding: 0.4rem 0 1.5rem;
+  }
+
+  html:not(.desktop) .chips-row,
+  html:not(.desktop) .ytm-chips {
+    padding: 0.35rem 0.9rem 0.65rem;
+    gap: 0.5rem;
+    scrollbar-width: none;
+  }
+  html:not(.desktop) .chips-row::-webkit-scrollbar,
+  html:not(.desktop) .ytm-chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  html:not(.desktop) .chips-row button,
+  html:not(.desktop) .ytm-chips button {
+    background: var(--mob-surface-2) !important;
+    border: 1px solid var(--mob-border) !important;
+    color: var(--mob-text) !important;
+    border-radius: 999px;
+    min-height: 36px;
+    padding: 0.45rem 0.9rem;
+    font: 600 0.8rem/1 var(--sans);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  html:not(.desktop) .chips-row button[aria-pressed="true"],
+  html:not(.desktop) .ytm-chips button[aria-pressed="true"],
+  html:not(.desktop) .chips-row button:active,
+  html:not(.desktop) .ytm-chips button:active {
+    background: var(--accent) !important;
+    border-color: var(--accent) !important;
+    color: var(--on-accent) !important;
+  }
+
+  html:not(.desktop) .hs {
+    margin-bottom: 1.55rem;
+  }
+
+  html:not(.desktop) .hs-head {
+    padding: 0 0.9rem 0.6rem;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  html:not(.desktop) .hs-head h2 {
+    font: 700 1.22rem/1.2 var(--sans);
+    color: var(--mob-text) !important;
+    letter-spacing: -0.015em;
+  }
+
+  html:not(.desktop) .hs-head .st {
+    font: 700 0.68rem/1.2 var(--sans);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent) !important;
+  }
+
+  html:not(.desktop) .hs-play {
+    background: var(--mob-surface-2) !important;
+    border: 1px solid var(--mob-border) !important;
+    color: var(--mob-text) !important;
+    border-radius: 999px;
+    padding: 0.42rem 0.85rem;
+    min-height: 34px;
+    font: 600 0.76rem/1 var(--sans);
+  }
+  html:not(.desktop) .hs-play:active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent);
+  }
+
+  html:not(.desktop) .hscroll {
+    padding: 0 0.9rem 0.25rem;
+    gap: 0.75rem;
+    scroll-snap-type: x proximity;
+    scrollbar-width: none;
+  }
+  html:not(.desktop) .hscroll::-webkit-scrollbar {
+    display: none;
+  }
+
+  html:not(.desktop) .hs-cards {
+    grid-auto-columns: 8.8rem;
+  }
+  html:not(.desktop) .hs-grid {
+    grid-auto-columns: 7.4rem;
+  }
+
+  html:not(.desktop) .card,
+  html:not(.desktop) .tile {
+    scroll-snap-align: start;
+    transition: transform 120ms ease;
+  }
+  html:not(.desktop) .card:active,
+  html:not(.desktop) .tile:active {
+    transform: scale(0.97);
+  }
+
+  html:not(.desktop) .card .art,
+  html:not(.desktop) .tile .art {
+    border-radius: 12px;
+    background: var(--mob-surface-2);
+  }
+
+  html:not(.desktop) .card .nm,
+  html:not(.desktop) .tile .nm,
+  html:not(.desktop) .row .nm {
+    color: var(--mob-text) !important;
+    font-family: var(--sans);
+    font-weight: 600;
+  }
+
+  html:not(.desktop) .card .ar,
+  html:not(.desktop) .tile .ar,
+  html:not(.desktop) .row .ar {
+    color: var(--mob-text-2) !important;
+    font-family: var(--sans);
+  }
+
+  html:not(.desktop) .hs-rows .row {
+    padding: 0.45rem 0.9rem;
+    border-radius: 10px;
+    min-height: 58px;
+  }
+  html:not(.desktop) .hs-rows .row:active {
+    background: var(--hover);
+  }
+  html:not(.desktop) .hs-rows .row .art {
+    width: 48px;
+    height: 48px;
+    border-radius: 8px;
+  }
+
+  /* ========================================================================
+     Aşama 2: Tam Ekran Çalar, Aksiyon Hapları, 3'lü Alt Sekme, Alt Sayfa
+     ======================================================================== */
+
+  /* Kapak altı meta: tam genişlik başlık (kalp aksiyon haplarına taşındı) */
+  html:not(.desktop) #np .np-meta {
+    margin-top: 0.75rem;
+    padding: 0;
+  }
+  html:not(.desktop) #np .np-title {
+    padding-right: 0 !important;
+    font: 700 1.38rem/1.22 var(--sans);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  html:not(.desktop) #np .np-artist {
+    font: 500 0.94rem/1.3 var(--sans);
+    margin-top: 0.2rem;
+  }
+  html:not(.desktop) #np:not(.lyric-mode) .np-fav {
+    display: none !important;
+  }
+
+  /* Yatay kaydırılabilir aksiyon hapları */
+  html:not(.desktop) .mob-np-acts {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    margin: 0.75rem 0 0.2rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  html:not(.desktop) .mob-np-acts::-webkit-scrollbar {
+    display: none;
+  }
+  html:not(.desktop) .mob-act-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.42rem;
+    flex: none;
+    min-height: 38px;
+    padding: 0.45rem 0.9rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+    font: 600 0.8rem/1 var(--sans);
+    white-space: nowrap;
+    transition: transform 120ms ease;
+  }
+  html:not(.desktop) .mob-act-pill:active {
+    transform: scale(0.95);
+    background: rgba(255, 255, 255, 0.16);
+  }
+  html:not(.desktop) .mob-act-pill .ico {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  html:not(.desktop) .mob-act-pill.is-on {
+    background: var(--accent-soft, rgba(255, 91, 18, 0.22));
+    border-color: var(--accent, #ff5b12);
+    color: #fff;
+  }
+  html:not(.desktop) .mob-act-pill[data-act="like"].is-on {
+    background: rgba(255, 79, 110, 0.22);
+    border-color: rgba(255, 95, 126, 0.65);
+    color: #ff7a96;
+  }
+  html:not(.desktop) #np.lyric-mode .mob-np-acts {
+    display: none !important;
+  }
+
+  /* Kontroller ve alt 3'lü sekme çubuğu */
+  html:not(.desktop) #player:not(.is-sc) #np .ctl {
+    padding-bottom: 0.45rem !important;
+  }
+  html:not(.desktop) .mob-player-tabs {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    width: 100%;
+    margin-top: 0.35rem;
+    padding-top: 0.25rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  html:not(.desktop) .mob-player-tabs button {
+    min-height: 44px;
+    border: none;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.72);
+    font: 700 0.72rem/1 var(--sans);
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    border-radius: 10px;
+    transition: none;
+  }
+  html:not(.desktop) .mob-player-tabs button:active {
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+  }
+  html:not(.desktop) #np.lyric-mode .mob-player-tabs {
+    display: none !important;
+  }
+
+  /* Alt sayfa (.psheet): tema uyumlu yüzey + 3/4 sekme başlığı */
+  html:not(.desktop) .psheet {
+    z-index: 75 !important;
+    background: var(--mob-surface, #14141a) !important;
+    color: var(--mob-text, #fff);
+    max-height: 82vh;
+    padding: 0 0.9rem calc(1.2rem + var(--sab, 0px));
+    border-top: 1px solid var(--mob-border, rgba(255, 255, 255, 0.1));
+  }
+  html:not(.desktop) .pscrim {
+    z-index: 74 !important;
+  }
+  html:not(.desktop) .pgrab {
+    background: var(--mob-surface, #14141a) !important;
+    height: 1.5rem;
+  }
+  html:not(.desktop) .pgrab::before {
+    background: var(--mob-text-2, #6e6e7a);
+    opacity: 0.45;
+  }
+  html:not(.desktop) .psheet .np-side-tabs {
+    position: sticky;
+    top: 1.5rem;
+    z-index: 2;
+    display: flex !important;
+    gap: 0.25rem;
+    background: var(--mob-surface, #14141a);
+    padding: 0.25rem 0 0.55rem;
+    margin-bottom: 0.55rem;
+    border-bottom: 1px solid var(--mob-border, rgba(255, 255, 255, 0.08));
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  html:not(.desktop) .psheet .np-side-tabs::-webkit-scrollbar {
+    display: none;
+  }
+  html:not(.desktop) .psheet .np-side-tabs button {
+    flex: 1 0 auto;
+    min-height: 40px;
+    padding: 0.45rem 0.7rem;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--mob-text-2, #9c9ca8);
+    font: 700 0.72rem/1 var(--sans);
+    letter-spacing: 0.05em;
+    white-space: nowrap;
+  }
+  html:not(.desktop) .psheet .np-side-tabs button[aria-selected="true"] {
+    background: var(--mob-surface-2, rgba(255, 255, 255, 0.12));
+    color: var(--mob-text, #fff);
+  }
+  html:not(.desktop) .psheet #q-save,
+  html:not(.desktop) .psheet #q-clear,
+  html:not(.desktop) .psheet .q-radio {
+    display: flex !important;
+  }
+  html:not(.desktop) .psheet #queue-panel.show-lyrics .panel-head,
+  html:not(.desktop) .psheet #queue-panel.show-lyrics .q-radio,
+  html:not(.desktop) .psheet #queue-panel.show-lyrics #queue,
+  html:not(.desktop) .psheet #queue-panel.show-lyrics #queue-sugg,
+  html:not(.desktop) .psheet #queue-panel.show-related .panel-head,
+  html:not(.desktop) .psheet #queue-panel.show-related .q-radio,
+  html:not(.desktop) .psheet #queue-panel.show-related #queue,
+  html:not(.desktop) .psheet #queue-panel.show-related #queue-sugg,
+  html:not(.desktop) .psheet #queue-panel.show-similar .panel-head,
+  html:not(.desktop) .psheet #queue-panel.show-similar .q-radio,
+  html:not(.desktop) .psheet #queue-panel.show-similar #queue,
+  html:not(.desktop) .psheet #queue-panel.show-similar #queue-sugg {
+    display: none !important;
+  }
+  html:not(.desktop) .psheet .side-lyrics {
+    padding: 0.25rem 0 1rem;
+  }
+  html:not(.desktop) .psheet .side-lyrics .lyrics-lines {
+    max-height: 58vh;
+    overflow-y: auto;
+    padding: 0.5rem 0.2rem 1.2rem;
+    text-align: center;
+  }
+  html:not(.desktop) .psheet .side-lyrics .lyric-line {
+    padding: 0.55rem 0.75rem;
+    border-radius: 12px;
+    font: 600 1.05rem/1.45 var(--sans);
+    color: var(--mob-text-2, rgba(255, 255, 255, 0.5));
+  }
+  html:not(.desktop) .psheet .side-lyrics .lyric-line.is-current {
+    color: var(--mob-text, #fff);
+    background: var(--mob-surface-2, rgba(255, 255, 255, 0.1));
+  }
+  html:not(.desktop) .psheet #queue .row .rm {
+    min-width: 40px;
+    min-height: 40px;
+    display: grid;
+    place-items: center;
+  }
+
+  /* SoundCloud tam ekran çalar: tekrarlayan başlık/oynat butonunu gizle, dalga formunu koru */
+  html:not(.desktop) #player.is-sc .sc-top,
+  html:not(.desktop) #player.is-sc .sc-acts {
+    display: none !important;
+  }
+  html:not(.desktop) #player.is-sc .sc-main {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    padding: 0.65rem;
+    background: linear-gradient(180deg, transparent 45%, rgba(0, 0, 0, 0.72) 100%);
+  }
+  html:not(.desktop) #player.is-sc .sc-hero {
+    border-radius: 18px;
+    overflow: hidden;
+    margin-top: 0.35rem !important;
+  }
+  html:not(.desktop) #player.is-sc #np .np-cover {
+    display: none !important;
+  }
+  html:not(.desktop) #player.is-sc #np .np-meta {
+    display: block !important;
+  }
+
+  /* Açık tema (#player + kontroller) */
+  html:not(.desktop)[data-theme="light"] #player:not(.is-sc) {
+    background:
+      radial-gradient(55% 36% at 50% 24%, color-mix(in srgb, var(--player-accent, #2563eb) 22%, transparent) 0%, transparent 100%),
+      #f7f7fa !important;
+  }
+  html:not(.desktop)[data-theme="light"] #player:not(.is-sc) .over-head h3,
+  html:not(.desktop)[data-theme="light"] #player:not(.is-sc) #np .np-title,
+  html:not(.desktop)[data-theme="light"] #player:not(.is-sc) #np .np-times .dot:first-child,
+  html:not(.desktop)[data-theme="light"] #player:not(.is-sc) #np .ctl button {
+    color: #111118 !important;
+  }
+  html:not(.desktop)[data-theme="light"] #player:not(.is-sc) #np .np-artist,
+  html:not(.desktop)[data-theme="light"] #player:not(.is-sc) #np .np-times,
+  html:not(.desktop)[data-theme="light"] #player:not(.is-sc) .mob-player-tabs button {
+    color: #525260 !important;
+  }
+  html:not(.desktop)[data-theme="light"] #player:not(.is-sc) .over-head button,
+  html:not(.desktop)[data-theme="light"] #player:not(.is-sc) .mob-act-pill {
+    background: rgba(17, 17, 24, 0.06) !important;
+    border-color: rgba(17, 17, 24, 0.1) !important;
+    color: #111118 !important;
+  }
+  html:not(.desktop)[data-theme="light"] #player:not(.is-sc) .mob-act-pill[data-act="like"].is-on {
+    background: rgba(225, 29, 72, 0.12) !important;
+    border-color: rgba(225, 29, 72, 0.4) !important;
+    color: #e11d48 !important;
+  }
+  html:not(.desktop)[data-theme="light"] #player:not(.is-sc) .mob-player-tabs {
+    border-top-color: rgba(17, 17, 24, 0.08);
+  }
+  html:not(.desktop)[data-theme="light"] #player:not(.is-sc) #np .np-seek input[type="range"]::-webkit-slider-runnable-track {
+    background: linear-gradient(var(--accent), var(--accent)) 0 / var(--p, 0%) 100% no-repeat, rgba(17, 17, 24, 0.14);
+  }
+  html:not(.desktop)[data-theme="light"] #player:not(.is-sc) #np .np-seek input[type="range"]::-webkit-slider-thumb {
+    background: #111118;
+  }
+  html:not(.desktop)[data-theme="light"] #player:not(.is-sc) #np .ctl .big {
+    background: var(--accent) !important;
+    color: #fff !important;
+    box-shadow: none;
+  }
+}
+
+/* ==========================================================================
+   Aşama 3: mobil keşif/kitaplık okunabilirlik + çalar alt sayfası düzeltmeleri.
+   Yalnız html:not(.desktop) + max-width: masaüstü etkilenmez.
+   ========================================================================== */
+@media (max-width: 899px) {
+  /* Açık temada eski --mob-surface/--mob-line sabitlerini de yeni yüzeylere bağla
+     (çalar alt sayfası, tutamak, üst çubuk ve mini çalar bu değişkenleri kullanır). */
+  html:not(.desktop)[data-theme="light"] {
+    --mob-surface: var(--mob-surface-1);
+    --mob-line: var(--mob-border);
+  }
+
+  /* --- açık tema: YouTube filtre çipleri + kitaplık başlığı --------------- */
+  html:not(.desktop)[data-theme="light"][data-mode="yt"] #s-filter button,
+  html:not(.desktop)[data-theme="light"][data-mode="yt"] #s-form input {
+    color: var(--mob-text) !important;
+  }
+  html:not(.desktop)[data-theme="light"][data-mode="yt"] #s-filter button {
+    background: var(--mob-surface-2) !important;
+  }
+  html:not(.desktop)[data-theme="light"][data-mode="yt"] #s-filter button[aria-pressed="true"] {
+    background: var(--accent) !important;
+    color: var(--on-accent) !important;
+  }
+  html:not(.desktop)[data-theme="light"][data-mode="yt"] .lib-mode,
+  html:not(.desktop)[data-theme="light"][data-mode="yt"] .lib-mode i {
+    color: var(--mob-text) !important;
+  }
+  html:not(.desktop)[data-theme="light"] .lib-top .ib {
+    background: var(--mob-surface-2) !important;
+    color: var(--mob-text) !important;
+  }
+  html:not(.desktop)[data-theme="light"] #lib-search.search {
+    background: var(--mob-surface-2) !important;
+    border-color: var(--mob-border) !important;
+  }
+  html:not(.desktop)[data-theme="light"] #lib-search input { color: var(--mob-text) !important; }
+
+  /* --- açık tema: SoundCloud ekranlarındaki sabit beyaz metin ------------ */
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .brand,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .hs-head h2,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .card .nm,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .row .nm,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .mini .nm,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .lib-mode,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .scs-who .nm,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .scs-user .nm,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .feed-by b,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .scl-head h3,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .sc-chead b,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .sc-ctext,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .sc-stats b {
+    color: var(--mob-text) !important;
+  }
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .search input {
+    color: var(--mob-text) !important;
+  }
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .search,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .chips-row button,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] #s-filter button,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .ib,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .sclib-tabs button,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .sca-tabs button {
+    background: var(--mob-surface-2) !important;
+    color: var(--mob-text) !important;
+  }
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .chips-row button:active,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] #s-filter button[aria-pressed="true"],
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .sclib-tabs button[aria-selected="true"],
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .sca-tabs button[aria-selected="true"] {
+    background: var(--accent) !important;
+    color: var(--on-accent) !important;
+  }
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .topbar .modesw,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .mini {
+    background: var(--mob-surface-1) !important;
+    border-color: var(--mob-border) !important;
+  }
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .bnav {
+    background: var(--mob-surface-1) !important;
+    border-top-color: var(--mob-border) !important;
+  }
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .bnav > button { color: var(--mob-text-3) !important; }
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .bnav > button[aria-selected="true"] { color: var(--mob-text) !important; }
+  /* SC kitaplık kartları (dikey/yatay raf): başlık ve alt bilgi okunur olsun */
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .scl-card .nm,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .scl-all,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .sclib-tabs .muted,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .scl-head .muted {
+    color: var(--mob-text) !important;
+  }
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .scl-card .ar,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .scl-fol,
+  html:not(.desktop)[data-theme="light"][data-mode="sc"] .scl-heart {
+    color: var(--mob-text-2) !important;
+  }
+
+  /* --- açık tema: çalar üst segmenti ------------------------------------- */
+  html:not(.desktop)[data-theme="light"] #player:not(.is-sc) #np .np-tabs {
+    border-color: rgba(17, 17, 24, 0.12) !important;
+    background: rgba(17, 17, 24, 0.05) !important;
+  }
+  html:not(.desktop)[data-theme="light"] #player:not(.is-sc) #np .np-tabs button {
+    color: #525260 !important;
+  }
+  html:not(.desktop)[data-theme="light"] #player:not(.is-sc) #np .np-tabs button[aria-selected="true"] {
+    background: rgba(17, 17, 24, 0.10) !important;
+    color: #111118 !important;
+  }
+
+  /* --- çalar: video kalite satırı (kapağın üstünde, video akışında görünür) -- */
+  html:not(.desktop) #player:not(.is-sc) #np .np-vtext {
+    display: flex !important;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    padding: 0 0.1rem;
+    margin: 0;
+    flex: none;
+  }
+  html:not(.desktop) #player:not(.is-sc) #np .np-vtext[hidden] { display: none !important; }
+  html:not(.desktop) #player:not(.is-sc) #np .np-vplay {
+    width: 2.1rem; height: 2.1rem; flex: none;
+    display: grid; place-items: center;
+    border: 1px solid var(--mob-border);
+    border-radius: 999px;
+    background: var(--mob-surface-2);
+    color: var(--mob-text);
+  }
+  html:not(.desktop) #player:not(.is-sc) #np .np-vplay .ico { width: 1rem; height: 1rem; }
+  html:not(.desktop) #player:not(.is-sc) #np .np-vq {
+    height: 2rem; padding: 0 0.65rem;
+    border: 1px solid var(--mob-border);
+    border-radius: 999px;
+    background: var(--mob-surface-2);
+    color: var(--mob-text);
+    font: 600 0.74rem/1 var(--sans);
+  }
+  /* Video parçalarında kapak alanı 16:9 olur (oynatıcı yüzeyi buraya oturur). */
+  html:not(.desktop) #player:not(.is-sc) #np.is-wide .np-cover {
+    width: min(92vw, 420px, calc((100dvh - 22rem) * 16 / 9)) !important;
+    aspect-ratio: 16 / 9 !important;
+    border-radius: 12px;
+    overflow: hidden;
+    background: #000;
+  }
+  html:not(.desktop) #player:not(.is-sc) #np.is-wide .np-cover .art { aspect-ratio: 16 / 9; }
+
+  /* --- çalar alt sayfası: 3 sekme + tekrarlayan öneri paneli gizli -------- */
+  html:not(.desktop) .psheet .np-side-tabs button[data-side-view="benzer"] {
+    display: none !important;
+  }
+  html:not(.desktop) .psheet .np-side-tabs button[data-side-view="queue"] { order: 1; }
+  html:not(.desktop) .psheet .np-side-tabs button[data-side-view="lyrics"] { order: 2; }
+  html:not(.desktop) .psheet .np-side-tabs button[data-side-view="related"] { order: 3; }
+  html:not(.desktop) .psheet .np-side-tabs {
+    display: grid !important;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0.25rem;
+  }
+  html:not(.desktop) .psheet #qs-panel { display: none !important; }
+
+  /* --- liste/albüm/sanatçı başlığı: meta satırları üst üste binmesin ------ */
+  html:not(.desktop) .sheet-hero .ar {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.12rem;
+  }
+  html:not(.desktop) .sheet-hero .pl-kind { color: var(--mob-text-2); font-weight: 500; }
+  html:not(.desktop) .sheet-hero .pl-count { color: var(--mob-text-3); }
+  html:not(.desktop) #sheet.is-artist .sheet-hero .pl-mob-line { display: none !important; }
+  html:not(.desktop) #sheet .sheet-hero .pl-owner-line { display: none !important; }
+  /* SIRADAKİ: otomatik oynat başlığı zaten anahtarda yazıyor; liste başlığını gizle */
+  html:not(.desktop) #queue-sugg .qs-head { display: none !important; }
+
+  /* --- açık tema: Ayarlar ekranı (hesap, istatistik, geçmiş) -------------- */
+  html:not(.desktop)[data-theme="light"] #settings {
+    background: var(--mob-bg) !important;
+    color: var(--mob-text) !important;
+  }
+  html:not(.desktop)[data-theme="light"] #settings .over-head {
+    background: var(--mob-bg) !important;
+    border-bottom-color: var(--mob-border) !important;
+  }
+  html:not(.desktop)[data-theme="light"] #settings .over-head h3,
+  html:not(.desktop)[data-theme="light"] #settings .over-head .btn,
+  html:not(.desktop)[data-theme="light"] #settings .ver { color: var(--mob-text) !important; }
+  html:not(.desktop)[data-theme="light"] #settings .set-menu {
+    background: var(--mob-surface-1) !important;
+    border-color: var(--mob-border) !important;
+  }
+  html:not(.desktop)[data-theme="light"] #settings .set-menu button { border-color: var(--mob-border) !important; }
+  html:not(.desktop)[data-theme="light"] #settings .set-menu .g { color: var(--accent) !important; }
+  html:not(.desktop)[data-theme="light"] #settings .set-menu b { color: var(--mob-text) !important; }
+  html:not(.desktop)[data-theme="light"] #settings .set-menu small,
+  html:not(.desktop)[data-theme="light"] #settings .set-menu i { color: var(--mob-text-3) !important; }
+  html:not(.desktop)[data-theme="light"] #settings .panel {
+    background: var(--mob-surface-1) !important;
+    border-color: var(--mob-border) !important;
+    color: var(--mob-text) !important;
+  }
+  html:not(.desktop)[data-theme="light"] #settings .panel-head h2,
+  html:not(.desktop)[data-theme="light"] #settings .opt .n,
+  html:not(.desktop)[data-theme="light"] #settings .acct .nm,
+  html:not(.desktop)[data-theme="light"] #settings .ls-cell b,
+  html:not(.desktop)[data-theme="light"] #settings .ls-song .nm,
+  html:not(.desktop)[data-theme="light"] #settings .ls-empty p {
+    color: var(--mob-text) !important;
+  }
+  html:not(.desktop)[data-theme="light"] #settings .opt .d,
+  html:not(.desktop)[data-theme="light"] #settings .panel-desc,
+  html:not(.desktop)[data-theme="light"] #settings .note,
+  html:not(.desktop)[data-theme="light"] #settings .acct .ar,
+  html:not(.desktop)[data-theme="light"] #settings .ls-cell span,
+  html:not(.desktop)[data-theme="light"] #settings .ls-song .ar,
+  html:not(.desktop)[data-theme="light"] #settings .ls-empty p span,
+  html:not(.desktop)[data-theme="light"] #settings .ls-sub,
+  html:not(.desktop)[data-theme="light"] #settings .ls-day span,
+  html:not(.desktop)[data-theme="light"] #settings .ls-rank { color: var(--mob-text-2) !important; }
+  html:not(.desktop)[data-theme="light"] #settings .opt { border-color: var(--mob-border) !important; }
+  html:not(.desktop)[data-theme="light"] #settings .ls-cell,
+  html:not(.desktop)[data-theme="light"] #settings .ls-days-wrap,
+  html:not(.desktop)[data-theme="light"] #settings .ls-badge,
+  html:not(.desktop)[data-theme="light"] #settings .ls-empty {
+    background: var(--mob-surface-2) !important;
+    border-color: var(--mob-border) !important;
+  }
+  html:not(.desktop)[data-theme="light"] #settings .ls-cell.is-accent {
+    background: var(--accent-soft) !important;
+    border-color: var(--accent-line) !important;
+  }
+  html:not(.desktop)[data-theme="light"] #settings .ls-cell.is-accent b { color: var(--accent) !important; }
+  html:not(.desktop)[data-theme="light"] #settings .ls-badge,
+  html:not(.desktop)[data-theme="light"] #settings .ls-day.is-today span { color: var(--mob-text) !important; }
+  html:not(.desktop)[data-theme="light"] #settings .ls-song:hover { background: var(--hover) !important; }
+  html:not(.desktop)[data-theme="light"] #settings .ls-day i { background: var(--mob-border-strong) !important; }
+  html:not(.desktop)[data-theme="light"] #settings .ls-day.is-today i { background: var(--accent) !important; }
+  html:not(.desktop)[data-theme="light"] #settings .ls-bar { background: var(--mob-border) !important; }
+  html:not(.desktop)[data-theme="light"] #settings .ls-bar i { background: var(--accent) !important; }
+  html:not(.desktop)[data-theme="light"] #settings .seg,
+  html:not(.desktop)[data-theme="light"] #settings .seg button { border-color: var(--mob-border) !important; }
+  html:not(.desktop)[data-theme="light"] #settings .seg button { color: var(--mob-text-2) !important; }
+  html:not(.desktop)[data-theme="light"] #settings .seg button[aria-pressed="true"] {
+    background: var(--accent) !important;
+    color: var(--on-accent) !important;
+    border-color: var(--accent) !important;
+  }
+  html:not(.desktop)[data-theme="light"] #settings .themes button,
+  html:not(.desktop)[data-theme="light"] #settings .styles button {
+    background: var(--mob-surface-2) !important;
+    color: var(--mob-text) !important;
+    border-color: var(--mob-border) !important;
+  }
+  html:not(.desktop)[data-theme="light"] #settings .panel .row .nm { color: var(--mob-text) !important; }
+  html:not(.desktop)[data-theme="light"] #settings .panel .row .ar { color: var(--mob-text-2) !important; }
+  html:not(.desktop)[data-theme="light"] #settings .switch { border-color: var(--mob-border) !important; }
+}
+
+/* ==========================================================================
+   YTM Android Görünümü — yalnızca YouTube mobil modu (SC ve masaüstü etkilenmez)
+   ========================================================================== */
+html:not(.desktop)[data-mode="sc"] .bnav .bn-yt-extra { display: none !important; }
+
+@media (max-width: 899px) {
+  /* --- 1. Alt Navigasyon + Mini Player (YTM Android birebir) --- */
+  html:not(.desktop)[data-mode="yt"]:not([data-theme="light"]) {
+    --bg-0: #000000;
+    --bg-1: #000000;
+    --bg-2: #1c1c1c;
+    --mob-bg: #000000;
+    --mob-surface: #212121;
+    --mob-surface-1: #212121;
+    --mob-surface-2: #212121;
+    --mob-border: rgba(255, 255, 255, 0.08);
+    --mob-text: #ffffff;
+    --mob-text-2: #aaaaaa;
+    --mob-text-3: #aaaaaa;
+  }
+
+  html:not(.desktop)[data-mode="yt"] .bnav {
+    background: #212121 !important;
+    border: none !important;
+    border-top: 1px solid rgba(255, 255, 255, 0.06) !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    padding: 4px 0 max(4px, var(--sab, 0px)) !important;
+    min-height: 54px !important;
+    display: flex !important;
+    align-items: stretch !important;
+    justify-content: space-around !important;
+    box-shadow: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .bnav {
+    background: #f5f5f5 !important;
+    border-top-color: rgba(0, 0, 0, 0.08) !important;
+  }
+
+  html:not(.desktop)[data-mode="yt"] .bnav .bn-feed { display: none !important; }
+  html:not(.desktop)[data-mode="yt"] .bnav .bn-yt-extra { display: flex !important; }
+  html:not(.desktop)[data-mode="yt"] .topbar .gear { display: none !important; }
+
+  html:not(.desktop)[data-mode="yt"] .bnav > button,
+  html:not(.desktop)[data-mode="yt"] .bnav > button.bn-yt-extra {
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 2px !important;
+    padding: 6px 2px 4px !important;
+    min-height: 48px !important;
+    border: none !important;
+    background: transparent !important;
+    color: #aaaaaa !important;
+    font: 400 0.68rem/1.15 var(--sans) !important;
+    text-transform: none !important;
+    letter-spacing: 0.01em !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .bnav > button {
+    color: #606060 !important;
+  }
+
+  html:not(.desktop)[data-mode="yt"] .bnav > button .g {
+    width: 24px !important;
+    height: 24px !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    color: inherit !important;
+    transition: opacity 120ms ease, transform 120ms ease !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .bnav > button .g svg {
+    width: 22px !important;
+    height: 22px !important;
+    display: block !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .bnav > button[aria-selected="true"] {
+    color: #ffffff !important;
+    font-weight: 500 !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .bnav > button[aria-selected="true"] {
+    color: #0f0f0f !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .bnav > button[aria-selected="true"] .g {
+    background: transparent !important;
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .bnav > button[aria-selected="true"] .g {
+    color: #0f0f0f !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .bnav > button[aria-selected="true"]::before,
+  html:not(.desktop)[data-mode="yt"] .bnav > button[aria-selected="true"]::after {
+    content: none !important;
+    display: none !important;
+  }
+
+  /* Mini Player: tam genişlik, alt navigasyonun hemen üstünde, ince beyaz çizgi */
+  html:not(.desktop)[data-mode="yt"] .mini {
+    margin: 0 !important;
+    border-radius: 0 !important;
+    background: #212121 !important;
+    border: none !important;
+    border-top: 1px solid rgba(255, 255, 255, 0.08) !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06) !important;
+    padding: 7px 8px 9px 12px !important;
+    min-height: 58px !important;
+    gap: 10px !important;
+    box-shadow: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .mini {
+    background: #f5f5f5 !important;
+    border-top-color: rgba(0, 0, 0, 0.08) !important;
+    border-bottom-color: rgba(0, 0, 0, 0.06) !important;
+  }
+
+  html:not(.desktop)[data-mode="yt"] .mini .art {
+    width: 44px !important;
+    height: 44px !important;
+    border-radius: 4px !important;
+    flex-shrink: 0 !important;
+    border: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .mini .nm {
+    font: 500 0.9rem/1.25 var(--sans) !important;
+    color: #ffffff !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .mini .nm { color: #0f0f0f !important; }
+  html:not(.desktop)[data-mode="yt"] .mini .ar {
+    font: 400 0.78rem/1.25 var(--sans) !important;
+    color: #aaaaaa !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .mini .ar { color: #606060 !important; }
+
+  html:not(.desktop)[data-mode="yt"] .mini .prog {
+    top: auto !important;
+    bottom: 0 !important;
+    left: 0 !important;
+    height: 2px !important;
+    border-radius: 0 !important;
+    background: #ffffff !important;
+    opacity: 0.95 !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .mini .prog { background: #0f0f0f !important; }
+
+  html:not(.desktop)[data-mode="yt"] .mini .pb-mobile {
+    display: flex !important;
+    align-items: center !important;
+    gap: 2px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .mini button.b {
+    width: 42px !important;
+    height: 42px !important;
+    min-width: 42px !important;
+    min-height: 42px !important;
+    border-radius: 999px !important;
+    color: #ffffff !important;
+    background: transparent !important;
+    border: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .mini button.b { color: #0f0f0f !important; }
+  html:not(.desktop)[data-mode="yt"] .mini button.b.is-on { color: #ffffff !important; }
+}
+
+  /* --- 2. Ana Sayfa (YTM Android birebir) --- */
+  html:not(.desktop)[data-mode="yt"]:not([data-theme="light"]) .home-page {
+    background: linear-gradient(180deg, rgba(22, 68, 74, 0.42) 0%, rgba(44, 18, 52, 0.22) 22%, #000000 44%) !important;
+    padding: 4px 0 24px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .home-page {
+    padding: 4px 0 24px !important;
+  }
+
+  /* Mood çipleri: hafif yuvarlatılmış dikdörtgen (8px), yarı saydam koyu yüzey */
+  html:not(.desktop)[data-mode="yt"] .ytm-chips {
+    display: flex !important;
+    gap: 8px !important;
+    padding: 8px 16px 14px !important;
+    overflow-x: auto !important;
+    scrollbar-width: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-chips::-webkit-scrollbar { display: none !important; }
+  html:not(.desktop)[data-mode="yt"] .ytm-chips button {
+    border-radius: 8px !important;
+    padding: 7px 14px !important;
+    min-height: 36px !important;
+    font: 500 0.875rem/1.15 var(--sans) !important;
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+    background: rgba(255, 255, 255, 0.1) !important;
+    border: 1px solid rgba(255, 255, 255, 0.14) !important;
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .ytm-chips button {
+    background: rgba(0, 0, 0, 0.06) !important;
+    border-color: rgba(0, 0, 0, 0.1) !important;
+    color: #0f0f0f !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-chips button[aria-pressed="true"] {
+    background: #ffffff !important;
+    border-color: #ffffff !important;
+    color: #0f0f0f !important;
+    font-weight: 600 !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .ytm-chips button[aria-pressed="true"] {
+    background: #0f0f0f !important;
+    border-color: #0f0f0f !important;
+    color: #ffffff !important;
+  }
+
+  /* Raflar */
+  html:not(.desktop)[data-mode="yt"] .hs {
+    margin: 0 0 24px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-head {
+    padding: 0 16px 10px !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 8px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-head .st {
+    font: 400 0.72rem/1.2 var(--sans) !important;
+    text-transform: uppercase !important;
+    letter-spacing: 0.04em !important;
+    color: #aaaaaa !important;
+    margin-bottom: 2px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-head h2 {
+    font: 700 1.38rem/1.18 var(--sans) !important;
+    letter-spacing: -0.02em !important;
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .hs-head h2 { color: #0f0f0f !important; }
+  html:not(.desktop)[data-mode="yt"] .hs-play {
+    border-radius: 999px !important;
+    border: 1px solid rgba(255, 255, 255, 0.25) !important;
+    background: transparent !important;
+    color: #ffffff !important;
+    padding: 5px 12px !important;
+    min-height: 30px !important;
+    font: 500 0.76rem/1 var(--sans) !important;
+    white-space: nowrap !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .hs-play {
+    border-color: rgba(0, 0, 0, 0.2) !important;
+    color: #0f0f0f !important;
+  }
+
+  /* 3 sütunlu kısayol ızgarası (kapak içi alt-sol başlık + › ok, 2 satır = 6 kart) */
+  html:not(.desktop)[data-mode="yt"] .hs-grid {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    grid-auto-flow: row !important;
+    grid-auto-columns: unset !important;
+    gap: 8px !important;
+    padding: 0 16px !important;
+    overflow: visible !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-grid .tile:nth-child(n+7) { display: none !important; }
+  html:not(.desktop)[data-mode="yt"] .hs-grid .tile {
+    position: relative !important;
+    aspect-ratio: 1 / 1 !important;
+    border-radius: 8px !important;
+    overflow: hidden !important;
+    background: #1c1c1c !important;
+    padding: 0 !important;
+    display: block !important;
+    border: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-grid .tile .art {
+    width: 100% !important;
+    height: 100% !important;
+    border-radius: 8px !important;
+    display: block !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-grid .tile .art img {
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-grid .tile::before {
+    content: "" !important;
+    position: absolute !important;
+    inset: 0 !important;
+    background: linear-gradient(180deg, transparent 48%, rgba(0, 0, 0, 0.78) 100%) !important;
+    z-index: 1 !important;
+    pointer-events: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-grid .tile .lbl {
+    position: absolute !important;
+    left: 7px !important;
+    right: 6px !important;
+    bottom: 6px !important;
+    z-index: 2 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 2px !important;
+    color: #ffffff !important;
+    font: 600 0.74rem/1.15 var(--sans) !important;
+    text-align: left !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7) !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-grid .tile .lbl::after {
+    content: "›" !important;
+    font-size: 1rem !important;
+    font-weight: 400 !important;
+    line-height: 1 !important;
+    opacity: 0.9 !important;
+    flex-shrink: 0 !important;
+  }
+
+  /* Satır rafları: 3 satırlık yatay kaydırmalı sütunlar (sağda sonraki sütun ucu görünür) */
+  html:not(.desktop)[data-mode="yt"] .hs-rows {
+    display: grid !important;
+    grid-auto-flow: column !important;
+    grid-template-rows: repeat(3, auto) !important;
+    grid-auto-columns: calc(100vw - 56px) !important;
+    overflow-x: auto !important;
+    scroll-snap-type: x mandatory !important;
+    scrollbar-width: none !important;
+    padding: 0 16px !important;
+    column-gap: 12px !important;
+    row-gap: 2px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-rows::-webkit-scrollbar { display: none !important; }
+  html:not(.desktop)[data-mode="yt"] .hs-rows .row {
+    scroll-snap-align: start !important;
+    padding: 6px 0 !important;
+    min-height: 60px !important;
+    border-radius: 0 !important;
+    gap: 12px !important;
+    background: transparent !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-rows .row .art {
+    width: 52px !important;
+    height: 52px !important;
+    border-radius: 4px !important;
+    flex-shrink: 0 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-rows .row .nm {
+    font: 500 0.92rem/1.28 var(--sans) !important;
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .hs-rows .row .nm { color: #0f0f0f !important; }
+  html:not(.desktop)[data-mode="yt"] .hs-rows .row .ar {
+    font: 400 0.8rem/1.28 var(--sans) !important;
+    color: #aaaaaa !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .hs-rows .row .ar { color: #606060 !important; }
+
+  /* Kart rafları */
+  html:not(.desktop)[data-mode="yt"] .hs-cards {
+    padding: 0 16px !important;
+    gap: 12px !important;
+    grid-auto-columns: 9.6rem !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-cards .card .art {
+    border-radius: 6px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-cards .card.is-artist .art {
+    border-radius: 999px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-cards .card.is-wide .art {
+    border-radius: 6px !important;
+    aspect-ratio: 16 / 9 !important;
+  }
+
+  /* --- 3. Arama Ekranı (YTM Android birebir) --- */
+  html:not(.desktop)[data-mode="yt"] .view[data-view="search"] .search {
+    background: #212121 !important;
+    border: none !important;
+    border-radius: 999px !important;
+    height: 48px !important;
+    padding: 0 12px 0 16px !important;
+    margin: 6px 16px 10px !important;
+    box-shadow: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .view[data-view="search"] .search {
+    background: #efefef !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .view[data-view="search"] .search input {
+    background: transparent !important;
+    border: none !important;
+    color: #ffffff !important;
+    font: 400 0.98rem/1.2 var(--sans) !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .view[data-view="search"] .search input {
+    color: #0f0f0f !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .view[data-view="search"] .search input::placeholder {
+    color: #aaaaaa !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .view[data-view="search"] .search .s-go {
+    background: transparent !important;
+    color: #ffffff !important;
+    width: 38px !important;
+    height: 38px !important;
+    border-radius: 999px !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .view[data-view="search"] .search .s-go {
+    color: #0f0f0f !important;
+  }
+
+  /* Arama filtre çipleri (8px köşe) */
+  html:not(.desktop)[data-mode="yt"] #s-filter {
+    display: flex !important;
+    gap: 8px !important;
+    padding: 2px 16px 12px !important;
+    overflow-x: auto !important;
+    scrollbar-width: none !important;
+    border: none !important;
+    background: transparent !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #s-filter::-webkit-scrollbar { display: none !important; }
+  html:not(.desktop)[data-mode="yt"] #s-filter button {
+    border-radius: 8px !important;
+    padding: 7px 14px !important;
+    min-height: 34px !important;
+    font: 500 0.84rem/1 var(--sans) !important;
+    text-transform: none !important;
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+    background: rgba(255, 255, 255, 0.1) !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] #s-filter button {
+    background: rgba(0, 0, 0, 0.06) !important;
+    border-color: rgba(0, 0, 0, 0.1) !important;
+    color: #0f0f0f !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #s-filter button[aria-pressed="true"] {
+    background: #ffffff !important;
+    border-color: #ffffff !important;
+    color: #0f0f0f !important;
+    font-weight: 600 !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] #s-filter button[aria-pressed="true"] {
+    background: #0f0f0f !important;
+    border-color: #0f0f0f !important;
+    color: #ffffff !important;
+  }
+
+  /* 3 kare kısayol kartı + öneri satırları */
+  html:not(.desktop)[data-mode="yt"] .ytm-search-home {
+    padding: 4px 16px 20px !important;
+  }
+  html:not(.desktop)[data-mode="sc"] .ytm-search-home { display: none !important; }
+  html:not(.desktop)[data-mode="yt"] .ytm-s-cards {
+    display: grid !important;
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+    margin-bottom: 22px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-s-card {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    justify-content: space-between !important;
+    min-height: 104px !important;
+    padding: 12px !important;
+    border-radius: 12px !important;
+    background: #1a1a1a !important;
+    border: 1px solid rgba(255, 255, 255, 0.06) !important;
+    color: #ffffff !important;
+    text-align: left !important;
+    font: 600 0.86rem/1.2 var(--sans) !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .ytm-s-card {
+    background: #f2f2f2 !important;
+    border-color: rgba(0, 0, 0, 0.06) !important;
+    color: #0f0f0f !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-s-card:active { opacity: 0.78 !important; }
+  html:not(.desktop)[data-mode="yt"] .ytm-s-sug-head {
+    font: 500 0.88rem/1.2 var(--sans) !important;
+    color: #aaaaaa !important;
+    padding: 4px 0 8px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-sug-row {
+    display: flex !important;
+    align-items: center !important;
+    gap: 16px !important;
+    min-height: 48px !important;
+    padding: 6px 2px !important;
+    color: #ffffff !important;
+    font: 400 0.96rem/1.3 var(--sans) !important;
+    cursor: pointer !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .ytm-sug-row { color: #0f0f0f !important; }
+  html:not(.desktop)[data-mode="yt"] .ytm-sug-row svg { color: #aaaaaa !important; flex-shrink: 0 !important; }
+  html:not(.desktop)[data-mode="yt"] .ytm-sug-row .t {
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-sug-fill {
+    background: transparent !important;
+    border: none !important;
+    color: #aaaaaa !important;
+    font-size: 1.15rem !important;
+    width: 38px !important;
+    height: 38px !important;
+    display: grid !important;
+    place-items: center !important;
+    flex-shrink: 0 !important;
+  }
+
+  /* --- 4. Kitaplık (YTM Android birebir) --- */
+  html:not(.desktop)[data-mode="sc"] .ytm-lib-chips,
+  html:not(.desktop)[data-mode="sc"] .ytm-liked-pin,
+  html:not(.desktop)[data-mode="sc"] .ytm-lib-fab { display: none !important; }
+
+  html:not(.desktop)[data-mode="yt"] .ytm-lib-chips {
+    display: flex !important;
+    gap: 8px !important;
+    padding: 8px 16px 10px !important;
+    overflow-x: auto !important;
+    scrollbar-width: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-lib-chips::-webkit-scrollbar { display: none !important; }
+  html:not(.desktop)[data-mode="yt"] .ytm-lib-chips button {
+    border-radius: 8px !important;
+    padding: 7px 14px !important;
+    min-height: 34px !important;
+    font: 500 0.86rem/1 var(--sans) !important;
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+    background: rgba(255, 255, 255, 0.1) !important;
+    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .ytm-lib-chips button {
+    background: rgba(0, 0, 0, 0.06) !important;
+    border-color: rgba(0, 0, 0, 0.1) !important;
+    color: #0f0f0f !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-lib-chips button[aria-pressed="true"] {
+    background: #ffffff !important;
+    border-color: #ffffff !important;
+    color: #0f0f0f !important;
+    font-weight: 600 !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .ytm-lib-chips button[aria-pressed="true"] {
+    background: #0f0f0f !important;
+    border-color: #0f0f0f !important;
+    color: #ffffff !important;
+  }
+
+  html:not(.desktop)[data-mode="yt"] .view[data-view="lib"] .lib-top {
+    padding: 4px 16px 8px !important;
+    gap: 8px !important;
+    align-items: center !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .view[data-view="lib"] #lib-mode {
+    background: transparent !important;
+    border: none !important;
+    padding: 6px 0 !important;
+    color: #e5e5e5 !important;
+    font: 500 0.9rem/1.2 var(--sans) !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .view[data-view="lib"] #lib-mode { color: #0f0f0f !important; }
+  html:not(.desktop)[data-mode="yt"] .view[data-view="lib"] #lib-new { display: none !important; }
+
+  /* Sabit "Beğenilen Müzikler" satırı */
+  html:not(.desktop)[data-mode="yt"] .ytm-liked-pin {
+    display: flex !important;
+    align-items: center !important;
+    gap: 14px !important;
+    width: 100% !important;
+    padding: 8px 16px !important;
+    border: none !important;
+    background: transparent !important;
+    text-align: left !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-liked-pin[hidden] { display: none !important; }
+  html:not(.desktop)[data-mode="yt"] .ytm-liked-art {
+    width: 54px !important;
+    height: 54px !important;
+    border-radius: 6px !important;
+    flex-shrink: 0 !important;
+    display: grid !important;
+    place-items: center !important;
+    background: linear-gradient(135deg, #8b5cf6 0%, #ec4899 100%) !important;
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-liked-txt {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 2px !important;
+    min-width: 0 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-liked-txt .nm {
+    font: 500 0.96rem/1.25 var(--sans) !important;
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .ytm-liked-txt .nm { color: #0f0f0f !important; }
+  html:not(.desktop)[data-mode="yt"] .ytm-liked-txt .ar {
+    font: 400 0.8rem/1.25 var(--sans) !important;
+    color: #aaaaaa !important;
+  }
+
+  /* Kitaplık liste satırları */
+  html:not(.desktop)[data-mode="yt"] #lib-list .row {
+    padding: 8px 16px !important;
+    min-height: 68px !important;
+    gap: 14px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #lib-list .row .art {
+    width: 54px !important;
+    height: 54px !important;
+    border-radius: 6px !important;
+    flex-shrink: 0 !important;
+  }
+
+  /* Yüzen "+ Yeni" beyaz hap FAB */
+  html:not(.desktop)[data-mode="yt"] .view[data-view="lib"] { position: relative !important; }
+  html:not(.desktop)[data-mode="yt"] .ytm-lib-fab {
+    position: fixed !important;
+    right: 16px !important;
+    bottom: calc(var(--sab, 0px) + 128px) !important;
+    z-index: 30 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 6px !important;
+    height: 48px !important;
+    padding: 0 20px 0 16px !important;
+    border-radius: 999px !important;
+    border: none !important;
+    background: #ffffff !important;
+    color: #0f0f0f !important;
+    font: 600 0.92rem/1 var(--sans) !important;
+    box-shadow: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-lib-fab[hidden] { display: none !important; }
+  html:not(.desktop)[data-mode="yt"] .ytm-lib-fab:active { transform: scale(0.95) !important; }
+
+  /* --- 5. Sanatçı Sayfası (YTM Android birebir) --- */
+  html:not(.desktop)[data-mode="yt"]:not([data-theme="light"]) #sheet {
+    background: #000000 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist .sheet-hero {
+    position: relative !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    justify-content: flex-end !important;
+    text-align: left !important;
+    width: 100% !important;
+    padding: 16px !important;
+    padding-top: 230px !important;
+    gap: 6px !important;
+    overflow: hidden !important;
+    background: #000000 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist .sheet-hero .art {
+    position: absolute !important;
+    inset: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    z-index: 0 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist .sheet-hero .art img {
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover !important;
+    object-position: center 20% !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist .sheet-hero::after {
+    content: "" !important;
+    position: absolute !important;
+    inset: 0 !important;
+    background: linear-gradient(180deg, rgba(0, 0, 0, 0.35) 0%, rgba(0, 0, 0, 0.08) 38%, rgba(0, 0, 0, 0.82) 82%, #000000 100%) !important;
+    z-index: 1 !important;
+    pointer-events: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist .sheet-hero > *:not(.art) {
+    position: relative !important;
+    z-index: 2 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist .sheet-hero .nm {
+    font: 800 2.05rem/1.08 var(--sans) !important;
+    letter-spacing: -0.025em !important;
+    color: #ffffff !important;
+    text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5) !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist .sheet-hero .ar {
+    font: 400 0.88rem/1.3 var(--sans) !important;
+    color: rgba(255, 255, 255, 0.78) !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist .sheet-hero .btn {
+    border-radius: 999px !important;
+    min-height: 40px !important;
+    padding: 0 18px !important;
+    font: 600 0.86rem/1 var(--sans) !important;
+    background: rgba(255, 255, 255, 0.14) !important;
+    border: 1px solid rgba(255, 255, 255, 0.18) !important;
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist .sheet-hero .btn-solid {
+    background: #ffffff !important;
+    border-color: #ffffff !important;
+    color: #0f0f0f !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist #sheet-list .sec,
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist .hs-head h2 {
+    font: 700 1.28rem/1.2 var(--sans) !important;
+    color: #ffffff !important;
+    letter-spacing: -0.015em !important;
+  }
+
+  /* --- 6. Albüm / Liste Sayfası (YTM Android birebir) --- */
+  html:not(.desktop)[data-mode="yt"]:not([data-theme="light"]) #sheet:not(.is-artist) .sheet-hero {
+    background: linear-gradient(180deg, color-mix(in srgb, var(--player-accent, #7a2c22) 55%, #1a1010) 0%, #000000 100%) !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) .sheet-hero {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    text-align: center !important;
+    padding: 16px 20px 14px !important;
+    gap: 10px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) .sheet-hero .art {
+    width: 60vw !important;
+    max-width: 244px !important;
+    height: auto !important;
+    aspect-ratio: 1 / 1 !important;
+    border-radius: 6px !important;
+    overflow: hidden !important;
+    box-shadow: none !important;
+    margin: 2px auto 6px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) .sheet-hero .nm {
+    font: 700 1.52rem/1.18 var(--sans) !important;
+    letter-spacing: -0.02em !important;
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] #sheet:not(.is-artist) .sheet-hero .nm {
+    color: #0f0f0f !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) .sheet-hero .ar {
+    font: 400 0.88rem/1.3 var(--sans) !important;
+    color: rgba(255, 255, 255, 0.78) !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] #sheet:not(.is-artist) .sheet-hero .ar {
+    color: #606060 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) #sheet-bar {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 12px !important;
+    padding: 8px 16px 14px !important;
+    background: transparent !important;
+    border: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) #sheet-bar .btn {
+    border-radius: 999px !important;
+    min-height: 44px !important;
+    padding: 0 16px !important;
+    background: rgba(255, 255, 255, 0.12) !important;
+    border: none !important;
+    color: #ffffff !important;
+    font: 500 0.84rem/1 var(--sans) !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) #sheet-bar .btn-solid {
+    background: #ffffff !important;
+    color: #0f0f0f !important;
+    font-weight: 700 !important;
+    min-height: 50px !important;
+    padding: 0 24px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) #sheet-list .row {
+    padding: 8px 16px !important;
+    min-height: 60px !important;
+    gap: 14px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) #sheet-list .row .art {
+    width: 44px !important;
+    height: 44px !important;
+    border-radius: 4px !important;
+  }
+
+  /* --- 7. Tam Ekran Oynatıcı (YTM Android birebir — SC etkilenmez) --- */
+  html:not(.desktop)[data-mode="yt"]:not([data-theme="light"]) #player:not(.is-sc) {
+    background: #141414 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .over-head {
+    background: transparent !important;
+    border: none !important;
+  }
+  /* Şarkı / Video hap anahtarı */
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .np-view-tabs,
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .seg {
+    background: rgba(255, 255, 255, 0.12) !important;
+    border: none !important;
+    border-radius: 999px !important;
+    padding: 3px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .np-view-tabs button[aria-pressed="true"],
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .seg button[aria-pressed="true"] {
+    background: rgba(255, 255, 255, 0.22) !important;
+    color: #ffffff !important;
+    border-radius: 999px !important;
+  }
+  /* Geniş kapak + alt kenarda koyuya karışan gradyan */
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np:not(.lyric-mode) .np-cover {
+    position: relative !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    border-radius: 12px !important;
+    overflow: hidden !important;
+    box-shadow: none !important;
+    margin: 0 auto !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np:not(.lyric-mode) .np-cover::after {
+    content: "" !important;
+    position: absolute !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    height: 40% !important;
+    background: linear-gradient(180deg, transparent 0%, rgba(20, 20, 20, 0.85) 82%, #141414 100%) !important;
+    pointer-events: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] #player:not(.is-sc) #np:not(.lyric-mode) .np-cover::after {
+    background: linear-gradient(180deg, transparent 0%, rgba(247, 247, 250, 0.85) 82%, #f7f7fa 100%) !important;
+  }
+  /* Başlık + sanatçı */
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np:not(.lyric-mode) .np-title {
+    font: 700 1.48rem/1.18 var(--sans) !important;
+    letter-spacing: -0.02em !important;
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np:not(.lyric-mode) .np-artist {
+    font: 400 0.95rem/1.3 var(--sans) !important;
+    color: #b3b3b3 !important;
+  }
+  /* Aksiyon hapları: çerçevesiz koyu yarı saydam */
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .mob-act-pill {
+    border: none !important;
+    background: rgba(255, 255, 255, 0.1) !important;
+    color: #ffffff !important;
+    height: 38px !important;
+    min-height: 38px !important;
+    padding: 0 15px !important;
+    font: 500 0.84rem/1 var(--sans) !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .mob-act-pill.is-on {
+    background: rgba(255, 255, 255, 0.24) !important;
+    color: #ffffff !important;
+  }
+  /* Büyük beyaz oynat/duraklat dairesi */
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np:not(.lyric-mode) .ctl .big,
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np:not(.lyric-mode) #play {
+    width: 68px !important;
+    height: 68px !important;
+    border-radius: 999px !important;
+    background: #ffffff !important;
+    color: #0f0f0f !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] #player:not(.is-sc) #np:not(.lyric-mode) #play {
+    background: #0f0f0f !important;
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np:not(.lyric-mode) .ctl button:not(#play):not(.big) {
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] #player:not(.is-sc) #np:not(.lyric-mode) .ctl button:not(#play):not(.big) {
+    color: #0f0f0f !important;
+  }
+  /* İnce beyaz ilerleme çizgisi */
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .seek {
+    accent-color: #ffffff !important;
+  }
+  /* Alt 3'lü sekme satırı */
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .mob-player-tabs {
+    border-top: none !important;
+    padding-top: 8px !important;
+    position: relative !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .mob-player-tabs::before {
+    content: "" !important;
+    position: absolute !important;
+    top: 2px !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    width: 34px !important;
+    height: 3.5px !important;
+    border-radius: 999px !important;
+    background: rgba(255, 255, 255, 0.28) !important;
+  }
+
+/* ==========================================================================
+   YTM Mobil İnce Cila — 1, 2, 5, 4, 3, 6, 7 (yalnızca Android YT modu)
+   ========================================================================== */
+@media (max-width: 899px) {
+  /* --- 1. GENEL TEMİZLİK: Font, uppercase/mono kaldırma, çipler, satırlar --- */
+  html:not(.desktop)[data-mode="yt"],
+  html:not(.desktop)[data-mode="yt"] body,
+  html:not(.desktop)[data-mode="yt"] button,
+  html:not(.desktop)[data-mode="yt"] input,
+  html:not(.desktop)[data-mode="yt"] h1,
+  html:not(.desktop)[data-mode="yt"] h2,
+  html:not(.desktop)[data-mode="yt"] h3,
+  html:not(.desktop)[data-mode="yt"] .mono,
+  html:not(.desktop)[data-mode="yt"] .sec,
+  html:not(.desktop)[data-mode="yt"] .row .nm,
+  html:not(.desktop)[data-mode="yt"] .row .ar,
+  html:not(.desktop)[data-mode="yt"] .card .nm,
+  html:not(.desktop)[data-mode="yt"] .card .ar,
+  html:not(.desktop)[data-mode="yt"] .tile .lbl,
+  html:not(.desktop)[data-mode="yt"] .hs-head h2,
+  html:not(.desktop)[data-mode="yt"] .btn {
+    font-family: Roboto, system-ui, -apple-system, sans-serif !important;
+    text-transform: none !important;
+    letter-spacing: 0 !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  /* Gereksiz kalıntıları mobilde gizle */
+  html:not(.desktop)[data-mode="yt"] .handle,
+  html:not(.desktop)[data-mode="yt"] [data-hero="cover"],
+  html:not(.desktop)[data-mode="yt"] .row .aud-tag,
+  html:not(.desktop)[data-mode="yt"] .row .add {
+    display: none !important;
+  }
+
+  /* Yatay kaydırma çubuklarını tamamen gizle */
+  html:not(.desktop)[data-mode="yt"] .hscroll,
+  html:not(.desktop)[data-mode="yt"] .ytm-chips,
+  html:not(.desktop)[data-mode="yt"] .ytm-lib-chips,
+  html:not(.desktop)[data-mode="yt"] .chips-row,
+  html:not(.desktop)[data-mode="yt"] #s-filter,
+  html:not(.desktop)[data-mode="yt"] .mob-np-acts,
+  html:not(.desktop)[data-mode="yt"] .hs-rows,
+  html:not(.desktop)[data-mode="yt"] .hs-cards {
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .hscroll::-webkit-scrollbar,
+  html:not(.desktop)[data-mode="yt"] .ytm-chips::-webkit-scrollbar,
+  html:not(.desktop)[data-mode="yt"] .ytm-lib-chips::-webkit-scrollbar,
+  html:not(.desktop)[data-mode="yt"] .chips-row::-webkit-scrollbar,
+  html:not(.desktop)[data-mode="yt"] #s-filter::-webkit-scrollbar,
+  html:not(.desktop)[data-mode="yt"] .mob-np-acts::-webkit-scrollbar,
+  html:not(.desktop)[data-mode="yt"] .hs-rows::-webkit-scrollbar,
+  html:not(.desktop)[data-mode="yt"] .hs-cards::-webkit-scrollbar {
+    display: none !important;
+    height: 0 !important;
+    width: 0 !important;
+  }
+
+  /* Çipler: çerçevesiz, 32px, 8px köşe, 14px/500, seçili beyaz zemin siyah yazı */
+  html:not(.desktop)[data-mode="yt"] .ytm-chips button,
+  html:not(.desktop)[data-mode="yt"] .ytm-lib-chips button,
+  html:not(.desktop)[data-mode="yt"] .chips-row button,
+  html:not(.desktop)[data-mode="yt"] #s-filter button {
+    border: none !important;
+    background: rgba(255, 255, 255, 0.1) !important;
+    color: #ffffff !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    padding: 0 12px !important;
+    border-radius: 8px !important;
+    font: 500 14px/32px Roboto, system-ui, sans-serif !important;
+    box-shadow: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .ytm-chips button,
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .ytm-lib-chips button,
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .chips-row button,
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] #s-filter button {
+    background: rgba(0, 0, 0, 0.08) !important;
+    color: #0f0f0f !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-chips button[aria-pressed="true"],
+  html:not(.desktop)[data-mode="yt"] .ytm-lib-chips button[aria-pressed="true"],
+  html:not(.desktop)[data-mode="yt"] .chips-row button[aria-pressed="true"],
+  html:not(.desktop)[data-mode="yt"] #s-filter button[aria-pressed="true"] {
+    background: #ffffff !important;
+    color: #0f0f0f !important;
+    font-weight: 500 !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .ytm-chips button[aria-pressed="true"],
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .ytm-lib-chips button[aria-pressed="true"],
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .chips-row button[aria-pressed="true"],
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] #s-filter button[aria-pressed="true"] {
+    background: #0f0f0f !important;
+    color: #ffffff !important;
+  }
+
+  /* Liste satırları: 56px kapak, 4px köşe, 16px/500 başlık, 14px #AAAAAA alt satır */
+  html:not(.desktop)[data-mode="yt"] .row {
+    padding: 8px 16px !important;
+    gap: 12px !important;
+    min-height: 72px !important;
+    border: none !important;
+    background: transparent !important;
+    transition: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-rows .row {
+    padding: 8px 0 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .row:active,
+  html:not(.desktop)[data-mode="yt"] .card:active,
+  html:not(.desktop)[data-mode="yt"] .tile:active,
+  html:not(.desktop)[data-mode="yt"] .ytm-s-card:active,
+  html:not(.desktop)[data-mode="yt"] .ytm-sug-row:active {
+    background: rgba(255, 255, 255, 0.1) !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .row .art {
+    width: 56px !important;
+    height: 56px !important;
+    border-radius: 4px !important;
+    flex-shrink: 0 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .row .nm {
+    font-size: 16px !important;
+    font-weight: 500 !important;
+    line-height: 1.28 !important;
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .row .nm { color: #0f0f0f !important; }
+  html:not(.desktop)[data-mode="yt"] .row .ar,
+  html:not(.desktop)[data-mode="yt"] .row .ar-link {
+    font-size: 14px !important;
+    font-weight: 400 !important;
+    line-height: 1.3 !important;
+    color: #aaaaaa !important;
+    text-decoration: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .row .ar,
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .row .ar-link { color: #606060 !important; }
+
+  /* Dikey üç nokta menüsü (⋮), 24px, #AAAAAA */
+  html:not(.desktop)[data-mode="yt"] .row .more {
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+    padding: 0 !important;
+    border: none !important;
+    background: transparent !important;
+    color: #aaaaaa !important;
+    font-size: 24px !important;
+    line-height: 1 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    border-radius: 999px !important;
+  }
+
+  /* Bölüm meta satırları (.sec): kırmızı ♪ olmadan sade 14px gri */
+  html:not(.desktop)[data-mode="yt"] .sec {
+    font: 400 14px/1.3 Roboto, system-ui, sans-serif !important;
+    color: #aaaaaa !important;
+    padding: 4px 16px 8px !important;
+    border: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .sec::before,
+  html:not(.desktop)[data-mode="yt"] .sec::after {
+    content: none !important;
+    display: none !important;
+  }
+
+  /* Raf başlıkları 22px/700, raflar arası 24px */
+  html:not(.desktop)[data-mode="yt"] .hs { margin: 0 0 24px !important; }
+  html:not(.desktop)[data-mode="yt"] .hs-head { padding: 0 16px 10px !important; }
+  html:not(.desktop)[data-mode="yt"] .hs-head h2 {
+    font: 700 22px/1.2 Roboto, system-ui, sans-serif !important;
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .hs-head h2 { color: #0f0f0f !important; }
+
+  /* Sayfa geçişleri: 200ms hafif solma/kayma */
+  html:not(.desktop)[data-mode="yt"] .view.is-on {
+    animation: ytmViewIn 200ms ease !important;
+  }
+  @keyframes ytmViewIn {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* --- 2. ÜST ÇUBUK: solda logo/yazı, sağda YT/SC anahtarı, arama, profil (boş avatar ve tema düğmesi gizli) --- */
+  html:not(.desktop)[data-mode="yt"] .topbar {
+    position: sticky !important;
+    top: 0 !important;
+    z-index: 20 !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    padding: calc(8px + var(--sat, 0px)) 16px 8px !important;
+    background: #000000 !important;
+    border-bottom: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .topbar { background: #ffffff !important; }
+  html:not(.desktop)[data-mode="yt"] .topbar .brand {
+    position: static !important;
+    transform: none !important;
+    order: 1 !important;
+    margin-right: auto !important;
+    font: 700 18px/1 Roboto, system-ui, sans-serif !important;
+    color: #ffffff !important;
+    pointer-events: auto !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .topbar .brand { color: #0f0f0f !important; }
+  html:not(.desktop)[data-mode="yt"] .topbar .modesw { order: 2 !important; margin-left: 0 !important; }
+  html:not(.desktop)[data-mode="yt"] .topbar .mob-top-search {
+    order: 3 !important;
+    width: 36px !important;
+    height: 36px !important;
+    background: transparent !important;
+    border: none !important;
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .topbar .mob-top-search { color: #0f0f0f !important; }
+  html:not(.desktop)[data-mode="yt"] .topbar .me {
+    order: 4 !important;
+    width: 30px !important;
+    height: 30px !important;
+    min-width: 30px !important;
+    min-height: 30px !important;
+    border: none !important;
+    background: transparent !important;
+    padding: 0 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .topbar .me.is-no-img { display: none !important; }
+  html:not(.desktop)[data-mode="yt"] .topbar .mob-top-theme,
+  html:not(.desktop)[data-mode="yt"] .topbar .gear {
+    display: none !important;
+  }
+
+  /* --- 5. TAM EKRAN OYNATICI --- */
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np-views {
+    display: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .over-head {
+    background: transparent !important;
+    border: none !important;
+    justify-content: space-between !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np:not(.lyric-mode) .np-cover {
+    width: calc(100% - 32px) !important;
+    max-width: 420px !important;
+    margin: 4px auto 0 !important;
+    border-radius: 8px !important;
+    position: relative !important;
+    overflow: hidden !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np:not(.lyric-mode) .np-cover::after {
+    content: "" !important;
+    position: absolute !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    height: 38% !important;
+    background: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, 0.85) 85%, #000000 100%) !important;
+    pointer-events: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"]:not([data-theme="light"]) #player:not(.is-sc) {
+    background: linear-gradient(180deg, color-mix(in srgb, var(--player-accent, #2a2a2a) 55%, #000000) 0%, #000000 68%) !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np:not(.lyric-mode) .np-title {
+    font: 700 24px/1.2 Roboto, system-ui, sans-serif !important;
+    text-align: left !important;
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np:not(.lyric-mode) .np-artist {
+    font: 400 16px/1.3 Roboto, system-ui, sans-serif !important;
+    color: #aaaaaa !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .mob-act-pill {
+    border: none !important;
+    border-radius: 8px !important;
+    background: rgba(255, 255, 255, 0.1) !important;
+    color: #ffffff !important;
+    height: 34px !important;
+    min-height: 34px !important;
+    padding: 0 12px !important;
+    font: 500 14px/1 Roboto, system-ui, sans-serif !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .mob-player-tabs button {
+    font: 500 14px/1 Roboto, system-ui, sans-serif !important;
+    color: #aaaaaa !important;
+    border-radius: 0 !important;
+    border-bottom: 2px solid transparent !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .mob-player-tabs button.is-active,
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .mob-player-tabs button[aria-selected="true"] {
+    color: #ffffff !important;
+    border-bottom-color: #ffffff !important;
+  }
+
+  /* --- 4. SANATÇI SAYFASI --- */
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist .sheet-head {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    z-index: 10 !important;
+    background: transparent !important;
+    border: none !important;
+    transition: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist.is-scrolled .sheet-head {
+    position: fixed !important;
+    background: #000000 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist .sheet-head h3 { opacity: 0 !important; }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist.is-scrolled .sheet-head h3 { opacity: 1 !important; }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist .sheet-hero .nm {
+    font: 700 32px/1.1 Roboto, system-ui, sans-serif !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist .sheet-hero .ar {
+    font: 400 14px/1.3 Roboto, system-ui, sans-serif !important;
+    color: #aaaaaa !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist [data-hero="all"] {
+    display: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist [data-hero="play"] {
+    width: 56px !important;
+    height: 56px !important;
+    min-width: 56px !important;
+    padding: 0 !important;
+    border-radius: 999px !important;
+    background: #ffffff !important;
+    color: #0f0f0f !important;
+    font-size: 20px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    margin-left: auto !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist [data-hero="shuffle"] {
+    width: 44px !important;
+    height: 44px !important;
+    min-width: 44px !important;
+    padding: 0 !important;
+    border-radius: 999px !important;
+    background: rgba(255, 255, 255, 0.1) !important;
+    border: none !important;
+    color: #ffffff !important;
+    font-size: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist [data-hero="shuffle"]::before {
+    content: "⤮" !important;
+    font-size: 18px !important;
+  }
+
+  /* --- 6. ARAMA: Filtre çipleri yalnızca arama yapıldıktan sonra --- */
+  html:not(.desktop)[data-mode="yt"] .view[data-view="search"].is-empty-q #s-filter {
+    display: none !important;
+  }
+
+  /* --- 7. KİTAPLIK & PLAYLIST: Yuvarlak ikon butonlar + 56px beyaz oynat + beyaz mini pause --- */
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) .sheet-hero .nm {
+    font: 700 24px/1.2 Roboto, system-ui, sans-serif !important;
+    text-align: center !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) #sheet-bar {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    padding: 8px 16px 14px !important;
+    gap: 10px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) #sheet-bar .btn:not(.btn-solid) {
+    width: 48px !important;
+    height: 48px !important;
+    min-width: 48px !important;
+    padding: 0 !important;
+    border-radius: 999px !important;
+    background: rgba(255, 255, 255, 0.1) !important;
+    border: none !important;
+    color: #ffffff !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 0 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) #sheet-bar .btn:not(.btn-solid)::before {
+    font-size: 20px !important;
+    line-height: 1 !important;
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) #sheet-bar .btn-solid {
+    order: 99 !important;
+    margin-left: auto !important;
+    width: 56px !important;
+    height: 56px !important;
+    min-width: 56px !important;
+    padding: 0 !important;
+    border-radius: 999px !important;
+    background: #ffffff !important;
+    border: none !important;
+    color: #0f0f0f !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 0 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) #sheet-bar .btn-solid::before {
+    content: "▶" !important;
+    font-size: 20px !important;
+    color: #0f0f0f !important;
+    margin-left: 2px !important;
+  }
+
+  /* Mini player duraklat/oynat ikonları saf beyaz */
+  html:not(.desktop)[data-mode="yt"] .mini #mini-play,
+  html:not(.desktop)[data-mode="yt"] .mini #mini-play.is-on,
+  html:not(.desktop)[data-mode="yt"] .mini #mini-next {
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .mini #mini-play,
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .mini #mini-play.is-on,
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .mini #mini-next {
+    color: #0f0f0f !important;
+  }
+}
+
+/* ==========================================================================
+   YTM Mobil Son Görünüm Düzeltmeleri (B: 1-4, 7, 6, 8, 5, 9)
+   ========================================================================== */
+@media (max-width: 899px) {
+  /* B.1: Çipler — çerçevesiz, teal yok, 32px/8px, 14px/500, seçili beyaz/siyah */
+  html:not(.desktop)[data-mode="yt"] .ytm-chips button,
+  html:not(.desktop)[data-mode="yt"] .ytm-lib-chips button,
+  html:not(.desktop)[data-mode="yt"] .chips-row button,
+  html:not(.desktop)[data-mode="yt"] #s-filter button {
+    border: 0 !important;
+    outline: 0 !important;
+    background: rgba(255, 255, 255, 0.1) !important;
+    color: #ffffff !important;
+    height: 32px !important;
+    min-height: 32px !important;
+    padding: 0 12px !important;
+    border-radius: 8px !important;
+    font: 500 14px/32px Roboto, system-ui, sans-serif !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .ytm-chips button[aria-pressed="true"],
+  html:not(.desktop)[data-mode="yt"] .ytm-lib-chips button[aria-pressed="true"],
+  html:not(.desktop)[data-mode="yt"] .chips-row button[aria-pressed="true"],
+  html:not(.desktop)[data-mode="yt"] #s-filter button[aria-pressed="true"] {
+    background: #ffffff !important;
+    color: #0f0f0f !important;
+  }
+
+  /* B.2: Tüm görünür scrollbar ve kaydırma göstergelerini gizle */
+  html:not(.desktop)[data-mode="yt"] * {
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] *::-webkit-scrollbar,
+  html:not(.desktop)[data-mode="yt"] *::-webkit-scrollbar-thumb,
+  html:not(.desktop)[data-mode="yt"] *::-webkit-scrollbar-track {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    background: transparent !important;
+  }
+
+  /* B.3: Tüm kırmızı/renkli parlama efektlerini kaldır; mini player ikonları beyaz */
+  html:not(.desktop)[data-mode="yt"] .btn,
+  html:not(.desktop)[data-mode="yt"] .mini,
+  html:not(.desktop)[data-mode="yt"] .mini button.b,
+  html:not(.desktop)[data-mode="yt"] .bnav,
+  html:not(.desktop)[data-mode="yt"] .bnav > button,
+  html:not(.desktop)[data-mode="yt"] .card,
+  html:not(.desktop)[data-mode="yt"] .tile,
+  html:not(.desktop)[data-mode="yt"] .row,
+  html:not(.desktop)[data-mode="yt"] .mob-act-pill,
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .ctl button,
+  html:not(.desktop)[data-mode="yt"] #sheet .btn {
+    box-shadow: none !important;
+    text-shadow: none !important;
+    filter: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .mini #mini-play,
+  html:not(.desktop)[data-mode="yt"] .mini #mini-play.is-on,
+  html:not(.desktop)[data-mode="yt"] .mini #mini-next,
+  html:not(.desktop)[data-mode="yt"] .mini button.b svg {
+    color: #ffffff !important;
+    fill: currentColor !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .mini #mini-play,
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .mini #mini-play.is-on,
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .mini #mini-next {
+    color: #0f0f0f !important;
+  }
+
+  /* B.4: Raf başlıkları 22px/700, "Tümünü çal" 14px/500 çerçeve 1px rgba(255,255,255,0.3) */
+  html:not(.desktop)[data-mode="yt"] .hs-head h2 {
+    font: 700 22px/1.2 Roboto, system-ui, sans-serif !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .hs-play {
+    font: 500 14px/1 Roboto, system-ui, sans-serif !important;
+    padding: 6px 12px !important;
+    min-height: 30px !important;
+    border: 1px solid rgba(255, 255, 255, 0.3) !important;
+    border-radius: 999px !important;
+    background: transparent !important;
+    color: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .hs-play {
+    border-color: rgba(0, 0, 0, 0.25) !important;
+    color: #0f0f0f !important;
+  }
+
+  /* B.7: Tam ekran oynatıcı — kapak tam genişlik, alt gradyan, Parça/Sözler gizli, cümle düzeni sekmeler */
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np-views { display: none !important; }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .over-head {
+    background: transparent !important;
+    border: 0 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .over-head .over-title,
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .over-head h3 {
+    display: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np:not(.lyric-mode) .np-cover {
+    width: 100% !important;
+    max-width: none !important;
+    margin: 0 !important;
+    border-radius: 0 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .mob-player-tabs button {
+    text-transform: none !important;
+    letter-spacing: 0 !important;
+    font: 500 14px/1 Roboto, system-ui, sans-serif !important;
+  }
+
+  /* B.6 & B.8: Sanatçı ve Playlist başlık/eylem sadeleştirme + tutamaç gizleme */
+  html:not(.desktop)[data-mode="yt"] .handle,
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist [data-hero="all"] {
+    display: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist .sheet-hero .nm {
+    font: 700 32px/1.1 Roboto, system-ui, sans-serif !important;
+    text-align: left !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist .hs-head h2,
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist #sheet-sec {
+    text-transform: none !important;
+    letter-spacing: 0 !important;
+  }
+}
+
+/* ==========================================================================
+   YTM Mobil Kritik Düzeltmeler (Madde 1–6)
+   ========================================================================== */
+@media (max-width: 899px) {
+  /* 1. Kapak yer tutucuları (♪ / ≡): resim yüklendiyse kesinlikle gizle */
+  html:not(.desktop)[data-mode="yt"] .art {
+    position: relative !important;
+    overflow: hidden !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .art img {
+    position: relative !important;
+    z-index: 2 !important;
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover !important;
+    display: block !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .art.has-img::after,
+  html:not(.desktop)[data-mode="yt"] .art.has-img::before,
+  html:not(.desktop)[data-mode="yt"] .art:has(img)::after {
+    content: none !important;
+    display: none !important;
+  }
+
+  /* 2. Üst çubuk: yalnızca ortalı YT/SC anahtarı, 48px, kırmızı glow yok, aşağı kaydırınca gizle */
+  html:not(.desktop)[data-mode="yt"] .topbar {
+    height: 48px !important;
+    min-height: 48px !important;
+    padding: 0 16px !important;
+    margin-top: var(--sat, 0px) !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    background: #000000 !important;
+    border: none !important;
+    box-shadow: none !important;
+    transition: transform 180ms ease, opacity 180ms ease !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] .topbar {
+    background: #ffffff !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .topbar.is-hidden {
+    transform: translateY(-100%) !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .topbar .brand,
+  html:not(.desktop)[data-mode="yt"] .topbar .mob-top-search,
+  html:not(.desktop)[data-mode="yt"] .topbar .mob-top-theme,
+  html:not(.desktop)[data-mode="yt"] .topbar .gear,
+  html:not(.desktop)[data-mode="yt"] .topbar .me {
+    display: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .topbar .modesw {
+    position: relative !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .topbar .modesw::before {
+    box-shadow: none !important;
+  }
+
+  /* 3. Tam ekran oynatıcı: üst "Parça | Şarkı sözleri" (.np-tabs) ve "Sözler" hapı kalksın */
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np .np-tabs,
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .np-tabs,
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .mob-act-pill[data-act="lyrics"] {
+    display: none !important;
+    height: 0 !important;
+    overflow: hidden !important;
+    visibility: hidden !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np-seek {
+    accent-color: #ffffff !important;
+    --accent: #ffffff !important;
+  }
+
+  /* 4 & 5. Sheet üst çubuk (SANATÇI / ÇALMA LİSTESİ yazısı ve çerçeveler kalksın) */
+  html:not(.desktop)[data-mode="yt"] #sheet .sheet-head {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    padding: calc(6px + var(--sat, 0px)) 8px 6px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet #sheet-title {
+    display: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet #sheet-back,
+  html:not(.desktop)[data-mode="yt"] #sheet #sheet-more,
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #player-close,
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #player-more {
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    color: #ffffff !important;
+    width: 44px !important;
+    height: 44px !important;
+    min-width: 44px !important;
+    padding: 0 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    border-radius: 999px !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] #sheet #sheet-back,
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] #sheet #sheet-more,
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] #player:not(.is-sc) #player-close,
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] #player:not(.is-sc) #player-more {
+    color: #0f0f0f !important;
+  }
+
+  /* 5. Playlist / Albüm: başlık beyaz, solda 48px yuvarlak ikonlar, sağda 56px beyaz yuvarlak oynat */
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) .sheet-hero .nm {
+    color: #ffffff !important;
+    font: 700 24px/1.2 Roboto, system-ui, sans-serif !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] #sheet:not(.is-artist) .sheet-hero .nm {
+    color: #0f0f0f !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) #sheet-bar {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 12px !important;
+    padding: 8px 16px 16px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) #sheet-bar #sh-shuf,
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) #sheet-bar #sh-add,
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) #sheet-bar #sh-dl {
+    flex: none !important;
+    width: 48px !important;
+    height: 48px !important;
+    min-width: 48px !important;
+    max-width: 48px !important;
+    padding: 0 !important;
+    border-radius: 999px !important;
+    background: rgba(255, 255, 255, 0.1) !important;
+    border: none !important;
+    color: #ffffff !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 0 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) #sheet-bar #sh-play {
+    order: 99 !important;
+    flex: none !important;
+    margin-left: auto !important;
+    width: 56px !important;
+    height: 56px !important;
+    min-width: 56px !important;
+    max-width: 56px !important;
+    padding: 0 !important;
+    border-radius: 999px !important;
+    background: #ffffff !important;
+    border: none !important;
+    color: #0f0f0f !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    font-size: 0 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) #sheet-bar #sh-play svg {
+    color: #0f0f0f !important;
+    fill: #0f0f0f !important;
+    margin-left: 2px !important;
+  }
+  /* Eski ::before çift ikonlarını kaldır */
+  html:not(.desktop)[data-mode="yt"] #sheet:not(.is-artist) #sheet-bar .btn::before {
+    content: none !important;
+    display: none !important;
+  }
+
+  /* 4. Sanatçı hero buton satırı: sağda 56px beyaz oynat, yanında 44px karıştır */
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist .sheet-hero .row-btns,
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist .sheet-hero .hero-btns {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-end !important;
+    width: 100% !important;
+    gap: 12px !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist [data-hero="play"] {
+    flex: none !important;
+    width: 56px !important;
+    height: 56px !important;
+    min-width: 56px !important;
+    max-width: 56px !important;
+    padding: 0 !important;
+    border-radius: 999px !important;
+    background: #ffffff !important;
+    color: #0f0f0f !important;
+    border: none !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist [data-hero="shuffle"] {
+    flex: none !important;
+    width: 44px !important;
+    height: 44px !important;
+    min-width: 44px !important;
+    max-width: 44px !important;
+    padding: 0 !important;
+    border-radius: 999px !important;
+    background: rgba(255, 255, 255, 0.14) !important;
+    color: #ffffff !important;
+    border: none !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #sheet.is-artist [data-hero="shuffle"]::before {
+    content: none !important;
+    display: none !important;
+  }
+}
+
+/* ==========================================================================
+   YTM Mobil Performans, Üst Boşluk, Dinamik Gradyan & Resmi İkonlar
+   ========================================================================== */
+@media (max-width: 899px) {
+  /* 1. Performans: dikey bölümlerde content-visibility: auto geri açıldı */
+  html:not(.desktop)[data-mode="yt"] .hs {
+    content-visibility: auto !important;
+    contain-intrinsic-size: auto 320px !important;
+  }
+
+  /* 2. Çift --sat boşluğu düzeltildi: oynatıcı üst çubuğu tek inset + 48px, şeffaf */
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) {
+    padding-top: 0 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) .over-head {
+    position: relative !important;
+    z-index: 5 !important;
+    height: calc(var(--sat, 0px) + 48px) !important;
+    min-height: calc(var(--sat, 0px) + 48px) !important;
+    padding: var(--sat, 0px) 8px 0 !important;
+    margin: 0 !important;
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+
+  /* 3. Tam ekran oynatıcı dinamik kapak rengi gradyanı + beyaz seek bar */
+  html:not(.desktop)[data-mode="yt"]:not([data-theme="light"]) #player:not(.is-sc) {
+    background: linear-gradient(180deg, color-mix(in srgb, var(--player-accent, #1f1f1f) 62%, #000000) 0%, #000000 72%) !important;
+    transition: none !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np-seek {
+    accent-color: #ffffff !important;
+    background: transparent !important;
+    background-image: none !important;
+  }
+
+  /* 4. Alt navigasyon: resmi 26px Material Symbols Rounded, etiket 12px/600 */
+  html:not(.desktop)[data-mode="yt"] .bnav > button,
+  html:not(.desktop)[data-mode="yt"] .bnav > button.bn-yt-extra {
+    font: 600 12px/1.15 Roboto, system-ui, sans-serif !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .bnav > button .g svg {
+    width: 26px !important;
+    height: 26px !important;
+  }
+
+  /* Güçlendirilmiş okunabilir ağırlıklar: gövde 500, satır/mini başlık 600, başlıklar 700 */
+  html:not(.desktop)[data-mode="yt"] .row .ar,
+  html:not(.desktop)[data-mode="yt"] .card .ar,
+  html:not(.desktop)[data-mode="yt"] .sec,
+  html:not(.desktop)[data-mode="yt"] .mini .ar {
+    font-weight: 500 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] .row .nm,
+  html:not(.desktop)[data-mode="yt"] .card .nm,
+  html:not(.desktop)[data-mode="yt"] .mini .nm {
+    font-weight: 600 !important;
+  }
+}
+
+/* ==========================================================================
+   YTM Tam Ekran Oynatıcı: Edge-to-edge kapak + yüzen şeffaf üst bar
+   (Video ve SoundCloud modlarına dokunmaz)
+   ========================================================================== */
+@media (max-width: 899px) {
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc):has(#np:not(.lyric-mode):not(.is-wide)) {
+    --ytm-p-bg: color-mix(in srgb, var(--player-accent, #1f1f1f) 58%, black);
+    /* Keep the backdrop solid through the entire square cover. */
+    background: linear-gradient(var(--ytm-p-bg) 100vw, var(--ytm-p-end, black) calc(100vw + 38dvh)) !important;
+  }
+  html:not(.desktop)[data-mode="yt"][data-theme="light"] #player:not(.is-sc):has(#np:not(.lyric-mode):not(.is-wide)) {
+    --ytm-p-bg: color-mix(in srgb, var(--player-accent, white) 35%, white);
+    --ytm-p-end: white;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc):has(#np:not(.lyric-mode):not(.is-wide)) > .over-head {
+    position: absolute !important;
+    inset: 0 0 auto !important;
+    z-index: 20 !important;
+    background: transparent !important;
+    padding: var(--sat, 0px) 8px 0 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc):has(#np:not(.lyric-mode):not(.is-wide)) #now-page {
+    padding-top: 0 !important;
+    margin-top: 0 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc):has(#np:not(.lyric-mode):not(.is-wide)) #np {
+    padding-top: 0 !important;
+    margin-top: 0 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc):has(#np:not(.lyric-mode):not(.is-wide)) #np .mob-player-tabs {
+    margin-top: clamp(0px, 100dvh - 100vw - 360px, 48px);
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc):has(#np:not(.lyric-mode):not(.is-wide)) #np .np-cover {
+    width: 100vw !important;
+    max-width: none !important;
+    margin: 0 calc(50% - 50vw) clamp(-32px, -4dvh, -16px) !important;
+    aspect-ratio: 1 !important;
+    position: relative !important;
+    background: transparent !important;
+    -webkit-mask-image: linear-gradient(black 65%, transparent);
+    mask-image: linear-gradient(black 65%, transparent);
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc):has(#np:not(.lyric-mode):not(.is-wide)) #np .np-cover,
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc):has(#np:not(.lyric-mode):not(.is-wide)) #np .np-cover .art,
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc):has(#np:not(.lyric-mode):not(.is-wide)) #np .np-cover img {
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    border: 0 !important;
+  }
+  html:not(.desktop)[data-mode="yt"] #player:not(.is-sc):has(#np:not(.lyric-mode):not(.is-wide)) #np .np-cover::after {
+    content: "";
+    position: absolute;
+    inset: 0 0 auto !important;
+    height: 96px !important;
+    background: linear-gradient(rgba(0,0,0,.6), transparent) !important;
+    pointer-events: none;
+    z-index: 3;
+  }
+}
+
+/* Android: paint only visible list rows and keep scroll estimates stable. */
+html:not(.desktop) {
+  --blur: none !important;
+  --mob-shadow: none !important;
+}
+html:not(.desktop) :is(.row, .scs-tr, .scp-tr, .ls-song) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 60px;
+}
+html:not(.desktop) #queue .row:has(~ .is-cur) { opacity: .45; }
+html:not(.desktop) :is(.art-bg, .art-hero .art-bg, .mini, .scrim, .menu, .sheet-head, .over-head, .bnav, .topbar) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: none !important;
+}
+html:not(.desktop) .art-hero .art-bg { filter: none !important; }
+html:not(.desktop) :is(button, .row, .card, .tile, .lyric-line, .lyric-word, .upd-bar i, .mini, .prog, .over, .sheet, .menu, .switch, .btn) {
+  transition-property: transform, opacity !important;
+}
+html:not(.desktop) #player.a-in, html:not(.desktop) .scrim .menu { animation-name: mob-up; }
+html:not(.desktop) #player.a-out, html:not(.desktop) .scrim.a-out .menu { animation-name: mob-down; }
+@keyframes mob-up { from { transform: translateY(100%); } }
+@keyframes mob-down { to { transform: translateY(100%); } }
+html:not(.desktop) #player .previous-bg {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+
+html:not(.desktop) #sc-wave-fill { position: absolute; bottom: 0; left: 0; overflow: hidden; pointer-events: none; }
+html:not(.desktop) #sc-wave-fill canvas { height: 100%; max-width: none; display: block; }
+
+/* Keep WebView buttons outside the native texture's touch bounds. */
+html:not(.desktop) .mobile-video-option { display: grid; grid-template-columns: minmax(0,1fr) auto; }
+html:not(.desktop) .mobile-video-option .txt { display: contents; }
+html:not(.desktop) .mobile-video-option .d { grid-column: 1 / -1; grid-row: 2; white-space: nowrap; font-size: clamp(9px, 2.7vw, 13px); }
+html:not(.desktop) .mobile-video-option .switch { grid-area: 1 / 2; }
+html:not(.desktop) #settings .opt[hidden] { display: none !important; }
+html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) > .over-head {
+  position: absolute !important; inset: 0 0 auto !important; z-index: 30 !important;
+  height: calc(var(--sat,0px) + 56px) !important; padding: calc(var(--sat,0px) + 8px) 8px 0 !important;
+  background: transparent !important; border: none !important; box-shadow: none !important;
+  pointer-events: none;
+}
+html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) > .over-head button { pointer-events: auto; }
+html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np.is-wide:not(.lyric-mode) .np-track {
+  --video-head: calc(var(--sat,0px) + 60px);
+  position: relative; padding-top: var(--video-head); justify-content: flex-start;
+  gap: 2dvh !important;
+}
+html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np.is-wide:not(.lyric-mode) .np-vtext:not([hidden]) {
+  position: absolute; top: calc(var(--sat,0px) + 12px); z-index: 8; justify-content: center;
+}
+html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np.is-wide:not(.lyric-mode) .np-cover {
+  width: 100vw !important; margin: 0 calc(50% - 50vw) !important; border-radius: 0 !important; overflow: visible !important;
+}
+html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np.is-wide:not(.lyric-mode) .np-cover .art {
+  position: absolute; inset: calc(-1 * var(--video-head)) 0 0; height: calc(100% + var(--video-head)) !important;
+  border-radius: 0 !important;
+}
+html:not(.desktop)[data-mode="yt"] #player:not(.is-sc) #np.is-wide:not(.lyric-mode) .np-cover::after {
+  inset: calc(-1 * var(--video-head)) 0 auto !important; height: var(--video-head) !important;
+  background: linear-gradient(#0009,transparent) !important;
+}
+
+/* Android lyrics use the existing full player, including its seek input. */
+@media (max-width: 899px) {
+  html:not(.desktop) #player.lyrics-open > .over-head {
+    position: absolute !important; inset: 0 0 auto !important; z-index: 30 !important;
+    background: transparent !important; border: 0 !important; box-shadow: none !important;
+    padding: calc(var(--sat,0px) + 8px) 8px 0 !important;
+    height: calc(var(--sat,0px) + 56px) !important;
+    pointer-events: none;
+  }
+  html:not(.desktop) #player.lyrics-open > .over-head button {
+    color: white !important; background: transparent !important; pointer-events: auto;
+    align-self: flex-start; margin: 0 !important;
+  }
+  html:not(.desktop) #player.lyrics-open > .over-head h3 { display: none !important; }
+  html:not(.desktop)[data-mode] #player.lyrics-open #now-page {
+    padding: 0 0 calc(8px + var(--sab,0px)) !important; margin: 0 !important;
+    height: 100%; overflow: hidden !important;
+  }
+  html:not(.desktop)[data-mode] #player.lyrics-open #np.lyric-mode {
+    padding: 0 !important; margin: 0 !important; gap: 0 !important;
+    height: 100%; min-height: 0; width: 100%; background: transparent !important;
+  }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-lyrics {
+    flex: 1 1 0; min-height: 0; margin: 0; gap: 0; background: transparent;
+  }
+  html:not(.desktop) #player.lyrics-open #np-lyrics .lyrics-head {
+    display: flex !important; order: 3; align-items: center; justify-content: center;
+    gap: 6px; padding: 0 12px; margin: 0; font-size: 11px; color: #ffffff8c;
+    background: none; border: 0;
+  }
+  html:not(.desktop) #player.lyrics-open #np-lyrics #lyrics-refresh {
+    width: 34px; height: 34px; color: #ffffffad; background: transparent; border: none;
+  }
+  html:not(.desktop) #player.lyrics-open #np-lyrics #lyrics-credit:empty { display: none; }
+  html:not(.desktop) #player.lyrics-open #np-lyrics #lyrics-lines {
+    padding: 0 6vw !important; margin: 0; overflow-y: auto; overscroll-behavior: contain;
+    -webkit-mask-image: linear-gradient(transparent, black 12%, black 82%, transparent);
+    mask-image: linear-gradient(transparent, black 12%, black 82%, transparent);
+  }
+  html:not(.desktop) #player.lyrics-open #lyrics-lines::before,
+  html:not(.desktop) #player.lyrics-open #lyrics-lines::after {
+    content: ""; display: block; height: 38%; flex: none;
+  }
+  html:not(.desktop) #player.lyrics-open #lyrics-lines .lyric-line {
+    background: none !important; box-shadow: none !important; border: 0 !important;
+    color: white !important; opacity: .5; transform: scale(.94); transform-origin: center;
+    font: 650 clamp(18px,5vw,24px)/1.38 var(--sans);
+    transition: opacity 180ms ease, transform 180ms ease;
+  }
+  html:not(.desktop) #player.lyrics-open #lyrics-lines .lyric-line::before { display: none !important; }
+  html:not(.desktop) #player.lyrics-open #lyrics-lines .lyric-word { color: inherit !important; }
+  html:not(.desktop) #player.lyrics-open #lyrics-lines .lyric-line.is-current { opacity: 1; transform: scale(1.06); }
+}
+
+@media (max-width: 899px) {
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode .np-tabs,
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track :is(.np-vtext, .np-fav, .np-badges, .np-views, .np-album, .mob-np-acts, .mob-player-tabs, #c-shuf, #c-rep, .np-abctl, .np-ab, #np-dur) { display: none !important; }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track {
+    position: relative; box-sizing: border-box; flex: none !important;
+    display: grid !important; grid-template-columns: 48px minmax(0,1fr) auto !important;
+    grid-template-areas: "art meta ctl" !important; grid-template-rows: 48px;
+    align-items: center; gap: clamp(6px,2vw,12px) !important;
+    width: calc(100% - 24px) !important; margin: 0 12px !important; padding: 12px 10px 24px !important;
+    border-radius: 16px !important; border: none !important; box-shadow: none !important;
+    overflow: hidden; background: rgba(26,26,30,.85) !important;
+    background: color-mix(in srgb, color-mix(in srgb, var(--player-accent,#43434a) 36%,black) 85%,transparent) !important;
+  }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track .np-cover, html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track #np-art, html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track #np-art img {
+    width: 48px !important; height: 48px !important; aspect-ratio: 1 !important;
+    object-fit: cover; border-radius: 8px !important; overflow: hidden; margin: 0 !important;
+    border: 0 !important; box-shadow: none !important;
+  }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track .np-cover::after { display: none !important; }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track .np-meta { min-width: 0; overflow: hidden; margin: 0 !important; padding: 0 !important; }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track #np-title, html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track #np-artist {
+    display: block !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    margin: 0 !important; padding: 0 !important; font: 600 16px/1.3 var(--sans) !important; color: white !important;
+  }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track #np-artist { font: 400 14px/1.4 var(--sans) !important; color: #c4c4c9 !important; }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track .ctl { display: flex !important; width: auto !important; margin: 0 !important; padding: 0 !important; gap: 0 !important; }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track .ctl button {
+    display: grid; place-items: center; border: 0 !important; box-shadow: none !important;
+    min-width: 0 !important; width: clamp(32px,10vw,44px) !important; height: 44px !important;
+    padding: 0 !important; color: white !important; background: transparent !important;
+  }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track .ctl #c-play {
+    width: 44px !important; height: 44px !important; border-radius: 50% !important;
+    background: white !important; color: black !important;
+  }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track .ctl .ico { width: 22px !important; height: 22px !important; color: inherit !important; }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track .np-seek {
+    position: absolute !important; grid-area: auto; inset: auto 0 0 !important;
+    z-index: 4; width: 100% !important; height: 24px; margin: 0 !important; padding: 0;
+  }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track #np-seek {
+    --line-h: 3px;
+    display: block; appearance: none; width: 100%; height: 24px !important;
+    margin: 0; padding: 0; touch-action: none; background: none !important;
+  }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track #np-seek:active { --line-h: 6px; }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track #np-seek::-webkit-slider-runnable-track {
+    height: 24px !important; border-radius: 0 !important; border: 0 !important;
+    background: linear-gradient(to right, white var(--p,0%), #ffffff38 var(--p,0%)) left bottom / 100% var(--line-h) no-repeat !important;
+  }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track #np-seek::-webkit-slider-thumb {
+    appearance: none; opacity: 0; width: 2px !important; height: 24px !important; margin: 0 !important;
+  }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track .np-times {
+    display: none !important; position: absolute; bottom: 16px;
+    left: clamp(32px,var(--seek-x,50%),calc(100% - 32px)); transform: translateX(-50%);
+    margin: 0; padding: 4px 8px; border-radius: 10px; font: 600 12px/1.2 var(--sans);
+    color: white; background: #101014ed; pointer-events: none;
+  }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track .np-seek:has(#np-seek:active) .np-times { display: block !important; }
+  html:not(.desktop) #player.lyrics-open #np.lyric-mode #np-track #np-pos { color: white !important; }
+}
+
+#fm-retry:not([hidden]) {
+  position:fixed; bottom:calc(126px + var(--sab,0px)); left:5%; width:90%;
+  z-index:2147483646; display:flex; align-items:center; justify-content:space-between;
+  box-sizing:border-box; padding:8px 14px; border-radius:14px;
+  background:#292929; color:white; font-size:14px;
+}
+#fm-retry button { color:#a8e4ff; font-weight:700; min-height:44px; background:none; border:none }
+.fm-wait :is(#mini-play,#pb-play,#c-play,#np-vplay,#sc-play) { position:relative }
+.fm-wait :is(#mini-play,#pb-play,#c-play,#np-vplay,#sc-play) > * { visibility:hidden }
+.fm-wait :is(#mini-play,#pb-play,#c-play,#np-vplay,#sc-play)::after {
+  content:""; position:absolute; inset:0; margin:auto; width:16px; height:16px;
+  border:2px solid currentColor; border-right-color:transparent;
+  border-radius:50%; animation:fm-spin .7s linear infinite;
+}
+@keyframes fm-spin { to {transform:rotate(360deg)} }

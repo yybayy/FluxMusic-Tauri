@@ -77,20 +77,34 @@ impl Song {
     }
 
     pub fn to_json(&self) -> Value {
-        json!({
+        let value = json!({
             "id": self.id, "title": self.title, "artist": self.artist, "album": self.album, "dur": self.duration_sec,
             "thumb": self.thumb, "file": self.file, "addedAt": self.added_at, "liked": self.liked,
             "playedAt": self.played_at, "plays": self.plays, "video": self.video,
-        })
+        });
+        #[cfg(target_os = "android")]
+        let value = {
+            let mut value = value;
+            value["musicVideo"] = json!(self.video);
+            value
+        };
+        value
     }
 
     pub fn ui_json(&self) -> Value {
-        json!({
+        let value = json!({
             "id": self.id, "title": self.title, "artist": self.artist, "album": self.album, "dur": self.duration_sec,
             "thumb": self.thumb, "dl": self.offline(), "av": java_hash(&self.thumb), "local": self.is_local(),
             "sc": self.is_sc(), "liked": self.liked, "addedAt": self.added_at, "playedAt": self.played_at,
             "plays": self.plays, "wide": self.video,
-        })
+        });
+        #[cfg(target_os = "android")]
+        let value = {
+            let mut value = value;
+            value["musicVideo"] = json!(self.video);
+            value
+        };
+        value
     }
 
     pub fn from_json(o: &Value) -> Option<Song> {
@@ -125,6 +139,9 @@ impl Song {
             liked: o.get("liked").and_then(|v| v.as_bool()).unwrap_or(false),
             played_at: o.get("playedAt").and_then(|v| v.as_i64()).unwrap_or(0),
             plays: o.get("plays").and_then(|v| v.as_i64()).unwrap_or(0) as i32,
+            #[cfg(target_os = "android")]
+            video: o.get("musicVideo").and_then(Value::as_bool).unwrap_or(false),
+            #[cfg(not(target_os = "android"))]
             video: o.get("video").and_then(|v| v.as_bool()).unwrap_or(false)
                 || o.get("wide").and_then(|v| v.as_bool()).unwrap_or(false)
                 || ((o.get("id").and_then(|v| v.as_str()).unwrap_or("").starts_with("yt:")) && crate::thumbs::is_video_thumb(o.get("thumb").and_then(|v| v.as_str()).unwrap_or(""))),
@@ -253,6 +270,7 @@ impl Library {
                     }
                     // Eski kayıtta bayrak yoksa video kapak adresinden türet;
                     // bir kez işaretleyip diske yaz ki açılışlar tekrar bakmasın.
+                    #[cfg(not(target_os = "android"))]
                     if s.is_yt() && !s.video && crate::thumbs::is_video_thumb(&s.thumb) {
                         s.video = true;
                         backfill = true;
@@ -320,6 +338,9 @@ impl Library {
                         old.duration_sec
                     },
                     thumb,
+                    #[cfg(target_os = "android")]
+                    video: s.video,
+                    #[cfg(not(target_os = "android"))]
                     video: old.video || s.video,
                     file: old.file.clone().or_else(|| s.file.clone()),
                     ..old.clone()

@@ -187,12 +187,60 @@ pub fn clear_cookies() {
     }
 }
 
+pub fn warm_restored(id: &str) -> Option<String> {
+    let vm = vm()?;
+    let mut guard = attach(&vm)?;
+    let env = &mut *guard;
+    let class = bridge(env)?;
+    call(env, &class, "warmRestored", id)
+}
+
+pub fn warm_visible(ids: &str) -> Option<String> {
+    let vm = vm()?;
+    let mut guard = attach(&vm)?;
+    let env = &mut *guard;
+    let class = bridge(env)?;
+    call(env, &class, "warmVisible", ids)
+}
+
 pub fn resolve_yt(video_id: &str) -> Option<String> {
     let vm = vm()?;
     let mut guard = attach(&vm)?;
     let env = &mut *guard;
     let class = bridge(env)?;
     call(env, &class, "resolveYt", video_id)
+}
+
+/// Video isteği: kalite yüksekliğiyle YouTube medya çözümleme (JSON yanıt).
+pub fn resolve_yt_media(video_id: &str, video: bool, height: u32) -> Option<String> {
+    let vm = vm()?;
+    let mut guard = attach(&vm)?;
+    let env = &mut *guard;
+    let class = bridge(env)?;
+    let req = serde_json::json!({"id": video_id, "video": video, "height": height}).to_string();
+    call(env, &class, "resolveYtMedia", &req)
+}
+
+/// Video yüzeyi dikdörtgenini Kotlin tarafına iletir (CSS piksel + dpr).
+pub fn set_video_rect(visible: bool, x: i32, y: i32, w: i32, h: i32, dpr: f64) {
+    let Some(vm) = vm() else { return };
+    let Some(mut guard) = attach(&vm) else { return };
+    let env = &mut *guard;
+    let Some(class) = bridge(env) else { return };
+    let text = serde_json::json!({
+        "visible": visible, "x": x, "y": y, "w": w, "h": h, "dpr": dpr
+    })
+    .to_string();
+    let Ok(arg) = env.new_string(text) else {
+        clear(env);
+        return;
+    };
+    if env
+        .call_static_method(class, "setVideoRect", "(Ljava/lang/String;)V", &[JValue::Object(&arg)])
+        .is_err()
+    {
+        clear(env);
+    }
 }
 
 pub fn search_yt(q: &str) -> Option<String> {
@@ -247,6 +295,13 @@ fn handle_event(text: &str) {
             p.mobile_status(p.position_ms(), p.duration_ms(), playing);
         }
         "end-file" => p.mobile_ended(),
+        "advanced" => p.mobile_advanced(
+            v.get("id").and_then(|x| x.as_str()).unwrap_or(""),
+        ),
+        "network-ready" => { crate::spawn(async move {
+            crate::net::probe_once().await;
+            p.retry_network();
+        }); },
         "player-error" => {
             let why = v
                 .get("message")
@@ -255,7 +310,7 @@ fn handle_event(text: &str) {
                 .to_string();
             println!("FLUX oynatma hatası: {why}");
             p.app().log.add("ERR", &format!("çalma: {why}"));
-            toast(&why);
+
             p.mobile_error(&why);
         }
         "player-state" => {

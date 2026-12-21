@@ -54,7 +54,6 @@ object PoMinter {
         }
         Handler(Looper.getMainLooper()).post {
             runCatching { mint(ctx, videoId) }.onFailure {
-                android.util.Log.e("FluxPo", "FLUX PO basım hatası: ${it.message}")
                 synchronized(lock) { minting = false }
             }
         }
@@ -74,7 +73,6 @@ object PoMinter {
     private val POT_RE = Regex("""[?&]pot=([^&]+)""")
 
     private fun mint(ctx: Context, seedVideo: String) {
-        android.util.Log.d("FluxPo", "FLUX PO basımı başlatılıyor ($seedVideo)")
         val main = Handler(Looper.getMainLooper())
         var web: WebView? = null
         var done = false
@@ -91,7 +89,6 @@ object PoMinter {
                     tokenVideo = seedVideo
                     mintedAt = System.currentTimeMillis()
                 }
-                android.util.Log.d("FluxPo", "FLUX PO basıldı ($seedVideo, ${pot.length} karakter)")
             } else {
                 android.util.Log.w("FluxPo", "FLUX PO basılamadı (zaman aşımı)")
             }
@@ -139,7 +136,6 @@ object PoMinter {
             webChromeClient = android.webkit.WebChromeClient()
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String) {
-                    android.util.Log.d("FluxPo", "FLUX sayfa yüklendi: ${url.take(60)}")
                     runCatching { view.evaluateJavascript(hook, null) }
                     main.postDelayed({ pollOnce() }, 300)
                 }
@@ -148,7 +144,6 @@ object PoMinter {
                     request: WebResourceRequest,
                     error: android.webkit.WebResourceError
                 ) {
-                    android.util.Log.w("FluxPo", "FLUX sayfa hatası: ${error.errorCode} ${error.description} ${request.url}")
                 }
                 override fun shouldInterceptRequest(
                     view: WebView,
@@ -157,7 +152,6 @@ object PoMinter {
                     val url = request.url?.toString() ?: return null
                     val m = POT_RE.find(url) ?: return null
                     val isVp = url.contains("videoplayback")
-                    android.util.Log.d("FluxPo", "FLUX pot istek: vp=$isVp ${url.take(90)}")
                     if (!isVp) return null
                     val pot = runCatching { android.net.Uri.decode(m.groupValues[1]) }.getOrNull()
                         ?: return null
@@ -210,7 +204,7 @@ object PoMinter {
                 if(!pot){try{var es=performance.getEntriesByType('resource')||[];
                 for(var i=es.length-1;i>=0;i--){var n=es[i].name||'';
                 if(n.indexOf('videoplayback')<0)continue;
-                var m=n.match(/[?&]pot=([^&]+)/);if(m&&m[1]){pot=decodeURIComponent(m[1]);break;}}}}catch(e){}}
+                var m=n.match(/[?&]pot=([^&]+)/);if(m&&m[1]){pot=decodeURIComponent(m[1]);break;}}}catch(e){}}
                 if(window.FluxPoBridge&&pot&&vd){window.FluxPoBridge.onMinted(pot,vd);}
                 if(window.FluxPoBridge&&window.FluxPoBridge.logState){window.FluxPoBridge.logState('kopru=var video='+(v?('dur='+v.duration+' hazir='+v.readyState+' oynuyor='+!v.paused+' hata='+(v.error?v.error.message:'')):'yok')+' potVar='+(pot?'evet':'yok'));}
                 return pot?'var':'yok';
@@ -233,7 +227,6 @@ object PoMinter {
         /** Teşhis: oynatıcının <video> durumu (yalnız log). */
         @android.webkit.JavascriptInterface
         fun logState(msg: String?) {
-            android.util.Log.d("FluxPo", "FLUX video durumu: $msg")
         }
     }
 }

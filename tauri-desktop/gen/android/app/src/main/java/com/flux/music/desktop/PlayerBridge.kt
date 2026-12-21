@@ -18,22 +18,45 @@ object PlayerBridge {
     /** PO basımı için etkinlik bağlamı (WebView pencereye eklenmeli). */
     private fun poCtx(): Context? = activityRef?.get() ?: appContext
 
+    private var watching = false
+
+    @JvmStatic
+    fun warmRestored(id: String): String {
+        val ctx = poCtx() ?: return ""
+        val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+        if (cm.activeNetwork != null) YtResolver.warmRestored(id, ctx)
+        return ""
+    }
+
+    @JvmStatic
+    fun warmVisible(ids: String): String {
+        YtResolver.warmVisible(ids, poCtx())
+        return ""
+    }
+
     fun init(context: Context) {
         appContext = context.applicationContext
         if (context is android.app.Activity) {
             activityRef = java.lang.ref.WeakReference(context)
         }
-        // Teşhis: uygulama içinden DNS çözümü (sorun ağ mı, ad çözümü mü?).
-        Thread {
-            for (h in listOf("www.youtube.com", "youtubei.googleapis.com", "soundcloud.com")) {
-                try {
-                    val a = java.net.InetAddress.getAllByName(h)
-                    android.util.Log.d("FluxDns", "FLUX DNS $h -> " + a.joinToString())
-                } catch (e: Throwable) {
-                    android.util.Log.e("FluxDns", "FLUX DNS $h -> " + e.javaClass.simpleName + ": " + e.message)
-                }
+        if (android.os.Build.VERSION.SDK_INT >= 24 && !watching) {
+            val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+            runCatching {
+                cm.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                    private var last: android.net.Network? = null
+                    override fun onLost(network: android.net.Network) { if (last == network) last = null }
+                    override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
+                        if (!caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                            last = null
+                        } else if (network != last) {
+                            last = network
+                            send(JSONObject().put("event", "network-ready").toString())
+                        }
+                    }
+                })
+                watching = true
             }
-        }.start()
+        }
         // JNI sınıf önbelleği: Java ana iş parçacığında sınıfı Rust'a tanıt.
         runCatching { nativeInit() }
         // PO-token basımı: açılışta başlat (seed video; hedef videoda tazelenir).
@@ -74,9 +97,25 @@ object PlayerBridge {
                     o.optString("artist"),
                     o.optString("art"),
                     o.optBoolean("play", true),
-                    o.optLong("durMs", 0)
+                    o.optLong("durMs", 0),
+                    o.optString("audio", ""),
+                    o.optBoolean("video", false),
+                    o.optString("id", "")
                 )
             }
+            "preload" -> {
+                PlaybackService.preload(
+                    o.optString("url"),
+                    o.optString("title"),
+                    o.optString("artist"),
+                    o.optString("art"),
+                    o.optLong("durMs", 0),
+                    o.optString("audio", ""),
+                    o.optBoolean("video", false),
+                    o.optString("id", "")
+                )
+            }
+            "clearnext" -> PlaybackService.clearNext()
             "play" -> PlaybackService.play()
             "pause" -> PlaybackService.pause()
             "stop" -> PlaybackService.stopNow()
@@ -120,10 +159,8 @@ object PlayerBridge {
         return try {
             // Token videoId'ye de bağlı: hedef video için taze token basılması gerekir.
             val u = YtResolver.audioUrlByVideoId(videoId, poCtx())
-            android.util.Log.d("FluxResolve", "FLUX çözümleme tamam: ${if (u == null) "adres yok" else u.take(60)}")
             u
         } catch (e: Throwable) {
-            android.util.Log.e("FluxResolve", "FLUX çözümleme hatası: " + e.javaClass.simpleName + ": " + e.message, e)
             null
         }
     }
@@ -132,4 +169,47 @@ object PlayerBridge {
     @JvmStatic
     fun searchYt(query: String): String =
         runCatching { YtResolver.searchJson(query) }.getOrElse { "[]" }
+
+    /**
+     * YouTube medya çözümleme: istek JSON'u {"id","video","height"} →
+     * {"url","audio"?,"video"} JSON'u (video istenmezse ses adresi).
+     */
+    @JvmStatic
+    fun resolveYtMedia(reqJson: String): String? {
+        return try {
+            val o = JSONObject(reqJson)
+            YtResolver.resolveMedia(
+                o.optString("id"),
+                o.optBoolean("video", false),
+                o.optInt("height", 720),
+                poCtx()
+            )
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
+    /** Video yüzeyi dikdörtgeni (WebView CSS pikseli + dpr). */
+    @JvmStatic
+    fun setVideoRect(json: String) {
+        runCatching {
+            val o = JSONObject(json)
+            val a = activityRef?.get() as? MainActivity ?: return
+            a.setVideoRect(
+                o.optBoolean("visible", false),
+                o.optInt("x", 0), o.optInt("y", 0),
+                o.optInt("w", 0), o.optInt("h", 0),
+                o.optDouble("dpr", 1.0)
+            )
+        }
+    }
+
+    /** Oynatıcı video en-boy oranını bildirdi. */
+    @JvmStatic
+    fun setVideoAspect(w: Int, h: Int) {
+        runCatching {
+            val a = activityRef?.get() as? MainActivity ?: return
+            a.setVideoAspect(w, h)
+        }
+    }
 }

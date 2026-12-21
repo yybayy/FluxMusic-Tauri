@@ -93,6 +93,8 @@ struct Inner {
     retried: HashSet<String>,
     /// Hata sonrası otomatik yeniden yükleme mi? Öyleyse `retried` korunur.
     retry_load: bool,
+    #[cfg(target_os = "android")]
+    video_active: bool,
     volume: i32,
     ab_a: i64,
     ab_b: i64,
@@ -128,11 +130,12 @@ pub struct MpvPlayer {
 struct ResolvedStream {
     url: String,
     audio: Option<String>,
+    video: bool,
 }
 
 impl ResolvedStream {
     fn audio_only(url: String) -> Self {
-        ResolvedStream { url, audio: None }
+        ResolvedStream { url, audio: None, video: false }
     }
 }
 
@@ -187,6 +190,8 @@ impl MpvPlayer {
                 errors_in_row: 0,
                 retried: HashSet::new(),
                 retry_load: false,
+                #[cfg(target_os = "android")]
+                video_active: false,
                 volume,
                 ab_a: -1,
                 ab_b: -1,
@@ -213,6 +218,11 @@ impl MpvPlayer {
     /// Arayüzden video alanının dikdörtgenini al (CSS px + dpr).
     pub fn set_video_rect(&self, visible: bool, x: i32, y: i32, w: i32, h: i32, dpr: f64) {
         *self.video_rect.lock().unwrap() = Some(VideoRect { visible, x, y, w, h, dpr });
+        #[cfg(target_os = "android")]
+        {
+            crate::mobile::set_video_rect(visible, x, y, w, h, dpr);
+            return;
+        }
         self.apply_video_window();
     }
 
@@ -247,22 +257,25 @@ impl MpvPlayer {
         if rect.visible {
             let app = APP_HWND.load(Ordering::SeqCst);
             if app != 0 {
-                if let Some((ox, oy)) = win::client_origin(app) {
-                    let scale = if rect.dpr > 0.0 { rect.dpr } else { 1.0 };
-                    let x = ox + (rect.x as f64 * scale).round() as i32;
-                    let y = oy + (rect.y as f64 * scale).round() as i32;
-                    let w = ((rect.w as f64 * scale).round() as i32).max(1);
-                    let h = ((rect.h as f64 * scale).round() as i32).max(1);
-                    win::place(raw, x, y, w, h);
-                }
+                // Alt pencere (child) koordinatları ebeveynin istemci alanına
+                // göredir; ekran koordinatı gerekmez. Pencere taşınsa bile
+                // Windows alt pencereyi otomatik takip eder.
+                let scale = if rect.dpr > 0.0 { rect.dpr } else { 1.0 };
+                let x = (rect.x as f64 * scale).round() as i32;
+                let y = (rect.y as f64 * scale).round() as i32;
+                let w = ((rect.w as f64 * scale).round() as i32).max(1);
+                let h = ((rect.h as f64 * scale).round() as i32).max(1);
+                win::place(raw, x, y, w, h);
             }
             if !self.video_shown.swap(true, Ordering::SeqCst) {
                 win::show(raw, true);
             }
         } else if fresh || self.video_shown.swap(false, Ordering::SeqCst) {
             // mpv video penceresi görünür doğar. Kapak alanı gizliyken (çalar
-            // kapalı / ses parçası) hemen gizle; yoksa ekranda takılı kalır.
-            win::show(raw, false);
+            // kapalı / ses parçası) pencereyi ekran dışına taşı; SW_HIDE
+            // kullanmıyoruz çünkü --force-window=no ile gizlenen pencere
+            // mpv tarafından yok edilebilir ve bir daha görünmez.
+            win::place(raw, -32000, -32000, 1, 1);
         }
     }
 
@@ -367,6 +380,14 @@ impl MpvPlayer {
             .map(|s| s.ui_json())
             .unwrap_or(Value::Null);
         // Süre oynatıcıdan gelmediyse (ör. HLS TIME_UNSET) şarkı meta verisinin süresi.
+        #[cfg(target_os = "android")]
+        let cur = {
+            let mut cur = cur;
+            if let Some(obj) = cur.as_object_mut() {
+                obj.insert("wide".into(), json!(self.inner.lock().unwrap().video_active));
+            }
+            cur
+        };
         let dur_fb = self.dur_ms.load(Ordering::SeqCst);
         let dur_val = if dur_fb > 0 {
             dur_fb
@@ -415,7 +436,7 @@ impl MpvPlayer {
             "--no-border".into(),
             "--osc=no".into(),
             "--osd-level=0".into(),
-            "--force-window=no".into(),
+            "--force-window=yes".into(),
             "--input-default-bindings=no".into(),
             "--no-terminal".into(),
             "--ytdl=no".into(),
@@ -424,16 +445,17 @@ impl MpvPlayer {
             format!("--input-ipc-server={}", self.ipc_path),
             "--demuxer-max-bytes=16MiB".into(),
             "--demuxer-max-back-bytes=4MiB".into(),
+            "--demuxer-readahead-secs=2".into(),
             format!("--user-agent={}", crate::net::UA),
-            "--http-header-fields=Origin: https://www.youtube.com,Referer: https://www.youtube.com/"
-                .into(),
+            "--http-header-fields=Accept: */*".into(),
         ];
         args.extend(more.iter().cloned());
         let mut cmd = std::process::Command::new(exe);
+        let ferr = std::fs::File::create("C:/Users/bay/AppData/Local/Temp/mpv_stderr.log").ok();
         cmd.args(&args)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
+            .stderr(ferr.map(std::process::Stdio::from).unwrap_or(std::process::Stdio::null()));
         crate::util::hide_console(&mut cmd);
         let child = match cmd.spawn() {
             Ok(c) => c,
@@ -488,7 +510,7 @@ impl MpvPlayer {
         // Yeni parça yüklenirken (state 2) eski parçanın ticker/onEvents
         // olayları konumu saniyelerce geri yazıyordu; ilerleme çubuğu bu
         // yüzden eski konumda kalıp geç sıfırlanıyordu. Konum/süre yazılmaz.
-        if g.state != 2 {
+        if g.state != 2 && g.state != 5 {
             self.pos_ms.store(pos.max(0), Ordering::SeqCst);
             if dur > 0 {
                 self.dur_ms.store(dur, Ordering::SeqCst);
@@ -529,7 +551,94 @@ impl MpvPlayer {
     /// Android: player hatası (Media3 onPlayerError).
     #[cfg(target_os = "android")]
     pub fn mobile_error(self: &Arc<Self>, msg: &str) {
-        self.on_error(msg);
+        if msg == "Ses akışı açılamadı" {
+            self.mobile_failed();
+        } else {
+            self.on_error(msg);
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn mobile_failed(&self) {
+        let mut g = self.inner.lock().unwrap();
+        g.state = if g.want { 5 } else { 1 };
+        g.started = false;
+        g.want = false;
+        g.load_token += 1;
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn retry_network(self: &Arc<Self>) {
+        let failed = self.inner.lock().unwrap().state == 5;
+        if failed && crate::net::online() { self.play(); }
+    }
+
+    /// Android: ExoPlayer önceden hazırlanan sıradaki parçaya kendisi geçti
+    /// (arada boşluk yok). Sıra dizinini ilerlet; yeni çözümleme/load yok.
+    #[cfg(target_os = "android")]
+    pub fn mobile_advanced(self: &Arc<Self>, adv_id: &str) {
+        let (cur_id, next_idx, len) = {
+            let g = self.inner.lock().unwrap();
+            let cid = if g.index >= 0 {
+                g.items.get(g.index as usize).cloned()
+            } else {
+                None
+            };
+            // Ön yüklü öğenin kimliği kuyrukla eşleşiyorsa onun dizinini kullan
+            // (kuyruk bu arada değiştiyse yanlış parçaya geçilmez).
+            let found = if !adv_id.is_empty() {
+                g.items.iter().position(|x| x == adv_id).map(|p| p as i64)
+            } else {
+                None
+            };
+            (cid, found.unwrap_or(g.index + 1), g.items.len() as i64)
+        };
+        if next_idx < 0 || next_idx >= len {
+            return;
+        }
+        if let Some(id) = cur_id {
+            if let Some(s) = self.app.library.get(&id) {
+                self.app.taste.record_finish(&id, &s.artist);
+            }
+        }
+        self.app.history.flush_open();
+        let (id, want) = {
+            let mut g = self.inner.lock().unwrap();
+            g.index = next_idx;
+            #[cfg(target_os = "android")]
+            { g.video_active = false; }
+            g.next_adds = 0;
+            g.state = 3;
+            g.started = true;
+            g.load_token += 1;
+            g.pending_seek_ms = 0;
+            g.ab_a = -1;
+            g.ab_b = -1;
+            g.fade_out_at = -1;
+            g.fade_token += 1;
+            (g.items[next_idx as usize].clone(), g.want)
+        };
+        self.pos_ms.store(0, Ordering::SeqCst);
+        let dur = self
+            .app
+            .library
+            .get(&id)
+            .map(|s| s.duration_sec * 1000)
+            .unwrap_or(0);
+        self.dur_ms.store(dur, Ordering::SeqCst);
+        if let Some(s) = self.app.library.get(&id) {
+            self.app.taste.record_start(&s);
+        }
+        self.app.library.mark_played_nowrite(&id);
+        if want {
+            self.report_yt_history();
+        }
+        self.kick_suggestions();
+        let me_save = self.clone();
+        crate::spawn(async move {
+            me_save.save();
+        });
+        let _ = self.build_snapshot();
     }
 
     /// Android: parça bitti (Media3 STATE_ENDED).
@@ -759,12 +868,30 @@ impl MpvPlayer {
                     me.tick_crossfade();
                 }
                 me.suggestions.near_end(playing, dur, pos);
-                // Sıradaki 1-2 şarkı: çalma başlar başlamaz ve biteceğine yakın
-                // önceden çözülür. Aynı şarkı için bir kez yapılır (veri/pil).
+                // Sıradaki parça: çalma başlar başlamaz ve biteceğine yakın
+                // önceden çözülür. Anahtar (mevcut + sonraki) değişince yeniden
+                // çalışır; kuyruğa sonradan eklenen parça da önceden hazırlanır.
                 let cid = me.current_id().unwrap_or_default();
-                if playing && dur > 0 && (pos < 3_000 || dur - pos <= 15_000) && cid != warmed {
-                    warmed = cid;
-                    me.prefetch_next();
+                let (next_id, repeat) = {
+                    let g = me.inner.lock().unwrap();
+                    let ni = (g.index.max(0) as usize) + 1;
+                    (g.items.get(ni).cloned().unwrap_or_default(), g.repeat)
+                };
+                let key = format!("{cid}|{next_id}|{repeat}");
+                if playing
+                    && dur > 0
+                    && (pos < 3_000 || dur - pos <= 15_000)
+                    && key != warmed
+                {
+                    warmed = key;
+                    if repeat == 1 || next_id.is_empty() {
+                        // Tek parça tekrarı / kuyruk sonu: ön yüklenen sonraki
+                        // parça yanlış geçişe yol açmasın diye listeden çıkar.
+                        #[cfg(target_os = "android")]
+                        me.clear_preload();
+                    } else {
+                        me.prefetch_next();
+                    }
                 }
             }
         });
@@ -774,7 +901,10 @@ impl MpvPlayer {
         {
             let me3 = self.clone();
             crate::spawn(async move {
-                let mut t = tokio::time::interval(std::time::Duration::from_millis(80));
+                // Çocuk (child) pencere taşımayı Windows otomatik yapar; burada
+                // yalnızca boyut/düzen değişikliklerini yakalamak için periyodik
+                // kontrol yeterlidir.
+                let mut t = tokio::time::interval(std::time::Duration::from_millis(33));
                 t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 t.tick().await;
                 loop {
@@ -894,15 +1024,24 @@ impl MpvPlayer {
         match name {
             "loadfile" => {
                 let url = arr.get(1).and_then(|x| x.as_str()).unwrap_or("");
+                let audio = arr
+                    .get(4)
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .strip_prefix("audio-files-append=")
+                    .unwrap_or("")
+                    .to_string();
+                let video = arr.get(5).and_then(|x| x.as_str()).unwrap_or("") == "flux-video=1";
                 let (title, artist, art, dur_ms) = self
                     .current_id()
                     .and_then(|id| self.app.library.get(&id))
                     .map(|s| (s.title, s.artist, s.thumb, s.duration_sec * 1000))
                     .unwrap_or_default();
                 let want = self.inner.lock().map(|g| g.want).unwrap_or(true);
+                let id = self.current_id().unwrap_or_default();
                 crate::mobile::command(&json!({
                     "cmd": "load", "url": url, "title": title, "artist": artist, "art": art,
-                    "play": want, "durMs": dur_ms
+                    "play": want, "durMs": dur_ms, "audio": audio, "video": video, "id": id
                 }));
             }
             "set_property" => {
@@ -1002,12 +1141,16 @@ impl MpvPlayer {
                 (None, 0)
             }
         };
+        #[cfg(target_os = "android")]
+        let play_video = self.app.prefs.get("playMusicVideos") == "true";
         let (id, tok) = {
             let mut g = self.inner.lock().unwrap();
             if i >= g.items.len() {
                 return;
             }
             g.index = i as i64;
+            #[cfg(target_os = "android")]
+            { g.video_active = false; }
             g.next_adds = 0;
             g.state = 2;
             g.started = false;
@@ -1049,10 +1192,16 @@ impl MpvPlayer {
         self.dur_ms.store(dur, Ordering::SeqCst);
         self.app.library.mark_played_nowrite(&id);
         self.kick_suggestions();
-        self.save();
+        // Kuyruk kaydını arka planda yap: disk yazımı oynatma başlangıcını
+        // geciktirmesin.
+        let me_save = self.clone();
+        crate::spawn(async move { me_save.save(); });
         let me = self.clone();
         println!("FLUX çözümleme başladı: {id}");
         crate::spawn(async move {
+            #[cfg(target_os = "android")]
+            let res = me.resolve(&id, play_video).await;
+            #[cfg(not(target_os = "android"))]
             let res = me.resolve(&id).await;
             let cur = me.inner.lock().unwrap().load_token;
             if cur != tok {
@@ -1061,6 +1210,7 @@ impl MpvPlayer {
             }
             match res {
                 Ok(u) => {
+                    #[cfg(not(target_os = "android"))]
                     println!("FLUX akış adresi alındı: {}", u.url.chars().take(70).collect::<String>());
                     let want = me.inner.lock().unwrap().want;
                     // Önce yeni dosyayı yükle (eski ses kesilir), sonra istenen
@@ -1068,29 +1218,63 @@ impl MpvPlayer {
                     // Video akışı ayrı ses dosyası gerektiriyorsa (YouTube DASH)
                     // aynı dosya girişine ekle: mpv ikisini tek zaman çizelgesinde
                     // senkron oynatır.
-                    match &u.audio {
-                        Some(a) => me.send_cmd(json!([
+                    #[cfg(target_os = "android")]
+                    {
+                        {
+                            let mut g = me.inner.lock().unwrap();
+                            if g.load_token != tok { return; }
+                            g.video_active = u.video;
+                        }
+                        let audio_arg = u
+                            .audio
+                            .as_ref()
+                            .map(|a| format!("audio-files-append={a}"))
+                            .unwrap_or_default();
+                        me.send_cmd(json!([
                             "loadfile",
                             u.url,
                             "replace",
                             -1,
-                            format!("audio-files-append={a}")
-                        ])),
-                        None => me.send_cmd(json!(["loadfile", u.url, "replace"])),
+                            audio_arg,
+                            if u.video { "flux-video=1" } else { "" }
+                        ]));
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        match &u.audio {
+                            Some(a) => me.send_cmd(json!([
+                                "loadfile",
+                                u.url,
+                                "replace",
+                                -1,
+                                format!("audio-files-append={a}")
+                            ])),
+                            None => me.send_cmd(json!(["loadfile", u.url, "replace"])),
+                        }
                     }
                     me.apply_video_window();
+                    // Sonraki parçayı önceden hazırla (geçiş gecikmesini azaltır).
+                    if me.inner.lock().unwrap().items.len() > 1 {
+                        let _idx = me.inner.lock().unwrap().index as usize;
+                        me.prefetch_ahead(_idx);
+                    }
                     me.send_cmd(json!(["set_property", "pause", !want]));
                     // Android: 15 sn içinde ses başlamazsa hata göster; arayüz sonsuz
                     // "yükleniyor" durumunda kalmasın.
                     #[cfg(target_os = "android")]
                     {
                         let me2 = me.clone();
+                        let tok2 = tok;
                         crate::spawn(async move {
                             tokio::time::sleep(std::time::Duration::from_secs(15)).await;
-                            let (st, pos) = {
+                            let (st, pos, cur_tok) = {
                                 let g = me2.inner.lock().unwrap();
-                                (g.state, me2.position_ms())
+                                (g.state, me2.position_ms(), g.load_token)
                             };
+                            // Parça değiştiyse eski denemenin zaman aşımı yeni parçayı bozmasın.
+                            if cur_tok != tok2 {
+                                return;
+                            }
                             if st == 2 && pos < 500 {
                                 println!("FLUX zaman aşımı: şarkı 15 sn içinde başlamadı");
                                 me2.app().log.add("ERR", "çalma: şarkı 15 saniye içinde başlamadı");
@@ -1100,6 +1284,7 @@ impl MpvPlayer {
                     }
                 }
                 Err(e) => {
+                    #[cfg(not(target_os = "android"))]
                     println!("FLUX çözümleme hatası: {e}");
                     me.on_error(&e);
                 }
@@ -1131,6 +1316,11 @@ impl MpvPlayer {
     }
 
     pub fn warm(self: &Arc<Self>, id: &str) {
+        #[cfg(target_os = "android")]
+        if let Some(batch) = id.strip_prefix("visible:") {
+            crate::mobile::warm_visible(batch);
+            return;
+        }
         // Sıraya ekleme çağrısından önce gelen ısıtma: kaydedilen sıradaki
         // bir sonraki parçaları da çöz ki "sonraki" geçişi anında olsun.
         {
@@ -1166,7 +1356,10 @@ impl MpvPlayer {
         let vheight = self.app.prefs.video_height();
         if s.is_yt() {
             let vid = s.video_id();
-            let is_video = s.video;
+            #[cfg(target_os = "android")]
+            let is_video = s.video && self.app.prefs.get("playMusicVideos") == "true";
+            #[cfg(not(target_os = "android"))]
+            let is_video = s.video || crate::thumbs::is_video_thumb(&s.thumb);
             let t0 = std::time::Instant::now();
             crate::spawn(async move {
                 let _ = resolve_yt(&vid, is_video, high, vheight).await;
@@ -1185,6 +1378,44 @@ impl MpvPlayer {
         }
     }
 
+    /// Android: sıradaki parçanın adresini oynatıcıya ön yükleme için gönder.
+    /// Yalnızca gerçekten sıradaki parça ve tek-parça tekrarı kapalıysa gider.
+    #[cfg(target_os = "android")]
+    fn send_preload(self: &Arc<Self>, s: &Song, url: &str, audio: Option<&str>) {
+        // Video akışları ayrı kalite/çözümleme yolu kullanır; onlarda eski akış
+        // korunur (yalnız ses parçaları ön yüklenir).
+        if s.video || crate::thumbs::is_video_thumb(&s.thumb) || url.is_empty() {
+            return;
+        }
+        {
+            let g = self.inner.lock().unwrap();
+            if g.repeat == 1 {
+                return;
+            }
+            let ni = (g.index.max(0) as usize) + 1;
+            if g.items.get(ni).map(|x| x.as_str()) != Some(s.id.as_str()) {
+                return;
+            }
+        }
+        println!("FLUX ön yükleme: {}", s.title);
+        crate::mobile::command(&json!({
+            "cmd": "preload",
+            "id": s.id,
+            "url": url,
+            "title": s.title,
+            "artist": s.artist,
+            "art": s.thumb,
+            "durMs": s.duration_sec * 1000,
+            "audio": audio.unwrap_or(""),
+            "video": false
+        }));
+    }
+
+    #[cfg(target_os = "android")]
+    fn clear_preload(&self) {
+        crate::mobile::command(&json!({"cmd": "clearnext"}));
+    }
+
     fn prefetch_ahead(self: &Arc<Self>, i: usize) {
         if !crate::net::online() {
             return;
@@ -1194,28 +1425,58 @@ impl MpvPlayer {
             g.items
                 .iter()
                 .skip(i + 1)
-                .take(2)
+                .take(3)
                 .filter_map(|id| self.app.library.get(id))
                 .filter(|s| !s.offline())
                 .collect()
         };
         let high = self.app.prefs.high();
         let vheight = self.app.prefs.video_height();
-        for s in upcoming {
+        for (n, s) in upcoming.into_iter().enumerate() {
+            let immediate = n == 0;
             if s.is_yt() {
                 let vid = s.video_id();
-                let is_video = s.video;
+                #[cfg(target_os = "android")]
+                let is_video = s.video && self.app.prefs.get("playMusicVideos") == "true";
+                #[cfg(not(target_os = "android"))]
+                let is_video = s.video || crate::thumbs::is_video_thumb(&s.thumb);
+                let me = self.clone();
                 crate::spawn(async move {
-                    let _ = resolve_yt(&vid, is_video, high, vheight).await;
+                    if let Ok((url, audio)) = resolve_yt(&vid, is_video, high, vheight).await {
+                        #[cfg(target_os = "android")]
+                        if immediate {
+                            me.send_preload(&s, &url, audio.as_deref());
+                        }
+                        #[cfg(not(target_os = "android"))]
+                        let _ = (immediate, me, s, url, audio);
+                    }
                 });
             } else if s.is_sc() {
                 let app = self.app.clone();
                 let sc_id = s.sc_id();
+                let me = self.clone();
                 crate::spawn(async move {
                     // Tam akışı önceden çöz (önbelleğe). Başarısızsa YouTube yedeği ısıtılır.
-                    if crate::sc::stream(&app, &sc_id).await.is_err() {
-                        if let Ok(vid) = crate::sc::video_for(&app, Some(&s)).await {
-                            let _ = crate::ytmusic::audio_url(&vid, high).await;
+                    match crate::sc::stream(&app, &sc_id).await {
+                        Ok(st) => {
+                            #[cfg(target_os = "android")]
+                            if immediate {
+                                me.send_preload(&s, &st.url, None);
+                            }
+                            #[cfg(not(target_os = "android"))]
+                            let _ = (immediate, me, &st);
+                        }
+                        Err(_) => {
+                            if let Ok(vid) = crate::sc::video_for(&app, Some(&s)).await {
+                                if let Ok(url) = crate::ytmusic::audio_url(&vid, high).await {
+                                    #[cfg(target_os = "android")]
+                                    if immediate {
+                                        me.send_preload(&s, &url, None);
+                                    }
+                                    #[cfg(not(target_os = "android"))]
+                                    let _ = (immediate, me, &url);
+                                }
+                            }
                         }
                     }
                 });
@@ -1223,9 +1484,9 @@ impl MpvPlayer {
         }
     }
 
-    async fn resolve(&self, id: &str) -> Result<ResolvedStream, String> {
+    async fn resolve(&self, id: &str, #[cfg(target_os = "android")] play_video: bool) -> Result<ResolvedStream, String> {
         let single = |u: String| -> Result<ResolvedStream, String> {
-            Ok(ResolvedStream { url: u, audio: None })
+            Ok(ResolvedStream { url: u, audio: None, video: false })
         };
         let s = self
             .app
@@ -1246,15 +1507,46 @@ impl MpvPlayer {
         if !s.is_sc() {
             #[cfg(target_os = "android")]
             {
-                return crate::mobile::resolve_yt(&s.video_id())
-                    .map(ResolvedStream::audio_only)
-                    .ok_or_else(|| "YouTube akışı çözülemedi".to_string());
+                let is_video = play_video && s.video;
+                if is_video {
+                    let h = self.app.prefs.video_height();
+                    if let Some(j) = crate::mobile::resolve_yt_media(&s.video_id(), true, h) {
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&j) {
+                            let url = v
+                                .get("url")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("")
+                                .to_string();
+                            if !url.is_empty() {
+                                let audio = v
+                                    .get("audio")
+                                    .and_then(|x| x.as_str())
+                                    .filter(|x| !x.is_empty())
+                                    .map(|x| x.to_string());
+                                return Ok(ResolvedStream {
+                                    url,
+                                    audio,
+                                    video: v.get("video").and_then(|x| x.as_bool()).unwrap_or(false),
+                                });
+                            }
+                        }
+                    }
+                }
+                // `mobile::resolve_yt` doğrudan çağrılırsa önceden çözülen
+                // (prefetch) adres önbelleği atlanır; `ytmusic::audio_url`
+                // Android'de aynı yolu kullanır ve önbelleği paylaşır.
+                return crate::ytmusic::audio_url(&s.video_id(), self.app.prefs.high())
+                    .await
+                    .map(ResolvedStream::audio_only);
             }
             #[cfg(not(target_os = "android"))]
             {
-                if s.video {
+                // Video bayrağı kitaplıkta eksik olabilir (ör. sıradan/öneriden gelen
+                // parça); kapak adresinden de türet, video akışı kaçırılmasın.
+                let is_video = s.video || crate::thumbs::is_video_thumb(&s.thumb);
+                if is_video {
                     match crate::ytmusic::video_streams(&s.video_id(), self.app.prefs.video_height()).await {
-                        Ok((v, a)) => return Ok(ResolvedStream { url: v, audio: a }),
+                        Ok((v, a)) => return Ok(ResolvedStream { url: v, audio: a, video: true }),
                         Err(e) => {
                             self.app.log.add(
                                 "WARN",
@@ -1390,6 +1682,18 @@ impl MpvPlayer {
                         crate::sc::forget_stream(&x.sc_id());
                     }
                 }
+                #[cfg(target_os = "android")]
+                {
+                    let (idx, pos) = {
+                        let mut g = self.inner.lock().unwrap();
+                        g.retry_load = true;
+                        (g.index, g.pending_seek_ms.max(self.position_ms()))
+                    };
+                    self.load(idx.max(0) as usize, pos);
+                    return;
+                }
+                #[cfg(not(target_os = "android"))]
+                {
                 // Açılışta ağ/çözümleyici henüz hazır olmayabilir: hemen ikinci
                 // denemek de boş dönebiliyordu. 1 sn sonra bir kez daha dene.
                 let me = self.clone();
@@ -1409,8 +1713,13 @@ impl MpvPlayer {
                     }
                 });
                 return;
+                }
             }
         }
+        #[cfg(target_os = "android")]
+        self.mobile_failed();
+        #[cfg(not(target_os = "android"))]
+        {
         let (errs, next, skip_offline) = {
             let mut g = self.inner.lock().unwrap();
             g.errors_in_row += 1;
@@ -1429,6 +1738,7 @@ impl MpvPlayer {
             g.state = 1;
             g.started = false;
             g.want = false;
+        }
         }
     }
 
@@ -1551,6 +1861,7 @@ impl MpvPlayer {
         };
         let _ = r;
         self.save();
+        self.sync_preload_now();
         self.kick_suggestions();
     }
 
@@ -1837,8 +2148,31 @@ impl MpvPlayer {
         let ids = self.inner.lock().unwrap().items.clone();
         *self.queue_ids.lock().unwrap() = ids;
         self.save();
+        self.sync_preload_now();
         self.kick_suggestions();
     }
+
+    /// Kuyruk değiştiğinde (sıradaki silindi/eklendi) ExoPlayer listesindeki
+    /// ön yüklü öğeyi hemen yeni sıradakiyle eşitle (1 sn'lik döngüyü bekleme).
+    #[cfg(target_os = "android")]
+    fn sync_preload_now(self: &Arc<Self>) {
+        let (repeat, next_id) = {
+            let g = self.inner.lock().unwrap();
+            if g.index < 0 || g.state < 2 {
+                return;
+            }
+            let ni = (g.index.max(0) as usize) + 1;
+            (g.repeat, g.items.get(ni).cloned().unwrap_or_default())
+        };
+        if repeat == 1 || next_id.is_empty() {
+            self.clear_preload();
+        } else {
+            self.prefetch_next();
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn sync_preload_now(self: &Arc<Self>) {}
 
     fn kick_suggestions(self: &Arc<Self>) {
         let me = self.clone();
@@ -1905,6 +2239,21 @@ impl MpvPlayer {
         self.pos_ms.store(pos.max(0), Ordering::SeqCst);
         self.qrev.fetch_add(1, Ordering::SeqCst);
         let ids = self.inner.lock().unwrap().items.clone();
+        #[cfg(target_os = "android")]
+        if let Some(id) = ids.get(idx.clamp(0, n - 1) as usize) {
+            if let Some(song) = self.app.library.get(id) {
+                if song.is_yt() && !song.offline() && crate::net::online() {
+                    if song.video && self.app.prefs.get("playMusicVideos") == "true" {
+                        self.warm_one(id);
+                    } else {
+                        let vid = song.video_id();
+                        crate::spawn(async move {
+                            let _ = tokio::task::spawn_blocking(move || crate::mobile::warm_restored(&vid)).await;
+                        });
+                    }
+                }
+            }
+        }
         *self.queue_ids.lock().unwrap() = ids;
         self.app
             .log
@@ -1961,9 +2310,8 @@ mod win {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, GetClientRect, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow,
-        IsWindowVisible, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, GWL_HWNDPARENT,
-        SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE,
+        EnumWindows, GetClientRect, GetWindowLongPtrW, GetWindowThreadProcessId,         IsWindow, IsWindowVisible, SetParent, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE,
+        SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE, SWP_NOCOPYBITS, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE,
         WS_EX_TOOLWINDOW,
     };
 
@@ -2002,21 +2350,24 @@ mod win {
         s.found
     }
 
-    /// Pencereyi uygulamanın sahipli (owned) yardımcı penceresi yap.
+    /// Pencereyi uygulama penceresinin gerçek alt penceresi (child) yap.
+    /// Böylece Windows pencere taşınırken/boyutlanırken alt pencereyi
+    /// otomatik olarak takip eder ve kırpma (clipping) uygular; bizim
+    /// SetWindowPos ile kovalamamıza gerek kalmaz.
     pub fn adopt(raw: isize, owner: isize) {
         if raw == 0 || owner == 0 {
             return;
         }
         unsafe {
             let w = h(raw);
-            SetWindowLongPtrW(w, GWL_HWNDPARENT, owner as isize);
+            SetParent(w, h(owner));
             let ex = GetWindowLongPtrW(w, GWL_EXSTYLE);
             SetWindowLongPtrW(w, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW as isize);
         }
     }
 
     pub fn place(raw: isize, x: i32, y: i32, w: i32, hgt: i32) {
-        let flags: SET_WINDOW_POS_FLAGS = SWP_NOACTIVATE | SWP_NOZORDER;
+        let flags: SET_WINDOW_POS_FLAGS = SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOCOPYBITS;
         unsafe {
             SetWindowPos(h(raw), std::ptr::null_mut(), x, y, w, hgt, flags);
         }

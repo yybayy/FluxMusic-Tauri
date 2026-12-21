@@ -911,6 +911,21 @@ fn parse_songs(app: &App, js: &str) -> Vec<Song> {
                 }
             }
             // Arayüzden gelen video işareti ("wide") kitaplığa da işlensin.
+            #[cfg(target_os = "android")]
+            if let Some(video) = o.get("musicVideo").and_then(Value::as_bool) {
+                song.video = video;
+                if matches!(song.artist.trim(), "" | "-" | "—") {
+                    if let Some(artist) = o.get("artist").and_then(Value::as_str) {
+                        song.artist = artist.trim().to_string();
+                    }
+                }
+                if !video && crate::thumbs::is_video_thumb(&song.thumb) {
+                    if let Some(cover) = o.get("thumb").and_then(Value::as_str).filter(|t| !t.is_empty()) {
+                        song.thumb = cover.to_string();
+                    }
+                }
+            }
+            #[cfg(not(target_os = "android"))]
             if o.get("wide").and_then(|x| x.as_bool()).unwrap_or(false)
                 || o.get("video").and_then(|x| x.as_bool()).unwrap_or(false)
             {
