@@ -507,7 +507,7 @@ fn app() {
     let web = web_dir();
 
     let server = Arc::new(LocalServer {
-        token: token.clone(),
+        token,
         port,
         bridge,
         web,
@@ -516,7 +516,7 @@ fn app() {
 
     app.log
         .add("SYS", &format!("masaüstü hazır (sürüm {version})"));
-    println!("FLUX_READY http://127.0.0.1:{port}/?t={token}");
+    println!("FLUX_READY http://127.0.0.1:{port}/");
     std::io::Write::flush(&mut std::io::stdout()).ok();
 
     let url = tauri::Url::parse(&format!("http://127.0.0.1:{port}/")).expect("adres");

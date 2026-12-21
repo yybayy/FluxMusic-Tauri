@@ -682,6 +682,13 @@ pub async fn restore(app: &App) {
         app.account_store.put("expired", Some("true"));
         app.log.add("DBG", "kayıtlı YouTube oturumu reddedildi");
     }
+    // A custom data directory must not import the Windows user's browser
+    // session on first launch. Explicit sign-in and saved sessions still work.
+    #[cfg(not(target_os = "android"))]
+    if crate::arg("--data").is_some() {
+        finish(app);
+        return;
+    }
     if let Some(cand) = crate::browserlogin::fresh_yt_cookie(app).await {
         if login(app, &cand).await.is_ok() {
             *app.account.auto.lock().unwrap() = true;
