@@ -1958,61 +1958,15 @@ pub async fn search_all(app: &App, q: &str) -> Result<Value, String> {
         section.as_ref().unwrap_or(&Value::Null),
         "musicResponsiveListItemRenderer",
     ) {
-        let sub = flex_texts(&li)
-            .into_iter()
-            .skip(1)
-            .filter(|t| !t.is_empty())
-            .collect::<Vec<_>>()
-            .join(" • ");
-        let thumb = last_thumb(li.get("thumbnail"));
-        let vid = li
-            .get("playlistItemData")
-            .and_then(|x| x.get("videoId"))
-            .and_then(|x| x.as_str())
-            .unwrap_or("");
-        if !vid.is_empty() {
-            if let Some(s) = song_of(&li) {
-                if seen.insert(s.id.clone()) {
-                    let mut o = s.ui_json();
-                    if let Some(m) = o.as_object_mut() {
-                        m.insert("kind".into(), json!("song"));
-                        m.insert("sub".into(), json!(sub));
-                    }
-                    items.push(o);
-                }
-            }
-            continue;
-        }
-        let title = flex_texts(&li)
-            .into_iter()
-            .next()
-            .filter(|t| !t.is_empty())
-            .unwrap_or_default();
-        if title.is_empty() {
-            continue;
-        }
-        let be = match li
-            .get("navigationEndpoint")
-            .and_then(|n| n.get("browseEndpoint"))
-        {
-            Some(b) => b,
-            None => continue,
-        };
-        let bid = be.get("browseId").and_then(|x| x.as_str()).unwrap_or("");
-        let mut o = json!({"title": title, "sub": sub, "thumb": thumb, "artist": sub});
-        if bid.starts_with("UC") {
-            o["kind"] = json!("artist");
-            o["id"] = json!(bid);
-            o["artist"] = json!(bid);
-        } else if bid.starts_with("VL") {
-            o["kind"] = json!("list");
-            o["list"] = json!(bid.trim_start_matches("VL"));
-        }
-        if seen.insert(bid.to_string()) {
-            items.push(o);
+        // Use the same typed rows as filtered search. In particular, MPRE
+        // albums must not become playable songs with an empty id.
+        let Some(row) = search_row(&li) else { continue };
+        let Some(key) = row.get("id").or_else(|| row.get("list")).and_then(Value::as_str) else { continue };
+        if !key.is_empty() && seen.insert(key.to_owned()) {
+            items.push(row);
         }
     }
-    out.insert("items".into(), json!(items));
+    out.insert("items".into(), Value::Array(items));
     Ok(Value::Object(out))
 }
 
@@ -2074,6 +2028,17 @@ fn search_row(li: &Value) -> Option<Value> {
         return None;
     }
     Some(o)
+}
+
+#[test]
+fn album_rows_have_a_navigation_target() {
+    let row = json!({
+        "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text":"Album"}]}}}],
+        "navigationEndpoint": {"browseEndpoint":{"browseId":"MPRE123"}}
+    });
+    let item = search_row(&row).unwrap();
+    assert_eq!(item["kind"], "list");
+    assert_eq!(item["list"], "MPRE123");
 }
 
 /// Albüm sayfası (MPRE…): ad + şarkılar.

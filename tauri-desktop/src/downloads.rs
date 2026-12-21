@@ -190,9 +190,10 @@ async fn do_run(app: &Arc<App>, id: &str) -> Result<(), String> {
     } else {
         fetch(app, &url, &part, id).await?;
     }
-    let _ = std::fs::remove_file(&dest);
-    move_over(&part, &dest);
-    if !dest.exists() {
+    if std::fs::metadata(&part).map_or(true, |meta| meta.len() == 0) {
+        return Err("indirilen dosya boş".into());
+    }
+    if !move_over(&part, &dest) {
         return Err("dosya taşınamadı".into());
     }
     save_art(app, &s).await;
@@ -235,7 +236,9 @@ async fn fetch(app: &Arc<App>, url: &str, part: &Path, job_id: &str) -> Result<(
             .map_err(|e| format!("HTTP: {e}"))?;
         let code = resp.status().as_u16();
         if code == 416 {
-            break;
+            let range = resp.headers().get("content-range").and_then(|v| v.to_str().ok());
+            if complete_range(pos, range) { break; }
+            return Err("HTTP 416: kısmi dosyanın boyutu doğrulanamadı".into());
         }
         if code != 206 && code != 200 {
             return Err(format!("HTTP {code}"));
@@ -258,6 +261,17 @@ async fn fetch(app: &Arc<App>, url: &str, part: &Path, job_id: &str) -> Result<(
                 total
             }
         });
+        let before = pos;
+        if code == 206 {
+            let start = resp.headers().get("content-range")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.strip_prefix("bytes "))
+                .and_then(|s| s.split_once('-'))
+                .and_then(|(n, _)| n.parse::<u64>().ok());
+            if start != Some(pos) {
+                return Err("HTTP 206: beklenmeyen başlangıç konumu".into());
+            }
+        }
         let mut stream = resp;
         while let Some(chunk) = stream.chunk().await.map_err(|e| e.to_string())? {
             file.write_all(&chunk).map_err(|e| e.to_string())?;
@@ -266,12 +280,29 @@ async fn fetch(app: &Arc<App>, url: &str, part: &Path, job_id: &str) -> Result<(
                 set_state(app, job_id, "run", pos as f64 / total as f64, None);
             }
         }
+        if pos == before || (total >= 0 && pos > total as u64) {
+            return Err("eksik veya geçersiz veri aralığı".into());
+        }
         if code == 200 {
-            total = pos as i64;
+            if total >= 0 && pos != total as u64 { return Err("indirme yarım kaldı".into()); }
+            break;
         }
     }
     file.flush().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+fn complete_range(pos: u64, range: Option<&str>) -> bool {
+    pos > 0 && range.and_then(|s| s.strip_prefix("bytes */"))
+        .and_then(|n| n.parse::<u64>().ok()) == Some(pos)
+}
+
+#[test]
+fn range_error_only_finishes_a_matching_nonempty_file() {
+    assert!(complete_range(42, Some("bytes */42")));
+    assert!(!complete_range(42, None));
+    assert!(!complete_range(42, Some("bytes */12")));
+    assert!(!complete_range(0, Some("bytes */0")));
 }
 
 fn clean(t: &str) -> String {
