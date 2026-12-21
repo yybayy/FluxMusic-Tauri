@@ -100,8 +100,8 @@ install unknown apps. You can revoke that permission after installation.
 
 ### Windows
 
-Download `FluxMusic_0.1.0_windows_x64-setup.exe` from the
-[latest release](../../releases/latest) and run the installer.
+Download `FluxMusic_0.1.2_windows_x64-setup.exe` from the
+[Windows v0.1.2 release](../../releases/tag/v0.1.2) and run the installer.
 It bundles mpv and yt-dlp. WebView2 is required (already present on
 most Windows 10/11 machines; the installer can fetch it).
 

@@ -59,14 +59,14 @@ Oynatma, herkese açık akışların yt-dlp (masaüstü) / NewPipeExtractor
 
 ### Windows
 
-[Son sürümden](../../releases/latest) `FluxMusic_0.1.0_windows_x64-setup.exe`
+[Windows v0.1.2 sürümünden](../../releases/tag/v0.1.2) `FluxMusic_0.1.2_windows_x64-setup.exe`
 dosyasını indir ve kurulumu çalıştır. mpv ve yt-dlp birlikte gelir.
 WebView2 gerekir (çoğu Windows 10/11 kurulumunda zaten vardır;
 kurulum sırasında indirilebilir).
 
 ### Android
 
-Son sürümden `FluxMusic_0.1.0_android_arm64.apk` dosyasını indir,
+[Android v0.1.1](../../releases/tag/v0.1.1) sayfasından `FluxMusic-android-v0.1.1.apk` dosyasını indir,
 tarayıcı/dosya yöneticisi için "bilinmeyen kaynaklara izin ver"i aç,
 sonra APK'yı aç. Uygulama arm64-v8a cihazları hedefler (Android 7+, minSdk 24).
 

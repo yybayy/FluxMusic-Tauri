@@ -1,6 +1,6 @@
 {
   "name": "fluxmusic-tauri-desktop",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "private": true,
   "description": "FluxMusic masaüstü (Tauri 2 + Rust çekirdek)",
   "scripts": {
