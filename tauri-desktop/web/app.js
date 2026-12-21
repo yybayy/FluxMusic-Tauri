@@ -407,7 +407,7 @@
   let coverAccent = "";
   let pendingAccentId = null;
   const coverAccentCache = new Map();
-  let lyricsData = null, lyricsSongId = null, lyricsRequest = 0, lyricTab = "track", lastLyricActive = -1;
+  let lyricsData = null, lyricsSongId = null, lyricsRequest = 0, lyricTab = "track";
   // Masaüstü arayüz modu: "yt" (YouTube Music) ya da "sc" (SoundCloud). Arama, ana sayfa,
   // menü ve çalan sayfası moda göre değişir; kitaplık ve sıra ortak.
   // Açılış: ayarda seçili uygulama (ya da en son kullanılan).
@@ -1142,7 +1142,6 @@
       if (covEl) covEl.classList.toggle("is-wide", isWide);
       lyricsSongId = null;
       lyricsData = null;
-      lastLyricActive = -1;
       $$(".lyrics-view").forEach((v) => { v._lastActive = -1; });
       if (c && prefs.lyricsEnabled !== "false") {
         if (prefs.lyricsAutoOpen === "true" && !(DESKTOP && MODE === "yt")) setNowView("lyrics");
@@ -1563,7 +1562,6 @@
     lyricsSongId = song.id;
     const rid = ++lyricsRequest;
     lyricsData = null;
-    lastLyricActive = -1;
     showLyricsMessage("Sözler aranıyor…");
     call("lyrics", song.id, song.title || "", song.artist || "", Number(S.dur || (song.dur || 0) * 1000)).then((data) => {
       if (rid !== lyricsRequest || !S.cur || S.cur.id !== song.id) return;
@@ -1602,6 +1600,7 @@
     });
   }
   function renderLyricsPlayback(estPos) {
+    if (DESKTOP && (!playerOpen || document.hidden)) return;
     const sideOpen = (!DESKTOP || MODE === "yt") && sideView === "lyrics";
     if (lyricTab !== "lyrics" && !sideOpen) return;
     if (!lyricsData || !Array.isArray(lyricsData.lines)) return;
@@ -1609,13 +1608,47 @@
     const highlight = prefs.lyricsHighlight || "progress";
     $$(".lyrics-view").forEach((view) => {
       const viewVisible = !view.hidden && view.offsetParent !== null;
-      if (!viewVisible) {
-        const stale = view.querySelector(".lyrics-lines");
-        if (DESKTOP && stale) stale.innerHTML = "";
-        return;
-      }
+      if (!viewVisible) return;
       const box = view.querySelector(".lyrics-lines");
       if (!box) return;
+      if (DESKTOP) {
+        // Only the current line needs per-frame progress. A seek or a line
+        // change also reconciles word highlighting on the lines crossed.
+        const lines = box.children;
+        let active = -1, end = 0;
+        for (let i = lines.length - 1; i >= 0; --i) {
+          const start = Number(lines[i].dataset.start);
+          if (start < 0 || start > pos) continue;
+          const next = Number(lines[i+1]?.dataset.start);
+          const explicit = Number(lines[i].dataset.end);
+          end = next > start ? next : explicit > start ? explicit : start + 5000;
+          if (pos < end) { active = i; break; }
+        }
+        const prev = view._lastActive ?? -1;
+        if (box.dataset.highlight !== highlight) box.dataset.highlight = highlight;
+        if (active !== prev) {
+          if (lines[prev]) {
+            lines[prev].classList.remove("is-current");
+            lines[prev].style.removeProperty("--line-progress");
+          }
+          view._lastActive = active;
+          if (active >= 0) {
+            lines[active].classList.add("is-current");
+            lines[active].scrollIntoView({ block: "center", behavior: "smooth" });
+          }
+        }
+        const line = lines[active];
+        if (line && highlight === "progress") {
+          const start = Number(line.dataset.start);
+          line.style.setProperty("--line-progress", (pos - start) / (end - start) * 100 + "%");
+        } else if (line) line.style.removeProperty("--line-progress");
+        const scope = prev === active ? line : box;
+        if (scope) for (const word of scope.querySelectorAll(".lyric-word")) {
+          const until = Number(word.dataset.end);
+          word.classList.toggle("is-sung", until > 0 && pos >= until);
+        }
+        return;
+      }
       const lines = $$(".lyric-line", box);
       let rawActive = -1;
       lines.forEach((el, i) => {
@@ -1642,7 +1675,6 @@
         view._lastActive = active;
       }
     });
-    lastLyricActive = -1;
   }
   $$(".lyrics-refresh").forEach((b) => b.addEventListener("click", () => fetchLyrics(S.cur, true)));
   // Zaman damgalı söz satırına tıkla: o satırın başına sar.
@@ -1796,7 +1828,7 @@
   function renderQueueSugg() {
     const el = $("#queue-sugg");
     if (!el) return;
-    if (!DESKTOP) {
+    {
       const signature = [qNeedsSugg(), S.cur?.id, qrev, qSugg.loading].join("|");
       if (el._sig === signature && el._source === qSugg.items) return;
       el._sig = signature;
@@ -1805,7 +1837,10 @@
     if (!qNeedsSugg()) { el.hidden = true; el.innerHTML = ""; el._items = []; return; }
     el.hidden = false;
     const c = S.cur;
-    if (c && (qSugg.key !== c.id || (!qSugg.loading && !qSugg.items.length))) loadQueueSugg();
+    if (c && (qSugg.key !== c.id || (!qSugg.loading && !qSugg.items.length))) {
+      loadQueueSugg();
+      return;
+    }
     const have = new Set(queue.map((x) => x.id));
     const list = qSugg.items.filter((x) => !have.has(x.id)).slice(0, 20);
     el._items = list;
@@ -1843,13 +1878,15 @@
       lastIndex = S.index;
       return;
     }
+    const rows = $("#queue").children;
+    for (let i = Math.max(0, Math.min(lastIndex, S.index)); i <= Math.max(lastIndex, S.index); i++) {
+      const row = rows[i];
+      if (!row?.hasAttribute("data-i")) continue;
+      row.classList.toggle("is-cur", i === S.index);
+      row.classList.toggle("is-past", i < S.index);
+      if (i === lastIndex || i === S.index) $(".num", row).textContent = i === S.index ? "▶" : pad(i + 1);
+    }
     lastIndex = S.index;
-    $$("#queue .row").forEach((r) => {
-      const i = Number(r.dataset.i);
-      r.classList.toggle("is-cur", i === S.index);
-      r.classList.toggle("is-past", i < S.index);
-      $(".num", r).textContent = i === S.index ? "▶" : pad(i + 1);
-    });
   }
 
   attachSwipe($("#queue"), "↳ SIRADAKİ YAP", (row) => {
@@ -3834,12 +3871,13 @@
   let ticks = 0;
   let ytReady = false;
   let pollSig = "";
-  let posAnchor = 0, posAnchorAt = 0, pbRafId = 0, lastPbSec = -1;
+  let posAnchor = 0, posAnchorAt = 0, pbRafId = 0, pbTimer = 0;
   let pbRate = 1;
   const PB_MAX = 100000;
   let anchorValid = false, anchorTrack = "", anchorDur = 0;
 
   function stopPbRaf() {
+    clearTimeout(pbTimer); pbTimer = 0;
     if (pbRafId) { cancelAnimationFrame(pbRafId); pbRafId = 0; }
   }
 
@@ -3881,9 +3919,9 @@
     const frac = Math.min(1, Math.max(0, est / dur));
     const pct = (frac * 100).toFixed(3) + "%";
     const m = $("#mini");
-    if (m) m.style.setProperty("--player-progress", pct);
+    if (m?.dataset.playerSize === "large") m.style.setProperty("--player-progress", pct);
     const mp = $("#mini-prog");
-    if (mp) mp.style.width = pct;
+    if (mp && (!wide() || MODE === "sc")) mp.style.width = pct;
     if (!pbSeekDrag) {
       const pb = $("#pb-seek");
       if (pb) {
@@ -3893,7 +3931,6 @@
       }
     }
     const sec = Math.floor(est / 1000);
-    lastPbSec = sec;
     const txt = fmt(sec) + " / " + fmt(dur / 1000);
     const pt = $("#pb-time");
     if (pt && pt.textContent !== txt) pt.textContent = txt;
@@ -3914,16 +3951,19 @@
   // Tek ilerleme dongusu: cubuk, sure ve soz vurgusu ayni tahmini konumdan yazilir.
   function stepPbRaf() {
     pbRafId = 0;
-    const miniOn = !$("#mini").hidden;
-    const lyricOn = DESKTOP && MODE === "yt" && sideView === "lyrics" && playerOpen;
-    if (!DESKTOP || !S.playing || document.hidden || (!miniOn && !lyricOn) || pbSeekDrag || !(S.dur > 0)) return;
+    if (!DESKTOP || !S.playing || document.hidden || pbSeekDrag || !(S.dur > 0) || (!playerOpen && $("#mini").hidden)) return;
     paintProgress(estimatedPos(performance.now()));
-    pbRafId = requestAnimationFrame(stepPbRaf);
+    startPbRaf();
   }
 
   function startPbRaf() {
-    if (!DESKTOP || pbRafId || !S.playing || document.hidden || pbSeekDrag || !(S.dur > 0)) return;
-    pbRafId = requestAnimationFrame(stepPbRaf);
+    if (!DESKTOP || pbRafId || pbTimer || !S.playing || document.hidden || pbSeekDrag || !(S.dur > 0)) return;
+    // A 200 Hz monitor does not need 200 style invalidations per second.
+    const lyrics = playerOpen && (sideView === "lyrics" || lyricTab === "lyrics");
+    pbTimer = setTimeout(() => {
+      pbTimer = 0;
+      pbRafId = requestAnimationFrame(stepPbRaf);
+    }, lyrics ? 30 : 80);
   }
 
   /** Yalnız ilerleme değişti: çubuğu ve süreleri yaz, sayfayı yeniden çizme. */
@@ -3946,12 +3986,11 @@
     if (!m.hidden) {
       if (!DESKTOP) {
         $("#mini-prog").style.width = pct + "%";
-      } else if (!pbSeekDrag) {
-        paintProgress(estimatedPos(performance.now()));
-        if (S.playing && dur > 0) startPbRaf(); else stopPbRaf();
       }
-    } else {
-      stopPbRaf();
+    }
+    if (DESKTOP && !pbSeekDrag) {
+      if (S.playing && dur > 0 && (playerOpen || !m.hidden)) startPbRaf();
+      else stopPbRaf();
     }
     if (!playerOpen) return;
     if (!DESKTOP && !seeking) {
@@ -3964,7 +4003,7 @@
       mobileTime($("#np-pos"), fmt(pos / 1000));
     }
     if (S.cur && S.cur.sc && typeof scTick === "function" && (DESKTOP || scActive())) scTick();
-    renderLyricsPlayback();
+    if (!DESKTOP) renderLyricsPlayback();
   }
 
   function poll() {
@@ -4015,7 +4054,9 @@
       qrev = s.qrev;
       const nextQueue = !DESKTOP && initialQueue?.rev === s.qrev && initialQueue.libRev === s.lrev
         ? initialQueue.items : J(FM.queue(), []);
-      const unchanged = !DESKTOP && !libChanged && nextQueue.length === queue.length &&
+      const unchanged = !libChanged && nextQueue.length === queue.length &&
+        (!DESKTOP || ($("#queue").childElementCount > 0 && nextQueue.every((x, i) =>
+          x.local === queue[i].local && x.sc === queue[i].sc && x.wide === queue[i].wide))) &&
         nextQueue.every((x, i) => x.id === queue[i].id && x.auto === queue[i].auto &&
           x.dl === queue[i].dl && x.title === queue[i].title && x.artist === queue[i].artist &&
           x.dur === queue[i].dur && x.thumb === queue[i].thumb && x.av === queue[i].av);
@@ -4671,8 +4712,8 @@
     setIco($("#pb-play-ico") || $("#pb-play"), playing ? "pause" : "play");
     $("#pb-time").textContent = fmt((S.pos || 0) / 1000) + " / " + fmt((S.dur || 0) / 1000);
     if (!pbSeekDrag) {
-      $("#pb-seek").value = S.dur ? Math.round((S.pos / S.dur) * 1000) : 0;
-      $("#pb-seek").style.setProperty("--p", ($("#pb-seek").value / 10) + "%");
+      $("#pb-seek").value = S.dur ? Math.round((S.pos / S.dur) * PB_MAX) : 0;
+      $("#pb-seek").style.setProperty("--p", ($("#pb-seek").value / PB_MAX * 100) + "%");
     }
     const known = lib.find((x) => x.id === c.id);
     const liked = c.sc ? !!(scPage.data && scPage.data.id === c.id ? scPage.data.liked : known && known.liked) : !!(known && known.liked);
@@ -5021,7 +5062,6 @@
       const targetPos = S.dur > 0 ? Math.round((seekBar.value / PB_MAX) * S.dur) : 0;
       if (S.dur > 0) FM.seek(targetPos);
       syncPosAnchor(targetPos, true);
-      lastPbSec = Math.floor(targetPos / 1000);
       pbSeekDrag = false;
       if (S.playing && S.dur > 0) startPbRaf();
       setTimeout(() => { if (document.activeElement !== seekBar) seekBubble.hidden = true; }, 140);
@@ -5177,7 +5217,7 @@
   }
   document.addEventListener("visibilitychange", () => {
     $("#mini").dataset.pageHidden = String(document.hidden);
-    if (document.hidden) { clearTimeout(pollTimer); return; }
+    if (document.hidden) { clearTimeout(pollTimer); stopPbRaf(); return; }
     clearTimeout(pollTimer);
     try { poll(); } catch (e) { if (!e.bağlantıyok) showErr(e.message); }
     schedulePoll();
