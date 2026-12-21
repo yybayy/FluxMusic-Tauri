@@ -4588,3 +4588,15 @@ html.desktop #lib-list .pl-rows > .row:nth-child(n+18) {
   html.desktop #s-list .yts-top > * { min-width: 0; width: 100%; }
   html.desktop #s-filter { flex-wrap: wrap; gap: .35rem; }
 }
+
+@media (min-width: 900px) and (max-width: 1199px) {
+  html.desktop[data-mode] #mini:not([data-player-size="large"]) {
+    grid-template-columns: minmax(0, 1fr) auto max-content;
+    column-gap: .7rem;
+  }
+  html.desktop #mini .pb-time { white-space: nowrap; }
+}
+html.desktop #sc-clist .sc-c:nth-child(n+12) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 3.5rem;
+}

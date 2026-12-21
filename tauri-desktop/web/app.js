@@ -4034,7 +4034,9 @@
       lastMobileTick = now;
     }
     const dur = S.dur || 0, pos = S.pos || 0;
+    const movedWhilePaused = DESKTOP && !S.playing && posAnchor !== pos;
     syncPosAnchor(pos);
+    if (movedWhilePaused && !pbSeekDrag) paintProgress(pos);
     const pct = dur > 0 ? Math.min(100, Math.max(0, (pos / dur) * 100)).toFixed(2) : "0";
     const m = $("#mini");
     if (!m.hidden) {
@@ -4863,7 +4865,9 @@
       scPage.data = d; renderScPage();
       if (d.waveform) call("scWave", d.waveform).then((w) => { if (scPage.id === id) { scPage.wave = w; drawWave(); } }).catch(() => {});
       return call("scComments", id).then((c) => { if (scPage.id === id) { scPage.comments = c || []; renderComments(); } });
-    }).catch((e) => toast("parça bilgisi alınamadı: " + e.message, true)).finally(() => spinner($("#sc-cspin"), false));
+    }).catch((e) => {
+      if (scPage.id === id) toast("parça bilgisi alınamadı: " + e.message, true);
+    }).finally(() => { if (scPage.id === id) spinner($("#sc-cspin"), false); });
   }
 
   function renderScPage() {
@@ -4907,7 +4911,14 @@
     const list = scPage.comments || [];
     const d = scPage.data;
     $("#sc-ccount").textContent = (d ? fmtK(Math.max(d.comments, list.length)) : list.length) + " YORUM";
-    $("#sc-clist").innerHTML = list.length ? list.map((c, i) =>
+    const comments = $("#sc-clist");
+    if (DESKTOP && comments._source === list && comments._count === list.length && comments._duration === (d?.dur || S.dur)) return;
+    if (DESKTOP) {
+      comments._source = list;
+      comments._count = list.length;
+      comments._duration = d?.dur || S.dur;
+    }
+    comments.innerHTML = list.length ? list.map((c, i) =>
       '<div class="sc-c"><span class="art sc-cav">' + (c.avatar ? '<img loading="lazy" src="' + esc(c.avatar) + '" alt="">' : "") + "</span>" +
       '<div class="sc-cbody"><div class="sc-cmeta"><b>' + esc(c.user) + "</b>" +
       (c.at >= 0 ? ' · <button type="button" class="sc-at mono" data-at="' + c.at + '">' + fmt(c.at / 1000) + "</button>" : "") +
@@ -4933,7 +4944,7 @@
     const w = cv.clientWidth, h = cv.clientHeight;
     if (!w || !h) return;
     const dpr = window.devicePixelRatio || 1;
-    if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
     const g = cv.getContext("2d");
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
@@ -4967,17 +4978,16 @@
   function scTick() {
     if (!scActive()) { if (playerOpen && (DESKTOP || $("#player").classList.contains("is-sc"))) renderScPage(); return; }
     if (S.cur.id !== scPage.id) { loadScPage(S.cur.id); return; }
-    if (!DESKTOP && (document.hidden || !playerOpen)) return;
-    if (!DESKTOP) mobileTime($("#sc-pos"), fmt((S.pos || 0) / 1000));
-    else $("#sc-pos").textContent = fmt((S.pos || 0) / 1000);
+    if (document.hidden || !playerOpen) return;
+    mobileTime($("#sc-pos"), fmt((S.pos || 0) / 1000));
     const duration = fmt((S.dur || (scPage.data && scPage.data.dur) || 0) / 1000);
-    if (!DESKTOP) mobileTime($("#sc-dur"), duration);
-    else $("#sc-dur").textContent = duration;
-    setIco($("#sc-play"), S.want && S.state !== 4 ? "pause" : "play");
+    mobileTime($("#sc-dur"), duration);
+    const icon = S.want && S.state !== 4 ? "pause" : "play";
+    if (!DESKTOP || scTick.icon !== icon) { setIco($("#sc-play"), icon); scTick.icon = icon; }
     const inp = $("#sc-cin");
     if (document.activeElement !== inp) {
       const hint = fmt((S.pos || 0) / 1000) + "'da yorum yap";
-      if (DESKTOP || inp.placeholder !== hint) inp.placeholder = hint;
+      if (inp.placeholder !== hint) inp.placeholder = hint;
     }
     if (!DESKTOP) updateWaveProgress(); else drawWave();
     // Çalan saniyeye denk gelen yorum: dalganın üstünde kısa bir balon.
