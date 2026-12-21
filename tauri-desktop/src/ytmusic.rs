@@ -2042,7 +2042,6 @@ fn album_rows_have_a_navigation_target() {
 }
 
 /// Albüm sayfası (MPRE…): ad + şarkılar.
-#[cfg(target_os = "android")]
 fn album_artist(header: Option<&Value>) -> String {
     let Some(h) = header else { return String::new() };
     let mut names = Vec::new();
@@ -2070,7 +2069,6 @@ fn album_artist(header: Option<&Value>) -> String {
     String::new()
 }
 
-#[cfg(target_os = "android")]
 fn album_track(mut song: Song, artist: &str, cover: &str) -> Song {
     if matches!(song.artist.trim(), "" | "—" | "-") || is_views_token(&song.artist) {
         song.artist = artist.to_owned();
@@ -2091,14 +2089,11 @@ pub async fn album(app: &App, id: &str) -> Result<Value, String> {
         let n = text(head.as_ref().and_then(|h| h.get("title")));
         if n.is_empty() { "albüm".to_string() } else { n }
     };
-    #[cfg(target_os = "android")]
     let artist = album_artist(head.as_ref());
-    #[cfg(target_os = "android")]
     let cover = last_thumb(head.as_ref().and_then(|h| h.get("thumbnail")));
     let mut songs = Vec::new();
     for it in all(&r, "musicResponsiveListItemRenderer") {
         if let Some(s) = song_of(&it) {
-            #[cfg(target_os = "android")]
             let s = album_track(s, &artist, &cover);
             songs.push(s.ui_json());
         }

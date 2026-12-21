@@ -4556,7 +4556,7 @@ html.desktop #sheet.is-artist-desk .art-shelf :is(.hs-head, .hscroll) { padding-
 html.desktop #sheet-list > .row:not(.art-tr):nth-child(n+18),
 html.desktop #lib-list .pl-rows > .row:nth-child(n+18) {
   content-visibility: auto;
-  contain-intrinsic-block-size: auto 58px;
+  contain-intrinsic-block-size: auto 2.9rem;
 }
 @media (min-width: 900px) {
   html.desktop[data-mode="yt"] .mini.is-playing .mini-eq { display: none; }
@@ -4572,7 +4572,17 @@ html.desktop #lib-list .pl-rows > .row:nth-child(n+18) {
   html.desktop[data-mode="yt"].ytm-side-off .bnav { display: flex !important; }
   html.desktop[data-mode="yt"] #home .hs-head { margin: 1.3rem 1rem .7rem; gap: .5rem; }
   html.desktop[data-mode="yt"] #home .hs-head h2 { font-size: 1.25rem; }
-  html.desktop #home .ytm-chips { gap: .45rem; }
+  html.desktop[data-mode="yt"] #home .ytm-chips {
+    display: flex; flex-wrap: wrap; gap: .45rem; padding-inline: 1rem !important;
+  }
+  html.desktop[data-mode="sc"] .bnav .bn-feed { display: flex !important; }
+  html.desktop[data-mode="sc"] .bnav { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  html.desktop #s-list .yts-card {
+    display: flex; align-items: center; gap: 1rem; padding: 1rem; cursor: pointer;
+  }
+  html.desktop #s-list .yts-card .art { width: 5rem; height: 5rem; }
+  html.desktop #s-list .yts-card .t { min-width: 0; }
+  html.desktop #s-list .yts-btns { display: flex; gap: .5rem; margin-top: .5rem; }
   html.desktop #home .hs-head .src { display: none; }
   html.desktop #s-list .yts-top { display: flex; flex-direction: column; }
   html.desktop #s-list .yts-top > * { min-width: 0; width: 100%; }

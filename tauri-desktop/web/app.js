@@ -168,14 +168,14 @@
       : src;
     const retry = sized !== src ? src : fallback !== src ? fallback : "";
     return '<div class="art"><img loading="lazy" decoding="async" src="' + esc(sized) + '"' +
-      (retry ? ' data-retry="' + esc(retry) + '"' : "") + ' alt=""></div>';
+      (retry ? ' data-art-retry="' + esc(retry) + '"' : "") + ' alt=""></div>';
   }
   if (DESKTOP) document.addEventListener("error", (e) => {
     const img = e.target;
     if (!(img instanceof HTMLImageElement) || !img.closest(".art") || img.hasAttribute("onerror")) return;
-    const retry = img.dataset.retry;
+    const retry = img.dataset.artRetry;
     if (retry) {
-      delete img.dataset.retry;
+      delete img.dataset.artRetry;
       img.src = retry;
     } else if (/^https:\/\/i\.ytimg\.com\/vi\/[\w-]+\/(?:maxresdefault|hq720)\./.test(img.src)) {
       img.src = img.src.replace(/\/(?:maxresdefault|hq720)\..*$/, "/hqdefault.jpg");
@@ -2108,6 +2108,7 @@
       store.set(m === "sc" ? "fm.home.sc" : "fm.home", JSON.stringify(homes[m]));
       if (tab === "home" && MODE === m) renderHome();
     }).catch((e) => {
+      if (DESKTOP && MODE !== m) return;
       if (force) toast("ana sayfa alınamadı: " + e.message, true);
       // Hata durumunda kullanıcıya yeniden deneme seçeneği sun.
       const el = $("#home");
@@ -2121,6 +2122,7 @@
     }).finally(() => {
       homeBusy = false;
       spinner($("#home-spin"), false);
+      if (DESKTOP && MODE !== m) loadHome(false);
     });
   }
 
@@ -2589,7 +2591,8 @@
   function openSheet(data, fromFwd) {
     if (!fromFwd) fwdStack.length = 0;
     const open = !$("#sheet").hidden && !$("#sheet").classList.contains("a-out");
-    if (open && sh) { sh._scroll = $("#sheet-body").scrollTop; shStack.push(sh); } else shStack.length = 0;
+    if (DESKTOP && sh?.loading) { spinner($("#sheet-spin"), false); sh = null; }
+    if (open && sh) { sh._scroll = $("#sheet-body").scrollTop; shStack.push(sh); } else if (!open) shStack.length = 0;
     sh = data;
     if (!open) showOver($("#sheet")); else replay($("#sheet-body"), "a-sw");
     $("#sheet-body").scrollTop = 0;
@@ -2599,14 +2602,14 @@
   function closeSheet() {
     spinner($("#sheet-spin"), false);
     if (shStack.length) {
-      if (sh) fwdStack.push(sh);
+      if (sh && !(DESKTOP && sh.loading)) fwdStack.push(sh);
       sh = shStack.pop();
       replay($("#sheet-body"), "a-sw");
       renderSheet();
       $("#sheet-body").scrollTop = sh._scroll || 0;
       return;
     }
-    if (sh) fwdStack.push(sh);
+    if (sh && !(DESKTOP && sh.loading)) fwdStack.push(sh);
     hideOver($("#sheet"));
     sh = null;
   }
@@ -2723,9 +2726,17 @@
     suggest(pool, cur.songs.map((s) => s.id).concat((cur.sugg || []).map((s) => s.id)), 20, cur.songs.concat(cur.sugg || [])).then((items) => {
       cur.sugg = items;
       if (sh === cur) renderSheet();
+    }).catch(() => {
+      if (sh === cur) toast("Öneriler alınamadı", true);
     }).finally(() => { cur.suggBusy = false; });
   }
   $("#sheet-list").addEventListener("click", (e) => {
+    if (DESKTOP && e.target.closest("button[data-retry]") && sh?.retry) {
+      const retry = sh.retry;
+      sh = null;
+      retry();
+      return;
+    }
     if (e.target.closest("[data-retry]") && sh && sh.artistId) {
       e.stopPropagation(); e.preventDefault();
       openArtist(sh.artistId, sh.name, sh.thumb);
@@ -2759,10 +2770,11 @@
     if (!S.online) { toast("internet yok", true); return; }
     const ref = "artist:" + id;
     openSheet({ kind: "artist", url: ref, artistId: id, name: name || "", thumb: thumb || "", loading: true, songs: [], lists: [] });
+    const pendingSheet = sh;
     spinner($("#sheet-spin"), true);
     console.info("[FLUX] sanatçı aç → " + (name || id));
     call("artist", id).then((d) => {
-      if (!sh || sh.url !== ref) return;
+      if ((DESKTOP && pendingSheet !== sh) || !sh || sh.url !== ref) return;
       spinner($("#sheet-spin"), false);
       Object.assign(sh, { loading: false, err: null, name: d.name || name, thumb: d.thumb || thumb, songs: d.songs || [], lists: d.lists || [], allId: d.all || null, songsTitle: d.songsTitle || "", listsTitle: d.listsTitle || "", subs: d.subs || sh.subs || "", monthly: d.monthly || sh.monthly || "" });
       console.info("[FLUX] sanatçı hazır: " + sh.name + " · " + (sh.songs || []).length + " şarkı");
@@ -2775,7 +2787,9 @@
       }
       renderSheet();
     }).catch((e) => {
+      if (DESKTOP && pendingSheet !== sh) return;
       spinner($("#sheet-spin"), false);
+      if (DESKTOP) sh.retry = () => openArtist(id, name, thumb);
       console.warn("[FLUX] sanatçı hatası: " + e.message);
       if (sh && sh.url === ref) { sh.loading = false; sh.err = e.message || "açılamadı"; renderSheet(); }
       toast("sanatçı açılamadı: " + e.message, true);
@@ -2787,15 +2801,24 @@
     const m = /[?&]list=([\w-]+)/.exec(ref || "");
     const id = m ? m[1] : (/^[\w-]+$/.test(ref || "") ? ref : null);
     openSheet({ kind: "yt", url: ref, name: name || "LİSTE", thumb: thumb || "", loading: true, songs: [] });
+    const pendingSheet = sh;
     spinner($("#sheet-spin"), true);
     (id ? call("openYt", id, params || "", extraLists || "", name || "") : call("openList", ref)).then((d) => {
-      if (!sh || sh.url !== ref) return;
+      if ((DESKTOP && pendingSheet !== sh) || !sh || sh.url !== ref) return;
       spinner($("#sheet-spin"), false);
       sh.loading = false; sh.name = name || d.name; sh.songs = d.songs || [];
       renderSheet();
     }).catch((e) => {
+      if (DESKTOP && pendingSheet !== sh) return;
       spinner($("#sheet-spin"), false);
-      if (sh && sh.url === ref) { sh.loading = false; renderSheet(); }
+      if (sh && sh.url === ref) {
+        sh.loading = false;
+        if (DESKTOP) {
+          sh.err = "Liste yüklenemedi.";
+          sh.retry = () => openYtList(ref, name, thumb, params, extraLists);
+        }
+        renderSheet();
+      }
       toast("liste açılamadı: " + e.message, true);
     });
   }
@@ -2804,13 +2827,16 @@
     if (!url) return;
     if (!S.online) { toast("internet yok", true); return; }
     openSheet({ kind: "yt", url, name: "YÜKLENİYOR", loading: true, songs: [] });
+    const pendingSheet = sh;
     spinner($("#sheet-spin"), true);
     call("importLink", url).then((d) => {
+      if (DESKTOP && pendingSheet !== sh) return;
       spinner($("#sheet-spin"), false);
       if (!sh || sh.url !== url) return;
       sh.loading = false; sh.name = d.name; sh.songs = d.songs || [];
       renderSheet();
     }).catch((e) => {
+      if (DESKTOP && pendingSheet !== sh) return;
       spinner($("#sheet-spin"), false);
       closeSheet();
       toast("link açılamadı: " + e.message, true);
@@ -3018,7 +3044,7 @@
   $("#s-q").addEventListener("input", () => {
     clearTimeout(sTimer);
     const q = $("#s-q").value.trim();
-    if (DESKTOP && q !== sLastQ) resetDeskSearch();
+    if (DESKTOP && q !== sLastQ && (sLastQ || !q)) resetDeskSearch();
     // Link yapıştırılınca beklemeden aç; yazarken 0,6 sn durunca ara.
     if (/^(https?:\/\/)?([\w-]+\.)?(youtube\.com|youtu\.be)\//i.test(q)) return;
     if (q.length < 2) return;
@@ -3868,6 +3894,10 @@
       on("stop", () => FM.pause());
       on("nexttrack", () => FM.next());
       on("previoustrack", () => FM.prev());
+      if (DESKTOP) {
+        on("seekbackward", d => FM.seek(Math.max(0, S.pos - (d.seekOffset || 10) * 1000)));
+        on("seekforward", d => { if (S.dur) FM.seek(Math.min(S.dur, S.pos + (d.seekOffset || 10) * 1000)); });
+      }
       on("seekto", (d) => { if (d && d.seekTime != null) FM.seek(Math.round(d.seekTime * 1000)); });
     }
     const a = media.audio, cur = S.cur;
@@ -3886,7 +3916,7 @@
     ms.playbackState = !cur ? "none" : playing ? "playing" : "paused";
     const dur = (S.dur || 0) / 1000;
     if (cur && dur > 0 && ms.setPositionState) {
-      try { ms.setPositionState({ duration: dur, position: Math.min(Math.max(0, (S.pos || 0) / 1000), dur), playbackRate: 1 }); } catch (e) { /* geçersiz konum */ }
+      try { ms.setPositionState({ duration: dur, position: Math.min(Math.max(0, (S.pos || 0) / 1000), dur), playbackRate: DESKTOP ? pbRate : 1 }); } catch (e) { /* geçersiz konum */ }
     }
   }
 
@@ -5011,9 +5041,11 @@
       const ar = e.target.closest(".hs-arrow");
       const mo = e.target.closest(".hs-more");
       if (!ar && !mo) return;
-      e.stopPropagation();
       const sec = e.target.closest(".hs");
+      if (!sec) return; // Artist "show all" belongs to the sheet handler.
       const hs = $(".hscroll", sec);
+      if (!hs) return;
+      e.stopPropagation();
       if (mo) {
         const all = hs && hs.dataset.all;
         if (DESKTOP && MODE === "yt" && all) { openYtList(all, sec.querySelector("h2")?.textContent || "Liste", "", hs.dataset.allp || "", hs.dataset.alllists || ""); return; }
