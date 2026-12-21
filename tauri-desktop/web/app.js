@@ -472,8 +472,14 @@
     $$(".bnav button[data-tab], #topnav button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === t)));
     if (t === "feed" && HAS_SC) renderFeed();
     $$(".view").forEach((v) => v.classList.toggle("is-active", v.dataset.view === t));
-    if (t === "lib") renderLib();
-    if (t === "search") renderSearchState();
+    if (t === "lib") {
+      if (DESKTOP && libMode === "history") mobHist = null;
+      renderLib();
+    }
+    if (t === "search") {
+      renderSearchState();
+      if (DESKTOP && !sLastQ) renderSearch();
+    }
     if (t === "home") renderHome();
     renderMini();
   }
@@ -580,6 +586,12 @@
     }
     const top = !mini.hidden ? mini.getBoundingClientRect().top : $(".bnav").getBoundingClientRect().top;
     document.documentElement.style.setProperty("--chrome", Math.max(0, Math.round(window.innerHeight - top)) + "px");
+  }
+  if (DESKTOP) {
+    window.matchMedia("(min-width: 900px)").addEventListener("change", () => {
+      renderMini();
+      layoutChrome();
+    });
   }
   window.addEventListener("resize", layoutChrome);
   window.addEventListener("resize", scheduleVideoRect);
@@ -2250,7 +2262,7 @@
 
   // --- KİTAPLIK ------------------------------------------------------------------------------------
 
-  const LIB_MODES = [["lists", "LİSTELER"], ["dl", "İNDİRİLENLER"]];
+  const LIB_MODES = [["lists", "LİSTELER"], ["dl", "İNDİRİLENLER"], ["liked", "BEĞENİLENLER"], ["history", "GEÇMİŞ"]];
   // Telefon: kitaplık görünümleri Listeler → Beğenilenler → Geçmiş → İndirilenler.
   const MOB_LIB_MODES = [["lists", "LİSTELER"], ["liked", "BEĞENİLENLER"], ["history", "GEÇMİŞ"], ["dl", "İNDİRİLENLER"]];
   const dlOpen = new Set();
@@ -2373,17 +2385,18 @@
     const LMODES = DESKTOP ? LIB_MODES : MOB_LIB_MODES;
     $("#lib-mode-name").textContent = (LMODES.find((m) => m[0] === libMode) || LMODES[0])[1];
     const isLists = libMode === "lists";
-    $("#lib-bar").hidden = isLists || (libMode === "dl" && !$("#lib-q").value.trim());
+    $("#lib-bar").hidden = isLists || (DESKTOP && libMode === "history") || (libMode === "dl" && !$("#lib-q").value.trim());
     $("#lib-q").placeholder = isLists ? "listelerde ara" : libMode === "history" ? "geçmişte ara" : "şarkı ara (internetsiz çalışır)";
     const el = $("#lib-list");
 
+    if (DESKTOP) $("#lib-view").hidden = !isLists;
     if (isLists) {
       lists = J(FM.playlists(), []);
       const q = norm($("#lib-q").value.trim());
       const shown = q ? lists.filter((p) => norm(p.name).includes(q)) : lists;
       $("#lib-sec").innerHTML = "<b>≡</b> " + lists.length + " liste";
       if (!shown.length) {
-        el.innerHTML = '<div class="empty-box">' + (lists.length ? "eşleşen liste yok" : "liste yok") + "</div>";
+        el.innerHTML = '<div class="empty-box">' + (lists.length ? "eşleşen liste yok" : DESKTOP ? "Henüz liste yok. Yeni bir liste oluşturmak için + düğmesini kullanın." : "liste yok") + "</div>";
         return;
       }
       const dlTxt = (p) => (p.dl === p.count && p.count ? '<span class="dl">↓ hepsi indirili</span>' : p.dl + " indirili");
@@ -2407,9 +2420,10 @@
       return;
     }
 
-    if (!DESKTOP && libMode === "history") { renderMobHistory(el); return; }
+    if (libMode === "history") { renderMobHistory(el); return; }
     if (libMode === "dl" && !$("#lib-q").value.trim()) { renderDlGroups(el); return; }
     libShown = libFiltered();
+    if (DESKTOP) $("#lib-bar").hidden = !libShown.length;
     const dl = lib.filter((s) => s.dl).length;
     $("#lib-sec").innerHTML = "<b>♪</b> " + libShown.length + " şarkı" + (libMode === "all" ? " · " + dl + " internetsiz çalar" : "");
     if (!libShown.length) {
@@ -2459,8 +2473,9 @@
     const modes = DESKTOP ? LIB_MODES : MOB_LIB_MODES;
     const i = modes.findIndex((m) => m[0] === libMode);
     libMode = modes[(i + 1) % modes.length][0];
-    if (!DESKTOP && libMode === "history") mobHist = null;
+    if (libMode === "history") mobHist = null;
     libLimit = LIB_LIMIT;
+    if (DESKTOP) $('[data-view="lib"] .page').scrollTop = 0;
     $("#lib-list").scrollTop = 0;
     replay($("#lib-list"), "a-sw");
     renderLib();
@@ -2848,6 +2863,14 @@
   let sResults = [];
   let sAll = null; // masaüstü "TÜMÜ" araması: {top, items} (YT) ya da {users, items} (SC)
   let sLastQ = "";
+  let searchGeneration = 0;
+  function resetDeskSearch() {
+    clearTimeout(sTimer);
+    searchGeneration++;
+    spinner($("#s-spin"), false);
+    sResults = []; sAll = null; sLastQ = ""; sLastF = "";
+    renderSearch();
+  }
 
   function renderSearchState() {
     $("#s-offline").hidden = !!S.online;
@@ -2861,6 +2884,10 @@
     const el = $("#s-list");
     if ((DESKTOP && sAll) || (MODE === "sc" && (sAll || sResults.length))) { renderSearchDesk(el); return; }
     $("#s-sec").innerHTML = sLastQ ? "<b>&gt;</b> “" + esc(sLastQ) + "” · " + sResults.length + " sonuç" : "";
+    if (DESKTOP && !sLastQ) {
+      el.innerHTML = '<div class="empty-box">Şarkı, sanatçı veya albüm aramak için yukarıdaki kutuya yazın.</div>';
+      return;
+    }
     if (!sResults.length) { el.innerHTML = sLastQ ? '<div class="empty-box">sonuç yok</div>' : ""; return; }
     const byId = new Map(lib.map((s) => [s.id, s]));
     el.innerHTML = sResults.map((r, k) => {
@@ -2880,7 +2907,7 @@
   }
   function doSearch(auto) {
     const q = $("#s-q").value.trim();
-    if (!q) return;
+    if (!q) { if (DESKTOP) resetDeskSearch(); return; }
     if (auto && q === sLastQ && sFilter === sLastF) return;
     if (!auto) $("#s-q").blur();
     if (/^(https?:\/\/)?([\w-]+\.)?(youtube\.com|youtu\.be)\//i.test(q)) { importLink(q); return; }
@@ -2890,6 +2917,7 @@
       if (tab !== "search") go("search");
     }
     if (!S.online) { renderSearchState(); toast("internet yok", true); return; }
+    const generation = ++searchGeneration;
     sLastQ = q;
     const f = sFilter;
     sLastF = f;
@@ -2897,10 +2925,12 @@
     sAll = null;
     renderSearch();
     $("#s-sec").innerHTML = "";
+    if (DESKTOP) $("#s-list").replaceChildren();
     spinner($("#s-spin"), true);
     const mode = MODE;
     const all = f === "all" && (DESKTOP || mode === "sc");
     (all ? call("searchAll", q, mode) : call("search", q, f, mode)).then((arr) => {
+      if (DESKTOP && generation !== searchGeneration) return;
       if (q !== sLastQ || f !== sFilter || mode !== MODE) return;
       if (all) {
         sAll = arr || {};
@@ -2911,7 +2941,13 @@
       spinner($("#s-spin"), false);
       renderSearch();
     }).catch((e) => {
+      if (DESKTOP && generation !== searchGeneration) return;
       spinner($("#s-spin"), false);
+      if (DESKTOP) {
+        $("#s-list").innerHTML = '<div class="empty-box">Arama yapılamadı. Yeniden denemek için Enter’a basın.</div>';
+        sLastF = "";
+        return;
+      }
       toast("arama başarısız: " + e.message, true);
       renderSearch();
     });
@@ -2921,12 +2957,14 @@
   $("#s-q").addEventListener("input", () => {
     clearTimeout(sTimer);
     const q = $("#s-q").value.trim();
+    if (DESKTOP && q !== sLastQ) resetDeskSearch();
     // Link yapıştırılınca beklemeden aç; yazarken 0,6 sn durunca ara.
     if (/^(https?:\/\/)?([\w-]+\.)?(youtube\.com|youtu\.be)\//i.test(q)) return;
     if (q.length < 2) return;
     sTimer = setTimeout(() => doSearch(true), 600);
   });
   $$("#s-filter button").forEach((b) => b.addEventListener("click", () => {
+    if (DESKTOP) clearTimeout(sTimer);
     sFilter = b.dataset.f;
     $$("#s-filter button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
     if ($("#s-q").value.trim()) doSearch();
@@ -4082,7 +4120,8 @@
     closePlayer(true); closeSettings(); closeSheetAll();
     if (m === "yt" && tab === "feed") go("home");
     // Aramayı yeni moda göre tekrarla.
-    sResults = []; sAll = null; sLastQ = ""; renderSearch();
+    if (DESKTOP) resetDeskSearch();
+    else { sResults = []; sAll = null; sLastQ = ""; renderSearch(); }
     if (tab === "search" && $("#s-q").value.trim()) doSearch();
     loadHome(false);
     if (tab === "home") renderHome();
@@ -4228,6 +4267,10 @@
     const withLib = (r) => { const k = byId.get(r.id); return k ? Object.assign({}, r, { dl: k.dl, liked: k.liked }) : r; };
     const total = MODE === "sc" && sAll ? sAll.total : 0;
     $("#s-sec").innerHTML = sLastQ ? "<b>&gt;</b> “" + esc(sLastQ) + "” · " + (total ? fmtK(total) + " sonuç" : sResults.length + " sonuç") : "";
+    if (DESKTOP && !sLastQ) {
+      el.innerHTML = '<div class="empty-box">Şarkı, sanatçı veya albüm aramak için yukarıdaki kutuya yazın.</div>';
+      return;
+    }
     if (!sResults.length) { el.innerHTML = sLastQ ? '<div class="empty-box">sonuç yok</div>' : ""; return; }
     let html = "";
     if (MODE === "sc") {
@@ -4841,6 +4884,9 @@
   if (DESKTOP) {
     // Arama kutusu üst çubukta (geniş ekranda ortada).
     $(".topbar").insertBefore($("#s-form"), $("#gear"));
+    $("#s-q").setAttribute("aria-label", "Müzik ara");
+    $("#s-q").setAttribute("aria-keyshortcuts", "Control+k");
+    $("#s-q").title = "Ara (Ctrl+K)";
     $("#s-q").addEventListener("focus", () => { if (tab !== "search" && $("#s-q").value.trim()) go("search"); });
     // Üst çubuktan arama yapınca açık sayfayı kapatıp sonuçları göster.
     $("#s-form").addEventListener("submit", () => { closePlayer(true); closeSettings(); closeSheetAll(); if (tab !== "search") go("search"); });
@@ -5034,8 +5080,16 @@
     window.addEventListener("wheel", (e) => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
     // Klavye: boşluk çal/duraklat, ←/→ 5 sn (yazı alanında değilken)
     document.addEventListener("keydown", (e) => {
+      if (e.defaultPrevented || e.isComposing) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        $("#s-q").focus();
+        $("#s-q").select();
+        return;
+      }
       if (e.key === "Escape" && !e.target.closest("input, textarea")) { window.onBack(); return; }
-      if (e.target.closest("input, textarea") || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.target.closest("input, textarea, select, [contenteditable=true], [role=slider]") || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.code === "Space" && (e.repeat || e.target.closest("button, a, [role=button]"))) return;
       if (e.code === "Space") { e.preventDefault(); FM.toggle(); setTimeout(poll, 100); }
       else if (e.code === "ArrowRight" && S.dur) { const t = Math.min(S.dur, estimatedPos(performance.now()) + 5000); FM.seek(t); syncPosAnchor(t, true); paintProgress(t); }
       else if (e.code === "ArrowLeft" && S.dur) { const t = Math.max(0, estimatedPos(performance.now()) - 5000); FM.seek(t); syncPosAnchor(t, true); paintProgress(t); }
