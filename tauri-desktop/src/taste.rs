@@ -363,7 +363,6 @@ pub fn mix(
     let sum = w_same + w_sim + w_disc;
     w_same /= sum;
     w_sim /= sum;
-    w_disc /= sum;
     let n_same = (target as f64 * w_same).round() as usize;
     let n_similar = (target as f64 * w_sim).round() as usize;
     let n_discover = target.saturating_sub(n_same + n_similar);

@@ -222,41 +222,9 @@ fn local_day_start(now_ms: i64) -> i64 {
         use windows_sys::Win32::System::SystemInformation::GetLocalTime;
         let mut st: SYSTEMTIME = unsafe { std::mem::zeroed() };
         unsafe { GetLocalTime(&mut st) };
-        // Sivil tarihten gün sayısını bul; yerel gün başı UTC epoch ms değildir,
-        // ancak gün sınırını epoch ms uzayında ifade etmek için o günün
-        // UTC karşılığını yerel saat farkıyla kaydırırız.
-        // Basit ve doğru yol: bu günün başlangıç anının epoch ms'ini, yerel
-        // saat dilimi farkını (UTC - yerel) geri hesaplayarak bulmak.
-        // Burada days_from_civil ile bulunan gün, yerel takvim gününün
-        // 1970-01-01'e göre gün sayısıdır; yerel gün başının UTC epoch ms'i
-        // bu değerin ms karşılığı eksi yerel farktır. Farkı, aynı anda alınan
-        // UTC ve yerel saatlerden buluruz:
-        let days = days_from_civil(st.wYear as i64, st.wMonth as i64, st.wDay as i64);
-        let local_midnight_as_utc_day = days * 86_400_000;
-        // Yerel saat: wHour wMinute wSecond. Bu anın epoch ms'i now_ms (UTC).
-        // Yerel gün başı = now_ms - (yerel gün içi ms) + 0 ... fakat yerel gün
-        // içi ms, saat dilimi farkını içerir. Doğru hesap:
-        //   yerel_saatin_gün_içi_ms = (wHour*3600 + wMinute*60 + wSecond)*1000 + wMilliseconds
-        //   epoch_geri = now_ms - yerel_saatin_gün_içi_ms + (yerel gün başının
-        //                UTC epoch ms'i ile aynı günün 00:00 UTC epoch ms'i farkı)
-        // Pratikte: epoch farkı = (local_midnight_as_utc_day mod ...) yerine,
-        // doğrudan now_ms'in UTC gün başından yerel gün içi süreyi çıkar:
-        //   local_day_start = now_ms - (yerel gün içi ms) + (UTC gün başı ile
-        //                     yerel gün başı arasındaki kayma)
-        // Kayma, iki takvim günü arasındaki farkın sabit kalması nedeniyle
-        // şununla bulunur: aynı işlemin UTC karşılığı.
-        // UTC anının takvim karşılığını std ile hesapla:
-        let utc_days = now_ms.div_euclid(86_400_000);
-        let utc_ms_in_day = now_ms.rem_euclid(86_400_000);
-        let local_ms_in_day = (st.wHour as i64 * 3600 + st.wMinute as i64 * 60 + st.wSecond as i64) * 1000 + st.wMilliseconds as i64;
-        // utc gün başı (epoch ms):
-        let utc_day_start = utc_days * 86_400_000;
-        // Yerel gün başı epoch ms = utc gün başı - (local_ms_in_day - utc_ms_in_day)
-        // Ancak günler farklı olabilir (ör. yerel sabah 01:00, UTC önceki gün 22:00):
-        // o durumda utc_days yerel takvim gününden 1 eksiktir. days ile düzelt:
-        let day_diff = days - utc_days; // -1, 0 veya 1
-        let shift = local_ms_in_day - utc_ms_in_day;
-        return utc_day_start + day_diff * 86_400_000 - shift + utc_ms_in_day - utc_ms_in_day;
+        // Subtract elapsed local time once. Adding the UTC day difference
+        // again shifted the result by a day around local midnight.
+        return local_midnight(now_ms, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
     }
     #[cfg(not(windows))]
     {
@@ -264,15 +232,18 @@ fn local_day_start(now_ms: i64) -> i64 {
     }
 }
 
-/// Sivil tarihten (y-ay-gün) 1970-01-01'e gün farkı (Howard Hinnant algoritması).
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y_adj = if m <= 2 { y - 1 } else { y };
-    let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
-    let yoe = y_adj - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
+#[cfg(any(windows, test))]
+fn local_midnight(now: i64, h: u16, m: u16, s: u16, ms: u16) -> i64 {
+    now - (i64::from(h) * 3600 + i64::from(m) * 60 + i64::from(s)) * 1000 - i64::from(ms)
+}
+
+#[test]
+fn local_day_can_differ_from_utc_day() {
+    const HOUR: i64 = 3_600_000;
+    // UTC 22:00, local 01:00 in UTC+3.
+    assert_eq!(local_midnight(22 * HOUR, 1, 0, 0, 0), 21 * HOUR);
+    // UTC 02:00, local 21:00 on the previous day in UTC-5.
+    assert_eq!(local_midnight(26 * HOUR, 21, 0, 0, 0), 5 * HOUR);
 }
 
 fn load(path: &PathBuf) -> Vec<Rec> {
