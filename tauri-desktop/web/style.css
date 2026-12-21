@@ -4534,3 +4534,47 @@ html.desktop[data-mode="yt"] #np .np-vplay:hover { background: rgba(0,0,0,0.82);
 html.desktop[data-mode="yt"] #np .np-vq { flex: none; height: 2rem; padding: 0 0.45rem; border: 1px solid rgba(255,255,255,0.35); border-radius: 999px; background: rgba(0,0,0,0.62); color: #fff; font: 600 0.72rem/1 var(--sans); cursor: pointer; }
 html.desktop[data-mode="yt"] #np .np-vq option { color: #111; }
 html.desktop[data-mode="yt"] #np .np-vsp { flex: 1; }
+
+
+/* Shared Windows layout. Compact windows use bottom navigation. */
+html.desktop :is(button, a, input, select, [tabindex]):focus-visible {
+  outline: 2px solid #79dcff !important;
+  outline-offset: -2px;
+}
+html.desktop .topbar :is(#s-form, #s-q) { min-width: 0 !important; }
+html.desktop .topbar #s-q::placeholder { color: #aaa !important; }
+html.desktop #lib-view[hidden], html.desktop #mini[hidden] { display: none !important; }
+html.desktop #lib-list .empty-box, html.desktop #s-list .empty-box {
+  color: #bbb; font: 500 .95rem/1.55 var(--sans); padding: 2.4rem 1.25rem;
+  text-align: center; text-wrap: balance;
+}
+html.desktop :is(#lib-list, #s-list) .empty-box::after { content: none; }
+html.desktop .np-side-tabs button[aria-selected=false] { color: #aaa !important; }
+html.desktop #queue-sugg .qs-head { display: none; }
+html.desktop #sheet.is-artist-desk .art-shelf { margin-inline: 0; }
+html.desktop #sheet.is-artist-desk .art-shelf :is(.hs-head, .hscroll) { padding-inline: 0; }
+html.desktop #sheet-list > .row:not(.art-tr):nth-child(n+18),
+html.desktop #lib-list .pl-rows > .row:nth-child(n+18) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 58px;
+}
+@media (min-width: 900px) {
+  html.desktop[data-mode="yt"] .mini.is-playing .mini-eq { display: none; }
+  html.desktop[data-mode="sc"] #mini .pb-top { left: 0; right: 0; width: 100%; }
+  html.desktop[data-mode="sc"] #mini .mini-side { min-width: 0; }
+}
+@media (max-width: 899px) {
+  html.desktop[data-mode] .topbar { gap: .35rem !important; padding-inline: .65rem !important; }
+  html.desktop[data-mode] .topbar :is(.brand, .ytm-brand, .ytm-menu, .histnav, #topnav) { display: none !important; }
+  html.desktop[data-mode] .topbar #s-form { flex: 1 1 0; padding-inline: .65rem; }
+  html.desktop[data-mode] .topbar #s-form .ic { flex: none; }
+  html.desktop[data-mode] .topbar #s-q { width: 100%; }
+  html.desktop[data-mode="yt"].ytm-side-off .bnav { display: flex !important; }
+  html.desktop[data-mode="yt"] #home .hs-head { margin: 1.3rem 1rem .7rem; gap: .5rem; }
+  html.desktop[data-mode="yt"] #home .hs-head h2 { font-size: 1.25rem; }
+  html.desktop #home .ytm-chips { gap: .45rem; }
+  html.desktop #home .hs-head .src { display: none; }
+  html.desktop #s-list .yts-top { display: flex; flex-direction: column; }
+  html.desktop #s-list .yts-top > * { min-width: 0; width: 100%; }
+  html.desktop #s-filter { flex-wrap: wrap; gap: .35rem; }
+}

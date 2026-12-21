@@ -160,6 +160,28 @@
    * Kapak: kitaplıktaki şarkılar telefondaki kopyadan (https://fm.art/…, Kotlin
    * yakalıyor; yoksa bir kez indirip saklıyor). Arama sonuçları doğrudan uzaktan.
    */
+  function deskArt(src, fallback, px) {
+    if (!src) return '<div class="art"></div>';
+    const target = Math.round(px * Math.min(2, window.devicePixelRatio || 1));
+    const sized = /^https:\/\/[^/]+\.googleusercontent\.com\//.test(src)
+      ? src.replace(/=w(\d+)-h(\d+)/, (match, w, h) => w === h && Number(w) > target ? "=w" + target + "-h" + target : match)
+      : src;
+    const retry = sized !== src ? src : fallback !== src ? fallback : "";
+    return '<div class="art"><img loading="lazy" decoding="async" src="' + esc(sized) + '"' +
+      (retry ? ' data-retry="' + esc(retry) + '"' : "") + ' alt=""></div>';
+  }
+  if (DESKTOP) document.addEventListener("error", (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement) || !img.closest(".art") || img.hasAttribute("onerror")) return;
+    const retry = img.dataset.retry;
+    if (retry) {
+      delete img.dataset.retry;
+      img.src = retry;
+    } else if (/^https:\/\/i\.ytimg\.com\/vi\/[\w-]+\/(?:maxresdefault|hq720)\./.test(img.src)) {
+      img.src = img.src.replace(/\/(?:maxresdefault|hq720)\..*$/, "/hqdefault.jpg");
+    } else img.remove();
+  }, true);
+
   function artHtml(song, remote, px = 120) {
     let src = "";
     const fb = (song && song.thumb) ? String(song.thumb) : "";
@@ -172,7 +194,7 @@
       const safeFb = fbSized && fbSized !== srcSized ? esc(fbSized) : "";
       return '<div class="art' + (srcSized ? " is-loading" : "") + '">' + (srcSized ? '<img loading="lazy" decoding="async" data-cover="' + esc(srcSized) + '"' + (safeFb ? ' data-fb="' + safeFb + '"' : "") + ' onload="this.parentNode&&this.parentNode.classList.add(\'has-img\')" onerror="window.__fmImgErr?window.__fmImgErr(this):this.remove()" alt="">' : "") + "</div>";
     }
-    return '<div class="art">' + (src ? '<img loading="lazy" decoding="async" src="' + esc(src) + '" onerror="this.remove()" alt="">' : "") + "</div>";
+    return deskArt(src, fb, px);
   }
 
   /**
@@ -1119,7 +1141,7 @@
     if (npKey !== npId) {
       npId = npKey;
       const npArt = $("#np-art");
-      if (npArt) npArt.outerHTML = artHtml(c, false, !DESKTOP ? 600 : 120).replace(/<div class="art([^"]*)"/, '<div class="art$1" id="np-art"');
+      if (npArt) npArt.outerHTML = artHtml(c, false, 600).replace(/<div class="art([^"]*)"/, '<div class="art$1" id="np-art"');
       const npTitle = $("#np-title");
       if (npTitle) npTitle.textContent = c ? c.title : "sıra boş";
       const av = artistViews(c);
@@ -1834,10 +1856,10 @@
       el._sig = signature;
       el._source = qSugg.items;
     }
-    if (!qNeedsSugg()) { el.hidden = true; el.innerHTML = ""; el._items = []; return; }
+    if (!qNeedsSugg()) { if (!qSugg.loading && !qSugg.items.length) qSugg.key = null; el.hidden = true; el.innerHTML = ""; el._items = []; return; }
     el.hidden = false;
     const c = S.cur;
-    if (c && (qSugg.key !== c.id || (!qSugg.loading && !qSugg.items.length))) {
+    if (c && qSugg.key !== c.id) {
       loadQueueSugg();
       return;
     }
@@ -2115,7 +2137,7 @@
       const safeFb = fbSized && fbSized !== useSrc ? esc(fbSized) : "";
       return '<div class="art' + (useSrc ? " is-loading" : "") + '">' + (useSrc ? '<img loading="lazy" decoding="async" data-cover="' + esc(useSrc) + '"' + (safeFb ? ' data-fb="' + safeFb + '"' : "") + ' onload="this.parentNode&&this.parentNode.classList.add(\'has-img\')" onerror="window.__fmImgErr?window.__fmImgErr(this):this.remove()" alt="">' : "") + "</div>";
     }
-    return '<div class="art">' + (src ? '<img loading="lazy" decoding="async" src="' + esc(src) + '" onerror="this.remove()" alt="">' : "") + "</div>";
+    return deskArt(src, fb, targetPx);
   }
 
   function renderHome() {
@@ -2919,12 +2941,14 @@
   }
   function renderSearch() {
     const el = $("#s-list");
-    if ((DESKTOP && sAll) || (MODE === "sc" && (sAll || sResults.length))) { renderSearchDesk(el); return; }
-    $("#s-sec").innerHTML = sLastQ ? "<b>&gt;</b> “" + esc(sLastQ) + "” · " + sResults.length + " sonuç" : "";
     if (DESKTOP && !sLastQ) {
+      $("#s-sec").replaceChildren();
       el.innerHTML = '<div class="empty-box">Şarkı, sanatçı veya albüm aramak için yukarıdaki kutuya yazın.</div>';
       return;
     }
+    if ((DESKTOP && sAll) || (MODE === "sc" && (sAll || sResults.length))) { renderSearchDesk(el); return; }
+    $("#s-sec").innerHTML = sLastQ ? "<b>&gt;</b> “" + esc(sLastQ) + "” · " + sResults.length + " sonuç" : "";
+
     if (!sResults.length) { el.innerHTML = sLastQ ? '<div class="empty-box">sonuç yok</div>' : ""; return; }
     const byId = new Map(lib.map((s) => [s.id, s]));
     el.innerHTML = sResults.map((r, k) => {
@@ -4308,10 +4332,7 @@
     const withLib = (r) => { const k = byId.get(r.id); return k ? Object.assign({}, r, { dl: k.dl, liked: k.liked }) : r; };
     const total = MODE === "sc" && sAll ? sAll.total : 0;
     $("#s-sec").innerHTML = sLastQ ? "<b>&gt;</b> “" + esc(sLastQ) + "” · " + (total ? fmtK(total) + " sonuç" : sResults.length + " sonuç") : "";
-    if (DESKTOP && !sLastQ) {
-      el.innerHTML = '<div class="empty-box">Şarkı, sanatçı veya albüm aramak için yukarıdaki kutuya yazın.</div>';
-      return;
-    }
+
     if (!sResults.length) { el.innerHTML = sLastQ ? '<div class="empty-box">sonuç yok</div>' : ""; return; }
     let html = "";
     if (MODE === "sc") {
@@ -4380,6 +4401,26 @@
   }
 
   const waveCache = new Map();
+  const waveJobs = new Map();
+  let waveActive = 0;
+  function pumpWaves() {
+    for (const [url, job] of waveJobs) {
+      if (waveActive >= 4) return;
+      if (job.running) continue;
+      if (![...job.targets.keys()].some(cv => cv.isConnected)) { waveJobs.delete(url); continue; }
+      job.running = true;
+      waveActive++;
+      call("scWave", url).then(bars => {
+        if (waveCache.size >= 160) waveCache.delete(waveCache.keys().next().value);
+        waveCache.set(url, bars);
+        for (const [cv, frac] of job.targets) if (cv.isConnected) drawMini(cv, bars, frac());
+      }).catch(() => {}).finally(() => {
+        waveActive--;
+        waveJobs.delete(url);
+        pumpWaves();
+      });
+    }
+  }
   function drawMini(cv, bars, frac) {
     const w = cv.clientWidth, h = cv.clientHeight;
     if (!w || !h) return;
@@ -4411,6 +4452,12 @@
       if (!url) { drawMini(cv, null, frac()); return; }
       if (waveCache.has(url)) { drawMini(cv, waveCache.get(url), frac()); return; }
       drawMini(cv, null, 0);
+      if (DESKTOP) {
+        if (!waveJobs.has(url)) waveJobs.set(url, { targets: new Map() });
+        waveJobs.get(url).targets.set(cv, frac);
+        pumpWaves();
+        return;
+      }
       call("scWave", url).then((w) => { waveCache.set(url, w); if (cv.isConnected) drawMini(cv, w, frac()); }).catch(() => {});
     });
   }
