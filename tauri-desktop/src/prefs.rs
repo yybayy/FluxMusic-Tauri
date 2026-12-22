@@ -4,6 +4,8 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
 pub struct Prefs {
+    #[cfg(not(target_os = "android"))]
+    pub discord: tokio::sync::watch::Sender<String>,
     store: FileStore,
     defaults: BTreeMap<&'static str, &'static str>,
 }
@@ -42,7 +44,16 @@ impl Prefs {
         defaults.insert("normalize", "off");
         defaults.insert("crossfadeSecs", "0");
         defaults.insert("gapless", "true");
-        Prefs { store, defaults }
+        #[cfg(not(target_os = "android"))]
+        defaults.insert("discordSharing", "off");
+        Prefs {
+            #[cfg(not(target_os = "android"))]
+            discord: tokio::sync::watch::Sender::new(
+                store.get("discordSharing").unwrap_or_else(|| "off".into()),
+            ),
+            store,
+            defaults,
+        }
     }
 
     pub fn get(&self, key: &str) -> String {
@@ -55,6 +66,10 @@ impl Prefs {
     pub fn set(&self, key: &str, value: &str) {
         if self.defaults.contains_key(key) {
             self.store.put(key, Some(value));
+            #[cfg(not(target_os = "android"))]
+            if key == "discordSharing" {
+                self.discord.send_replace(value.to_owned());
+            }
         }
     }
 

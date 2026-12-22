@@ -3434,9 +3434,14 @@
 
   if (DESKTOP) {
     $('#set-menu [data-open="acct"]').insertAdjacentHTML("afterend",
-      '<button type="button" data-open="privacy"><span class="g">◇</span><span class="t"><b>Gizlilik</b><small>Tarayıcıdan otomatik giriş</small></span><i>›</i></button>');
+      '<button type="button" data-open="privacy"><span class="g">◇</span><span class="t"><b>Gizlilik</b><small>Discord paylaşımı ve otomatik giriş</small></span><i>›</i></button>');
     $("#acct-panel").insertAdjacentHTML("beforebegin", `<div class="panel sp" data-sp="privacy" hidden>
       <div class="panel-head"><h2>GİZLİLİK</h2></div>
+      <div class="opt col">
+        <div class="n">Discord profilinde dinleme etkinliğini paylaş</div>
+        <div class="d">Genel durum yalnızca “Müzik dinliyor” bilgisini paylaşır. Ayrıntılı paylaşımda parça, sanatçı, kapak, süre ve dinleme bağlantısı da Discord’a gönderilir.</div>
+        <div class="seg" data-pref="discordSharing"><button type="button" data-v="off">Kapalı</button><button type="button" data-v="general">Genel durum</button><button type="button" data-v="details">Ayrıntılı</button></div>
+      </div>
       <div class="opt col">
         <div class="n">Tarayıcıdan YouTube Music hesabını algıla</div>
         ${prefs.customData ? '<div class="d">Özel veri klasöründe otomatik algılama kapalıdır. Hesap bölümünden giriş yapabilirsin.</div>' :
@@ -3460,7 +3465,7 @@
     const b = e.target.closest("button");
     if (!b) return;
     prefs[seg.dataset.pref] = b.dataset.v;
-    if (seg.dataset.pref !== "browserAutoLogin") savePlayerPref(seg.dataset.pref, b.dataset.v);
+    if (!seg.closest('[data-sp="privacy"]')) savePlayerPref(seg.dataset.pref, b.dataset.v);
     if (seg.dataset.pref === "playerAccent") savePlayerPref("playerAccent", b.dataset.v);
     else FM.setPref(seg.dataset.pref, b.dataset.v);
     if (seg.dataset.pref === "normalize" || seg.dataset.pref === "crossfadeSecs") {
