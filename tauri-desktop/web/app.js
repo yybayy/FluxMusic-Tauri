@@ -3908,13 +3908,22 @@
     return URL.createObjectURL(new Blob([b], { type: "audio/wav" }));
   }
 
-  function mediaTick() {
+  function mediaTick(state = S) {
     const ms = navigator.mediaSession;
     if (!ms || !window.MediaMetadata) return;
     if (!media.audio) {
       media.audio = new Audio(silentWav(30));
       media.audio.loop = true;
-      const on = (name, fn) => { try { ms.setActionHandler(name, fn); } catch (e) { /* bu eylem yok */ } };
+      // Hidden windows stop polling. Refresh only the system media session on a
+      // key press, leaving the UI snapshot untouched until visibilitychange.
+      const on = (name, fn) => {
+        try {
+          ms.setActionHandler(name, details => {
+            fn(details);
+            if (DESKTOP && document.hidden) mediaTick(J(FM.state(), S));
+          });
+        } catch (e) { /* unsupported action */ }
+      };
       on("play", () => FM.play());
       on("pause", () => FM.pause());
       on("stop", () => FM.pause());
@@ -3926,8 +3935,8 @@
       }
       on("seekto", (d) => { if (d && d.seekTime != null) FM.seek(Math.round(d.seekTime * 1000)); });
     }
-    const a = media.audio, cur = S.cur;
-    const playing = !!cur && !!(S.playing || (S.want && S.state !== 4));
+    const a = media.audio, cur = state.cur;
+    const playing = !!cur && !!(state.playing || (state.want && state.state !== 4));
     if (!cur) {
       if (media.id !== null) { media.id = null; ms.metadata = null; }
     } else if (cur.id !== media.id) {
@@ -3940,9 +3949,9 @@
     if (playing && a.paused) a.play().catch(() => {});
     if (!playing && !a.paused) a.pause();
     ms.playbackState = !cur ? "none" : playing ? "playing" : "paused";
-    const dur = (S.dur || 0) / 1000;
+    const dur = (state.dur || 0) / 1000;
     if (cur && dur > 0 && ms.setPositionState) {
-      try { ms.setPositionState({ duration: dur, position: Math.min(Math.max(0, (S.pos || 0) / 1000), dur), playbackRate: DESKTOP ? pbRate : 1 }); } catch (e) { /* geçersiz konum */ }
+      try { ms.setPositionState({ duration: dur, position: Math.min(Math.max(0, (state.pos || 0) / 1000), dur), playbackRate: DESKTOP ? pbRate : 1 }); } catch (e) { /* geçersiz konum */ }
     }
   }
 
