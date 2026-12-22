@@ -212,7 +212,6 @@ html.desktop[data-mode="sc"] #sheet .bar #sh-play::before {
 }
 
 /* --- Parça ve sanatçı sayfaları -------------------------------------------- */
-html.desktop[data-mode="sc"] #player { background: #000 !important; }
 html.desktop[data-mode="sc"] #player .over-head { background: #000 !important; border-bottom: 1px solid #1c1c1c !important; }
 html.desktop[data-mode="sc"] .sc-hero { background: #121212; border: 1px solid #1c1c1c; border-radius: 4px; }
 html.desktop[data-mode="sc"] .sc-head h1 { font: 700 1.45rem/1.25 var(--sans); letter-spacing: 0; }

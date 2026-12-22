@@ -182,6 +182,10 @@
     } else img.remove();
   }, true);
 
+  function artworkKey(song) {
+    return JSON.stringify([song.id, song.av || "", song.thumb || ""]);
+  }
+
   function artHtml(song, remote, px = 120) {
     let src = "";
     const fb = (song && song.thumb) ? String(song.thumb) : "";
@@ -231,12 +235,12 @@
 
   /** Aksan rengini mini çalara ve tam ekran çalara birlikte yaz (degrade arka plan için). */
   function setAccent(color) {
+    if (setAccent.last === color) return;
     if (!DESKTOP) {
-      if (setAccent.last === color) return;
       if (playerOpen && !document.hidden && setAccent.last && color)
         window.fmFadeBackdrop?.($("#player"));
-      setAccent.last = color;
     }
+    setAccent.last = color;
     const strong = vividAccent(color);
     ["#mini", "#player"].forEach((sel) => {
       const el = $(sel);
@@ -252,27 +256,29 @@
   function applyPlayerAccent(song) {
     const mini = $("#mini");
     mini.dataset.accentMode = prefs.playerAccent || "cover";
-    if (mini.dataset.accentMode !== "cover" || !song || !song.id) {
+    if (mini.dataset.accentMode !== "cover" || !song?.id) {
+      coverAccentId = pendingAccentId = null;
+      coverAccent = "";
+      applyPlayerAccent.pendingImage = null;
       setAccent("");
-      coverAccentId = song && song.id || null;
       return;
     }
-    if (coverAccentId === song.id && coverAccent) {
-      setAccent(coverAccent);
-      return;
-    }
-    if (pendingAccentId === song.id && (DESKTOP ||
-        applyPlayerAccent.pendingImage === $(playerOpen ? "#np-art img" : "#mini-art img"))) return;
-    coverAccentId = song.id;
-    coverAccent = coverAccentCache.get(song.id) || "";
-    if (coverAccent) { setAccent(coverAccent); return; }
-    const img = !DESKTOP && playerOpen ? $("#np-art img") : $("#mini-art img");
-    if (!img) return;
-    pendingAccentId = song.id;
-    if (!DESKTOP) applyPlayerAccent.pendingImage = img;
+    const key = DESKTOP ? artworkKey(song) : song.id;
+    if (coverAccentId === key && coverAccent) return;
+    const img = $(playerOpen && (!DESKTOP || mini.hidden) ? "#np-art img" : "#mini-art img");
+    if (pendingAccentId === key && applyPlayerAccent.pendingImage === img) return;
+    coverAccentId = key;
+    coverAccent = coverAccentCache.get(key) || "";
+    pendingAccentId = null;
+    applyPlayerAccent.pendingImage = null;
+    if (coverAccent || DESKTOP) setAccent(coverAccent);
+    if (coverAccent || !img) return;
+    pendingAccentId = key;
+    applyPlayerAccent.pendingImage = img;
     const read = () => {
-      if (pendingAccentId === song.id) pendingAccentId = null;
-      if (coverAccentId !== song.id || !img.naturalWidth) return;
+      if (coverAccentId !== key || applyPlayerAccent.pendingImage !== img || !img.naturalWidth) return;
+      // Remember failed desktop reads too (e.g. cross-origin fallback) until the image changes.
+      if (!DESKTOP) pendingAccentId = null;
       try {
         const canvas = document.createElement("canvas");
         canvas.width = canvas.height = 16;
@@ -291,7 +297,7 @@
         if (!total) return;
         const color = `rgb(${Math.round(rr / total)} ${Math.round(gg / total)} ${Math.round(bb / total)})`;
         coverAccent = color;
-        coverAccentCache.set(song.id, color);
+        coverAccentCache.set(key, color);
         if (coverAccentCache.size > 96) coverAccentCache.delete(coverAccentCache.keys().next().value);
         setAccent(color);
       } catch (_) { /* kapak okunamıyorsa sabit tema aksanı kullanılır */ }
@@ -299,7 +305,7 @@
     if (img.complete && (DESKTOP || img.naturalWidth)) read();
     else {
       img.addEventListener("load", read, { once: true });
-      img.addEventListener("error", () => { if (pendingAccentId === song.id) pendingAccentId = null; }, { once: true });
+      if (!DESKTOP) img.addEventListener("error", () => { if (applyPlayerAccent.pendingImage === img) pendingAccentId = null; }, { once: true });
     }
   }
 
@@ -1380,7 +1386,7 @@
     const c = S.cur;
     const np = $("#np");
     np.classList.toggle("is-on", !!S.playing);
-    const npKey = c ? [c.id, c.wide ? 1 : 0, c.thumb || ""].join("|") + (!DESKTOP ? "|" + c.artist : "") : null;
+    const npKey = c ? (DESKTOP ? artworkKey(c) + "|" + !!c.wide : [c.id, c.wide ? 1 : 0, c.thumb || "", c.artist].join("|")) : null;
     if (npKey !== npId) {
       npId = npKey;
       const npArt = $("#np-art");
@@ -2226,7 +2232,7 @@
     m.hidden = (playerOpen && !wide()) || !c;
     m.classList.toggle("is-open", playerOpen);
     if (m.hidden !== wasHidden || !renderMini.laid) { renderMini.laid = true; layoutChrome(); }
-    if (m.hidden) { if (!DESKTOP && playerOpen) applyPlayerAccent(c); return; }
+    if (m.hidden) { if (DESKTOP || playerOpen) applyPlayerAccent(c); return; }
     m.dataset.playerSize = prefs.playerSize || "compact";
     m.dataset.pageHidden = String(document.hidden);
     m.classList.toggle("is-playing", !!S.playing);
@@ -2234,8 +2240,9 @@
       const artist = $("#mini-artist");
       if (artist) artist.textContent = c.artist;
     }
-    if (c.id !== miniId) {
-      miniId = c.id;
+    const key = DESKTOP ? artworkKey(c) : c.id;
+    if (key !== miniId) {
+      miniId = key;
       pbSeekDrag = false;
       const sb = $("#pb-seek");
       if (sb) { sb.value = 0; sb.style.setProperty("--p", "0%"); }
@@ -2249,7 +2256,7 @@
       if (miniArtist) miniArtist.textContent = c.artist || "—";
       const miniTitleWrap = $("#mini-title");
       if (miniTitleWrap) miniTitleWrap.classList.remove("is-overflow");
-      requestAnimationFrame(() => { if (miniId === c.id) syncMiniOverflow(); });
+      requestAnimationFrame(() => { if (miniId === key) syncMiniOverflow(); });
     }
     applyPlayerAccent(c);
     m.style.setProperty("--player-progress", S.dur ? ((S.pos || 0) / S.dur * 100).toFixed(2) + "%" : "0%");
