@@ -2338,7 +2338,8 @@ fn vd_clear() {
     *vd_cache().lock().unwrap() = None;
 }
 
-/// Açılışta arka planda bir kez sayfadan visitorData al; ilk tıklama bunu beklemez.
+/// Desktop only. Android audio uses YtResolver and video fetches on demand.
+#[cfg(not(target_os = "android"))]
 pub async fn prewarm_visitor_data() {
     if vd_cached().is_none() {
         if let Some(vd) = fetch_visitor_data("dQw4w9WgXcQ").await {

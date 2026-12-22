@@ -385,10 +385,6 @@ fn init_bridge() -> Arc<bridge::Bridge> {
             ytmusic::restore(&a).await;
         });
     }
-    // İlk tıklamadan önce bir kez visitorData al (arka planda, tıklamayı bekletmez).
-    spawn(async {
-        crate::ytmusic::prewarm_visitor_data().await;
-    });
     spawn(async {
         net::probe_loop().await;
     });
@@ -549,6 +545,7 @@ fn app() {
             #[cfg(not(target_os = "android"))]
             {
             let app_handle = handle.handle().clone();
+            let warmup = std::sync::Once::new();
             let win = tauri::WebviewWindowBuilder::new(
                 &app_handle,
                 "main",
@@ -563,6 +560,13 @@ fn app() {
                 "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-extensions --disable-component-update --disable-background-networking",
             )
             .initialization_script("window.FM_MEDIA = true;")
+            // Keep speculative playback traffic off the initial page load.
+            // Early playback can still fetch visitorData on demand.
+            .on_page_load(move |_, page| {
+                if matches!(page.event(), tauri::webview::PageLoadEvent::Finished) {
+                    warmup.call_once(|| spawn(ytmusic::prewarm_visitor_data()));
+                }
+            })
             .build()?;
             #[cfg(windows)]
             {
