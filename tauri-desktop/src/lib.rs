@@ -554,6 +554,7 @@ fn app() {
                 tauri::WebviewUrl::External(url.clone()),
             )
             .title("Flux Music")
+            .visible(!cfg!(windows))
             .inner_size(1280.0, 820.0)
             .min_inner_size(480.0, 420.0)
             .theme(Some(tauri::Theme::Dark))
@@ -573,7 +574,11 @@ fn app() {
                     let _ = mini_window::restore(&_window);
                 }
                 if matches!(page.event(), tauri::webview::PageLoadEvent::Finished) {
-                    warmup.call_once(|| spawn(ytmusic::prewarm_visitor_data()));
+                    warmup.call_once(|| {
+                        #[cfg(windows)]
+                        let _ = _window.show();
+                        spawn(ytmusic::prewarm_visitor_data());
+                    });
                 }
             })
             .build()?;

@@ -533,7 +533,9 @@ impl MpvPlayer {
             "--no-border".into(),
             "--osc=no".into(),
             "--osd-level=0".into(),
-            "--force-window=yes".into(),
+            // On Windows a forced idle window appears before the WebView can
+            // supply a video rectangle. Only real video needs a native surface.
+            if cfg!(windows) { "--force-window=no" } else { "--force-window=yes" }.into(),
             "--input-default-bindings=no".into(),
             "--no-terminal".into(),
             "--ytdl=no".into(),
@@ -546,6 +548,8 @@ impl MpvPlayer {
             format!("--user-agent={}", crate::net::UA),
             "--http-header-fields=Accept: */*".into(),
         ];
+        #[cfg(windows)]
+        args.push("--audio-display=no".into());
         args.extend(more.iter().cloned());
         let mut cmd = std::process::Command::new(exe);
         cmd.args(&args)
