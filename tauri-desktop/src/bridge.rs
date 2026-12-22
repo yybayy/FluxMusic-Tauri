@@ -106,6 +106,8 @@ pub struct Bridge {
     pub app: Arc<App>,
     pub player: Arc<MpvPlayer>,
     pub version: String,
+    #[cfg(windows)]
+    pub window: std::sync::OnceLock<tauri::WebviewWindow>,
 }
 
 impl Bridge {
@@ -114,6 +116,8 @@ impl Bridge {
             app,
             player,
             version,
+            #[cfg(windows)]
+            window: std::sync::OnceLock::new(),
         }
     }
 
@@ -170,6 +174,13 @@ impl Bridge {
         let void = || ("v".to_string(), String::new());
 
         let out: (String, String) = match name {
+            #[cfg(windows)]
+            "playerFullscreen" => {
+                let enabled = a.first().and_then(Value::as_bool).ok_or(())?;
+                // Tao stores WINDOWPLACEMENT and selects the current monitor.
+                let ok = self.window.get().is_some_and(|w| w.set_fullscreen(enabled).is_ok());
+                ("b".to_string(), ok.to_string())
+            }
             "version" => text(self.version.clone()),
             "state" => text(self.state()),
             "queue" => {

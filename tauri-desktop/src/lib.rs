@@ -560,9 +560,15 @@ fn app() {
                 "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-extensions --disable-component-update --disable-background-networking",
             )
             .initialization_script("window.FM_MEDIA = true;")
+            .initialization_script(if cfg!(windows) { "window.FM_WINDOWS = true;" } else { "" })
             // Keep speculative playback traffic off the initial page load.
             // Early playback can still fetch visitorData on demand.
-            .on_page_load(move |_, page| {
+            .on_page_load(move |_window, page| {
+                // A reload discards the player and its Escape handler.
+                #[cfg(windows)]
+                if matches!(page.event(), tauri::webview::PageLoadEvent::Started) {
+                    let _ = _window.set_fullscreen(false);
+                }
                 if matches!(page.event(), tauri::webview::PageLoadEvent::Finished) {
                     warmup.call_once(|| spawn(ytmusic::prewarm_visitor_data()));
                 }
@@ -570,6 +576,7 @@ fn app() {
             .build()?;
             #[cfg(windows)]
             {
+                let _ = srv.bridge.window.set(win.clone());
                 if let Ok(h) = win.hwnd() {
                     crate::mpv::set_app_hwnd(h.0 as isize);
                 }
