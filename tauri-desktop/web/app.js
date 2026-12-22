@@ -458,6 +458,7 @@
   // FluxMusic için çizilen gezinme simgeleri. Harici paket veya font kullanılmaz.
   const outline = (d) => '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="' + d + '"/>';
   const ICO = {
+    miniWindow: '<rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><rect x="11" y="11" width="8" height="6" rx="1" fill="currentColor"/>',
     fullscreen: '<path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
     restore: '<path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
     home: outline("M3 10l9-7 9 7v11h-6v-7H9v7H3z"),
@@ -695,7 +696,7 @@
     const np = $("#np");
     const pl = $("#player");
     let show = false, r = null;
-    if (playerOpen && S.cur && S.cur.wide && el && np && pl && !pl.hidden && !np.classList.contains("lyric-mode")) {
+    if (!floatingPlayer?.open && playerOpen && S.cur && S.cur.wide && el && np && pl && !pl.hidden && !np.classList.contains("lyric-mode")) {
       r = el.getBoundingClientRect();
       show = r.width >= 2 && r.height >= 2 && r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth;
     }
@@ -769,6 +770,95 @@
     $("#now-page").scrollTop = 0;
     scheduleVideoRect();
   }
+  let floatingPlayer;
+  function renderFloatingPlayer() {
+    if (!floatingPlayer?.open) return;
+    const cur = S.cur;
+    const key = JSON.stringify([cur?.id, cur?.av, cur?.title, cur?.artist]);
+    if (floatingPlayer.dataset.track !== key) {
+      floatingPlayer.dataset.track = key;
+      $("#float-art").innerHTML = artHtml(cur, false, 80);
+      $("#float-title").textContent = cur?.title || "Sıra boş";
+      $("#float-artist").textContent = cur?.artist || "";
+      floatingPlayer.querySelectorAll("[data-control]").forEach(b => b.disabled = !cur);
+    }
+    const playing = S.want && S.state !== 4;
+    const play = $("#float-play");
+    const label = playing ? "Duraklat" : "Oynat";
+    if (play.title !== label) {
+      play.title = label;
+      play.setAttribute("aria-label", label);
+      play.innerHTML = ico(playing ? "pause" : "play");
+    }
+  }
+
+  function setFloatingPlayer(enabled) {
+    if (enabled && playerFullscreen && !setPlayerFullscreen(false)) return;
+    try {
+      if (!window.FM.playerMini(enabled)) throw new Error();
+    } catch (_) {
+      if (enabled) toast("Mini oynatıcı açılamadı", true);
+      else $("#float-back").title = "Ana pencereye dönülemedi, yeniden dene";
+      return;
+    }
+    if (enabled) {
+      floatingPlayer.showModal();
+      renderFloatingPlayer();
+      paintProgress(S.pos || 0);
+    } else {
+      floatingPlayer.close();
+      $("#player-mini").focus();
+    }
+    syncVideoRect();
+    scheduleVideoRect();
+  }
+
+  if (DESKTOP && window.FM_WINDOWS) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-ghost";
+    button.id = "player-mini";
+    button.title = "Mini oynatıcı (her zaman üstte)";
+    button.setAttribute("aria-label", button.title);
+    button.innerHTML = ico("miniWindow");
+    $("#player-more").before(button);
+    button.addEventListener("click", () => setFloatingPlayer(true));
+
+    floatingPlayer = document.createElement("dialog");
+    floatingPlayer.id = "floating-player";
+    floatingPlayer.setAttribute("aria-label", "Mini oynatıcı");
+    floatingPlayer.innerHTML = `
+      <div id="float-art"></div>
+      <div class="float-info"><strong id="float-title"></strong><span id="float-artist"></span></div>
+      <button type="button" id="float-back" title="Ana pencereye dön (Esc)" aria-label="Ana pencereye dön (Esc)">${ico("fullscreen")}</button>
+      <div class="float-controls">
+        <button type="button" data-control="prev" title="Önceki" aria-label="Önceki">${ico("prev")}</button>
+        <button type="button" data-control="play" id="float-play" autofocus></button>
+        <button type="button" data-control="next" title="Sonraki" aria-label="Sonraki">${ico("next")}</button>
+      </div>
+      <div id="float-progress"></div>`;
+    document.body.append(floatingPlayer);
+    $("#float-back").addEventListener("click", () => setFloatingPlayer(false));
+    floatingPlayer.addEventListener("click", e => {
+      const control = e.target.closest("[data-control]");
+      if (control) $("#c-" + control.dataset.control).click();
+    });
+    floatingPlayer.addEventListener("cancel", e => {
+      e.preventDefault();
+      setFloatingPlayer(false);
+    });
+    window.addEventListener("keydown", e => {
+      if (!floatingPlayer.open) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setFloatingPlayer(false);
+      } else if (e.altKey || e.ctrlKey || e.metaKey) {
+        e.stopPropagation();
+      }
+    }, true);
+  }
+
   let playerFullscreen = false;
   let fullscreenButton;
   function renderFullscreenButton() {
@@ -4299,6 +4389,7 @@
   // Çubuk, süre metni ve ilerleme göstergeleri tek tahmini konumdan yazılır.
   function paintProgress(est) {
     const dur = S.dur || 0;
+    if (floatingPlayer?.open) $("#float-progress").style.transform = "scaleX(" + (dur > 0 ? Math.min(1, Math.max(0, est / dur)) : 0) + ")";
     if (!(dur > 0)) return;
     const frac = Math.min(1, Math.max(0, est / dur));
     const pct = (frac * 100).toFixed(3) + "%";
@@ -4457,6 +4548,7 @@
       toast(s.streamError, true);
     }
     S = s;
+    if (floatingPlayer?.open) renderFloatingPlayer();
     if (!DESKTOP) window.fmPlaybackStatus?.(s);
     checkSleepTimer();
     // Hız ölçümü: dokunulan şarkı ilk kez çalmaya başladığında gecikmeyi logla.

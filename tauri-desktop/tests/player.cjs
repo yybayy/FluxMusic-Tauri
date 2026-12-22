@@ -102,3 +102,32 @@ test("other platforms do not install Windows player controls", () => {
   const source = app.slice(app.indexOf("  let playerFullscreen"), app.indexOf("  let setPage"));
   for (const DESKTOP of [false, true]) vm.runInNewContext(source, { DESKTOP, window: {} });
 });
+
+test("mini window waits for fullscreen exit and keeps the dialog on restore failure", () => {
+  const calls = [];
+  let accepted = false;
+  const source = app.slice(app.indexOf("  function setFloatingPlayer"), app.indexOf("  if (DESKTOP && window.FM_WINDOWS)", app.indexOf("  function setFloatingPlayer")));
+  const context = {
+    window: { FM: { playerMini(on) { calls.push(on); return accepted; } } },
+    playerFullscreen: true, setPlayerFullscreen: () => false,
+    floatingPlayer: { showModal() { this.open = true; }, close() { this.open = false; } },
+    S: { pos: 500 }, $: () => ({ focus() {} }), toast() {},
+    renderFloatingPlayer() {}, paintProgress() {}, syncVideoRect() {}, scheduleVideoRect() {},
+  };
+  const change = vm.runInNewContext(source + "setFloatingPlayer", context);
+  change(true);
+  assert.deepEqual(calls, []);
+  context.playerFullscreen = false;
+  change(true);
+  assert.ok(!context.floatingPlayer.open);
+  accepted = true;
+  change(true);
+  assert.ok(context.floatingPlayer.open);
+  accepted = false;
+  change(false);
+  assert.ok(context.floatingPlayer.open);
+  accepted = true;
+  change(false);
+  assert.equal(context.floatingPlayer.open, false);
+  assert.deepEqual(calls, [true, true, false, false]);
+});

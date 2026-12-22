@@ -4636,3 +4636,27 @@ html.desktop :is(#player, .over, .sheet).a-out {
     animation: none !important;
   }
 }
+
+/* Windows mini player uses the same WebView and native caption. */
+#floating-player[open] {
+  position: fixed; inset: 0; margin: 0; box-sizing: border-box;
+  width: 100%; height: 100%; max-width: none; max-height: none;
+  border: 0; padding: 10px 12px; overflow: hidden;
+  display: grid; grid-template-columns: 80px minmax(0, 1fr) 34px;
+  grid-template-rows: 1fr 40px; gap: 2px 12px; align-items: center;
+  background: #17171b; color: #fff;
+}
+#float-art { grid-row: span 2; }
+#float-art .art { width: 80px; height: 80px; border-radius: 9px; overflow: hidden; }
+#floating-player .float-info > * { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#float-title { font-size: 15px; line-height: 21px; }
+#float-artist { font-size: 13px; line-height: 18px; color: #c4c4cc; }
+#floating-player .float-controls { display: flex; gap: 10px; align-items: center; }
+#floating-player button {
+  display: grid; place-items: center; padding: 0; width: 34px; height: 34px;
+  border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer;
+}
+#floating-player button:hover { background: #35353d; }
+#floating-player #float-play { background: white; color: #17171b; width: 38px; height: 38px; }
+#floating-player button:focus-visible { outline: 2px solid #80caff; outline-offset: 1px; }
+#float-progress { position: absolute; bottom: 0; left: 0; width: 100%; height: 3px; background: var(--accent, white); transform-origin: left; }
