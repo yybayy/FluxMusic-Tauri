@@ -23,7 +23,7 @@
   const DEV_UP = DESKTOP ? "BİLGİSAYAR" : "TELEFON";
   // Teşhis: Kotlin "başladı / hazır" ve dokunuş sayısını görsün (arayüz açılmazsa teşhis penceresi).
   try { if (FM.boot) FM.boot("start"); } catch (e) { /* yok */ }
-  document.addEventListener("pointerdown", () => { try { if (FM.touch) FM.touch(); } catch (e) { /* yok */ } }, true);
+  if (!DESKTOP) document.addEventListener("pointerdown", () => { try { if (FM.touch) FM.touch(); } catch (e) { /* yok */ } }, true);
   /* Masaüstü: üzerine gelince akış adresini ısıt (tıklamadan önce çözüm bitsin). */
   if (DESKTOP) document.addEventListener("mouseover", (e) => {
     const row = e.target.closest("[data-sid]");
@@ -405,6 +405,7 @@
   let sleepTimer = null;
   let queue = [];
   let sideView = "queue";
+  let desktopLists = [];
   let qrev = -1, lrev = -1, drev = -1, lastIndex = -2;
   let lib = [];
   let prefs = J(safe(() => FM.prefs(), "{}"), {});
@@ -846,6 +847,7 @@
   }
   function tapSong(song, ctx) {
     // İyimser arayüz: ağ beklemeden mini çalar ve başlık hemen görünür.
+    pendingRead?.abort();
     tapAt = performance.now();
     tapId = song.id;
     console.info("[FLUX] dokunma → " + song.title);
@@ -2166,7 +2168,7 @@
     const forgotten = mlib.filter((x) => (x.liked || (x.plays || 0) >= 3) && (!x.playedAt || now - x.playedAt > 14 * 864e5))
       .sort((a, b) => (b.plays || 0) - (a.plays || 0)).slice(0, 20);
     const fresh = mlib.slice().sort((a, b) => b.addedAt - a.addedAt).slice(0, 20);
-    const pls = J(FM.playlists(), []).filter((p) => !HAS_SC || (MODE === "sc" ? p.sc : !p.sc));
+    const pls = (DESKTOP ? desktopLists : J(FM.playlists(), [])).filter((p) => !HAS_SC || (MODE === "sc" ? p.sc : !p.sc));
     const hm = homes[MODE];
     // YT: ruh hali düğmesi seçiliyse onun süzdüğü ana sayfa; ilk öğe düğmelerin kendisi.
     const raw = (S.online && (MODE === "yt" && homeChip && homeChip.data ? homeChip.data : hm && hm.data)) || [];
@@ -2454,7 +2456,7 @@
 
     if (DESKTOP) $("#lib-view").hidden = !isLists;
     if (isLists) {
-      lists = J(FM.playlists(), []);
+      lists = DESKTOP ? desktopLists : J(FM.playlists(), []);
       const q = norm($("#lib-q").value.trim());
       const shown = q ? lists.filter((p) => norm(p.name).includes(q)) : lists;
       $("#lib-sec").innerHTML = "<b>≡</b> " + lists.length + " liste";
@@ -3526,7 +3528,7 @@
     FM.setPref(k, prefs[k]);
     if (k === "gapless") { try { FM.applyAudioPrefs(); } catch (e) { /* yok */ } }
     renderPrefs();
-    if (k === "radio") { qs.rev = -1; if (prefs.radio === "true") FM.refreshSuggestions(); qsTick(); }
+    if (k === "radio") { qs.rev = -1; if (prefs.radio === "true") FM.refreshSuggestions(); if (DESKTOP) poll(); else qsTick(); }
     if (k === "lyricsEnabled") {
       if (prefs.lyricsEnabled !== "true") { ++lyricsRequest; lyricsData = null; lyricsSongId = null; showLyricsMessage("Sözler kapalı"); }
       else if (S.cur) fetchLyrics(S.cur, true);
@@ -3833,13 +3835,13 @@
   // Sıranın altında: çalma servisinin öneri listesi (sıraya girenler de buradan).
   // Kendiliğinden yenilenmez: sadece yeni şarkı başlatınca ya da ↻ ile.
   let qs = { items: [], rev: -1 };
-  function qsTick() {
+  function qsTick(data) {
     const on = prefs.radio === "true";
     $("#qs-panel").hidden = !on;
     if (!on || S.srev === qs.rev) return;
     qs.rev = S.srev;
-    qs.items = J(FM.suggestions(), []);
-    const c = J(FM.suggestChips ? FM.suggestChips() : "{}", {});
+    qs.items = DESKTOP ? data.suggestions : J(FM.suggestions(), []);
+    const c = DESKTOP ? data.suggestChips : J(FM.suggestChips ? FM.suggestChips() : "{}", {});
     qs.chips = c.chips || [];
     qs.sel = c.sel == null ? -1 : c.sel;
     renderQs();
@@ -3920,7 +3922,7 @@
         try {
           ms.setActionHandler(name, details => {
             fn(details);
-            if (DESKTOP && document.hidden) mediaTick(J(FM.state(), S));
+            if (DESKTOP && document.hidden) refreshDesktop(true);
           });
         } catch (e) { /* unsupported action */ }
       };
@@ -4097,10 +4099,59 @@
     if (!DESKTOP) renderLyricsPlayback();
   }
 
+  let pendingRead = null;
+  async function refreshDesktop(mediaOnly = false) {
+    pendingRead?.abort();
+    const request = new AbortController();
+    pendingRead = request;
+    const { signal } = request;
+    try {
+      const s = await window.FMRead("state", signal);
+      if (signal.aborted || document.hidden !== mediaOnly) return;
+      if (typeof s.playing !== "boolean" ||
+          ![s.lrev, s.qrev, s.arev, s.screv].every(Number.isFinite)) return;
+      if (mediaOnly) return mediaTick(s);
+
+      // Apply revisions only after every required read succeeds. A failed
+      // batch leaves the previous snapshot intact for the next poll.
+      const names = [];
+      if (s.lrev !== lrev) names.push("library", "playlists");
+      if (s.lrev !== lrev || s.qrev !== qrev) names.push("queue");
+      if (s.arev !== arev) names.push("account");
+      if (s.screv !== screv) names.push("scAccount");
+      if (prefs.radio === "true" && s.srev !== qs.rev) names.push("suggestions", "suggestChips");
+      const data = {};
+      await Promise.all(names.map(async name => {
+        data[name] = await window.FMRead(name, signal);
+      }));
+      if (signal.aborted || document.hidden) return;
+      if (data.playlists) {
+        desktopLists = data.playlists;
+        renderSideLists();
+      }
+      applySnapshot(s, data);
+    } catch (e) {
+      if (!signal.aborted && !e.bağlantıyok) showErr(e.message);
+      request.abort();
+    } finally {
+      if (pendingRead === request) {
+        pendingRead = null;
+        if (!mediaOnly) schedulePoll();
+      }
+    }
+  }
+
   function poll() {
-    if (!DESKTOP && document.hidden) return;
+    if (document.hidden) return;
+    if (DESKTOP) {
+      clearTimeout(pollTimer);
+      return refreshDesktop();
+    }
     const s = J(FM.state(), null);
-    if (!s) return;
+    if (s) applySnapshot(s);
+  }
+
+  function applySnapshot(s, data) {
     if (!DESKTOP && S.cur?.id !== s.cur?.id) {
       for (const id of [S.cur?.id, s.cur?.id]) {
         if (!id) continue;
@@ -4130,7 +4181,7 @@
       s.qrev, s.lrev, s.arev, s.screv, s.drev, s.ytReady,
     ].join("|");
     const viewSig = !DESKTOP ? sig + "|" + !!s.cur?.wide + "|" + s.cur?.artist : sig;
-    const onlyPos = viewSig === pollSig;
+    const onlyPos = viewSig === pollSig && !data?.suggestions;
     pollSig = viewSig;
     if (onlyPos) {
       tickProgress();
@@ -4142,11 +4193,11 @@
     const libChanged = s.lrev !== lrev;
     if (libChanged) {
       lrev = s.lrev;
-      lib = !DESKTOP && initialLibrary?.rev === s.lrev ? initialLibrary.songs : J(FM.library(), []);
+      lib = DESKTOP ? data.library : initialLibrary?.rev === s.lrev ? initialLibrary.songs : J(FM.library(), []);
     }
     if (s.qrev !== qrev || libChanged) {
       qrev = s.qrev;
-      const nextQueue = !DESKTOP && initialQueue?.rev === s.qrev && initialQueue.libRev === s.lrev
+      const nextQueue = DESKTOP ? data.queue : initialQueue?.rev === s.qrev && initialQueue.libRev === s.lrev
         ? initialQueue.items : J(FM.queue(), []);
       const unchanged = !libChanged && nextQueue.length === queue.length &&
         (!DESKTOP || ($("#queue").childElementCount > 0 && nextQueue.every((x, i) =>
@@ -4163,7 +4214,7 @@
     if (s.arev !== arev) {
       const was = acct.loggedIn;
       arev = s.arev;
-      acct = J(FM.account(), acct);
+      acct = DESKTOP ? data.account : J(FM.account(), acct);
       renderAccount();
       if (tab === "lib") renderLib();
       if (!was && acct.loggedIn) {
@@ -4184,7 +4235,7 @@
     }
     if (HAS_SC && s.screv !== screv) {
       screv = s.screv;
-      sc = J(FM.scAccount(), sc);
+      sc = DESKTOP ? data.scAccount : J(FM.scAccount(), sc);
       renderSc();
       if (tab === "lib") renderLib();
     } else if (HAS_SC && settingsOpen && sc.loggedIn) {
@@ -4214,7 +4265,7 @@
       if (ticks % 4 === 0) pollLogs();
     }
     if (ticks % 20 === 0) loadHome(false);
-    qsTick();
+    qsTick(data);
     ticks++;
   }
 
@@ -4309,7 +4360,7 @@
     };
     const row = (p) => '<button type="button" class="side-pl' + (p.id === cur ? " is-on" : "") + '" data-pl="' + esc(p.id) + '" title="' +
       esc(p.name) + " · " + subOf(p) + '"><span class="nm">' + esc(p.name) + '</span><span class="sub">' + esc(subOf(p)) + "</span></button>";
-    const [yt, scl] = splitLists(J(FM.playlists(), []));
+    const [yt, scl] = splitLists(desktopLists);
     el.innerHTML = yt.map(row).join("") + (yt.length && scl.length ? '<div class="side-sep"></div>' : "") + scl.map(row).join("") ||
       '<p class="muted mono side-empty">henüz liste yok</p>';
   }
@@ -5074,7 +5125,7 @@
       window.fmNav(e.button === 3 ? -1 : 1);
     });
     // Sol menü
-    $("#side-new").addEventListener("click", () => ask("YENİ LİSTE", "", (name) => { FM.createPlaylist(name, "[]"); toast("≡ oluşturuldu: " + name); renderSideLists(); }));
+    $("#side-new").addEventListener("click", () => ask("YENİ LİSTE", "", (name) => { FM.createPlaylist(name, "[]"); toast("≡ oluşturuldu: " + name); poll(); }));
     $("#side-lists").addEventListener("click", (e) => {
       const b = e.target.closest("[data-pl]");
       if (!b) return;
@@ -5328,7 +5379,6 @@
 
   renderPrefs();
   renderAccount();
-  if (DESKTOP) try { poll(); } catch (e) { if (!e.bağlantıyok) showErr(e.message + " (ilk yükleme)"); }
   let pollTimer = 0;
   function schedulePoll() {
     clearTimeout(pollTimer);
@@ -5339,15 +5389,16 @@
     pollTimer = setTimeout(() => {
       // Sunucu uykuda/kapalıysa kırmızı şerit çıkarma; sonraki turda sessizce dene.
       try { poll(); } catch (e) { if (!e.bağlantıyok) showErr(e.message); }
-      schedulePoll();
+      if (!DESKTOP) schedulePoll();
     }, delay);
   }
   document.addEventListener("visibilitychange", () => {
+    pendingRead?.abort();
     $("#mini").dataset.pageHidden = String(document.hidden);
     if (document.hidden) { clearTimeout(pollTimer); stopPbRaf(); return; }
     clearTimeout(pollTimer);
     try { poll(); } catch (e) { if (!e.bağlantıyok) showErr(e.message); }
-    schedulePoll();
+    if (!DESKTOP) schedulePoll();
   });
   if (!DESKTOP) {
     requestAnimationFrame(() => requestAnimationFrame(() => idleTask(async () => {
@@ -5375,7 +5426,7 @@
       idleTask(() => readHome(mode === "yt" ? "sc" : "yt"));
     })));
   } else {
-    schedulePoll();
+    poll();
     renderHome();
   }
   try { if (FM.boot) FM.boot("ready"); } catch (e) { /* yok */ }
