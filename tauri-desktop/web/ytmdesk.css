@@ -539,3 +539,24 @@ html.desktop :is(.bnav button, .ytm-menu):focus-visible {
   html.desktop[data-mode="yt"].nav-compact .side-pl > .ico { display: block; }
   html.desktop[data-mode="yt"].nav-compact .side-lists { padding: 0; }
 }
+.nav-resize { display: none; }
+@media (min-width: 900px) {
+  html.desktop[data-mode="yt"]:not(.nav-compact) {
+    --sidew: var(--nav-width, clamp(15rem, 14vw, 22rem));
+  }
+  html.desktop[data-mode="yt"]:not(.nav-compact) .nav-resize {
+    display: grid; grid-area: side; justify-self: end; width: 10px;
+    cursor: col-resize; touch-action: none; user-select: none; z-index: 1;
+    place-items: center;
+  }
+  .nav-resize::before {
+    content: ""; width: 3px; height: 2.5rem; border-radius: 4px;
+    background: rgba(255,255,255,.32);
+  }
+  .nav-resize:is(:hover, :focus-visible, :active)::before {
+    height: 100%; background: currentColor;
+  }
+}
+@media (min-width: 900px) and (max-width: 1100px) {
+  html.desktop[data-mode="yt"]:not(.nav-compact) { --sidew: var(--nav-width, 14rem); }
+}

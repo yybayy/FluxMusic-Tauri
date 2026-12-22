@@ -494,6 +494,66 @@
     ["#mini-play", "play"], ["#mini-next", "next"], ["#nav-back", "back"], ["#nav-fwd", "fwd"],
     ["#settings-close", "back"], ["#sheet-back", "back"], ["#lib-q-x", "close"], ["#sc-more", "more"]].forEach(([s, n]) => setIco($(s), n));
 
+  function navWidth(preferred, viewport) {
+    const max = Math.min(400, Math.floor(viewport * 0.30));
+    const width = Math.min(max, Math.max(210, Math.round(preferred)));
+    return { width, max };
+  }
+
+  function setupNavResize(nav) {
+    const grip = document.createElement("div");
+    grip.className = "nav-resize";
+    grip.tabIndex = 0;
+    grip.title = "Sol menü genişliği · Sürükle veya sol/sağ okları kullan";
+    grip.setAttribute("role", "separator");
+    grip.setAttribute("aria-label", "Sol menü genişliği");
+    grip.setAttribute("aria-orientation", "vertical");
+    grip.setAttribute("aria-controls", nav.id);
+    grip.setAttribute("aria-valuemin", "210");
+    nav.after(grip);
+
+    const saved = Number(readPlayerPref("navWidth", ""));
+    let preferred = Number.isFinite(saved) && saved > 0 ? saved : null;
+    let drag = null;
+    function update() {
+      if (innerWidth < 900) return;
+      const { width, max } = navWidth(preferred ?? nav.offsetWidth, innerWidth);
+      if (preferred !== null) document.documentElement.style.setProperty("--nav-width", width + "px");
+      grip.setAttribute("aria-valuemax", max);
+      grip.setAttribute("aria-valuenow", width);
+      grip.setAttribute("aria-valuetext", width + " piksel");
+    }
+    function resize(value) {
+      preferred = navWidth(value, innerWidth).width;
+      update();
+    }
+    grip.addEventListener("keydown", (e) => {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const step = e.shiftKey ? 1 : 10;
+      const values = { Home: 210, End: 400, ArrowLeft: nav.offsetWidth - step, ArrowRight: nav.offsetWidth + step };
+      if (!Object.hasOwn(values, e.key)) return;
+      e.preventDefault();
+      resize(values[e.key]);
+      savePlayerPref("navWidth", String(preferred));
+    });
+    grip.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || drag) return;
+      grip.setPointerCapture(e.pointerId);
+      drag = { id: e.pointerId, offset: nav.offsetWidth - e.clientX };
+    });
+    grip.addEventListener("pointermove", (e) => {
+      if (drag?.id === e.pointerId) resize(e.clientX + drag.offset);
+    });
+    grip.addEventListener("lostpointercapture", (e) => {
+      if (drag?.id !== e.pointerId) return;
+      drag = null;
+      if (preferred !== null) savePlayerPref("navWidth", String(preferred));
+    });
+    window.addEventListener("resize", update);
+    new ResizeObserver(update).observe(nav);
+    update();
+  }
+
   function setupDesktopNav() {
     const nav = $(".bnav");
     nav.id = "desktop-nav";
@@ -528,6 +588,7 @@
       menu.title = compact ? "Sol menüyü genişlet" : "Sol menüyü daralt";
       menu.setAttribute("aria-label", menu.title);
     }
+    setupNavResize(nav);
     collapse(readPlayerPref("compactNav", "0") === "1");
     menu.addEventListener("click", () => {
       const compact = menu.getAttribute("aria-expanded") === "true";
