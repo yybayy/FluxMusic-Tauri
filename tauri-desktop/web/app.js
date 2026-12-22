@@ -894,10 +894,6 @@
 
   // --- şarkı satırları (kitaplık, arama, liste) -----------------------------------------------
 
-  /**
-   * opts: { remote, handle, ctx:{ kind, pid } }
-   * Satırlar liste öğesine bağlanan dizideki sıra numarasını (data-k) taşıyor.
-   */
   // Uniform desktop rows only. Keep the full data and the original event indices.
   const rowWindows = new WeakMap();
   function clearWindows(el) {
@@ -994,6 +990,10 @@
   }
 
 
+  /**
+   * opts: { remote, handle, ctx:{ kind, pid } }
+   * Satırlar liste öğesine bağlanan dizideki sıra numarasını (data-k) taşıyor.
+   */
   function songRow(s, k, opts) {
     const o = opts || {};
     const off = !S.online && !s.dl;
@@ -1888,15 +1888,15 @@
 
   function renderQueue() {
     const el = $("#queue");
+    clearWindows(el);
     $("#q-count").textContent = queue.length + " şarkı";
     if (!queue.length) {
       el.innerHTML = '<div class="empty-box">sıra boş</div>';
       lastIndex = -2;
       return;
     }
-    const cur = S.index;
-    let h = "";
-    queue.forEach((s, i) => {
+    renderRows(el, rows => rows(queue, (s, i) => {
+      const cur = S.index;
       const off = !S.online && !s.dl;
       const cls = "row" + (i === cur ? " is-cur" : DESKTOP && i < cur ? " is-past" : "") + (off ? " is-nope" : "");
       const meta = [];
@@ -1906,16 +1906,15 @@
       const arQ = cleanArt(s.artist);
       meta.push(arQ ? '<button class="ar-link" type="button" data-artist="' + esc(arQ) + '">' + esc(arQ) + "</button>" : esc("—"));
       if (s.dur && !(DESKTOP && MODE === "yt")) meta.push(fmt(s.dur));
-      h += '<div class="' + cls + '" data-i="' + i + '">' +
+      return '<div class="' + cls + '" data-i="' + i + '">' +
         '<span class="handle">≡</span>' +
         '<span class="num">' + (i === cur ? "▶" : pad(i + 1)) + "</span>" +
         artHtml(s, false) +
         '<div class="t"><div class="nm">' + esc(s.title) + '</div><div class="ar">' + meta.join(" · ") + "</div></div>" +
         (DESKTOP && s.dur ? '<span class="pl-dur">' + esc(fmt(s.dur)) + "</span>" : "") +
         '<button class="rm" type="button" data-act="rm" aria-label="çıkar">✕</button></div>';
-    });
-    el.innerHTML = h;
-    lastIndex = cur;
+    }));
+    lastIndex = S.index;
     renderQueueSugg();
   }
 
@@ -2003,10 +2002,9 @@
       lastIndex = S.index;
       return;
     }
-    const rows = $("#queue").children;
-    for (let i = Math.max(0, Math.min(lastIndex, S.index)); i <= Math.max(lastIndex, S.index); i++) {
-      const row = rows[i];
-      if (!row?.hasAttribute("data-i")) continue;
+    for (const row of $$("#queue .row[data-i]")) {
+      const i = Number(row.dataset.i);
+      if (i < Math.min(lastIndex, S.index) || i > Math.max(lastIndex, S.index)) continue;
       row.classList.toggle("is-cur", i === S.index);
       row.classList.toggle("is-past", i < S.index);
       if (i === lastIndex || i === S.index) $(".num", row).textContent = i === S.index ? "▶" : pad(i + 1);
@@ -2485,7 +2483,7 @@
     if (!all.length) { el.innerHTML = '<div class="empty-box">indirilen yok</div>'; libShown = []; return; }
     libShown = [];
     libGroups = groups;
-    el.innerHTML = groups.map((g, gi) => {
+    renderRows(el, block => groups.map((g, gi) => {
       const open = dlOpen.has(g.key);
       const start = libShown.length;
       if (open) libShown.push(...g.songs);
@@ -2494,9 +2492,9 @@
         '<div class="t"><div class="nm">' + (g.all ? "TÜM İNDİRİLENLER" : esc(g.p.name)) + '</div><div class="ar">' +
         (g.all ? g.songs.length + " şarkı" : "<b>" + g.songs.length + "</b> / " + g.p.count + " indirili") + "</div></div>" +
         '<span class="pl" data-gplay="' + gi + '">▶</span><span class="chev">›</span></button>';
-      const rows = open ? '<div class="dl-songs">' + g.songs.map((s, i) => songRow(s, start + i)).join("") + "</div>" : "";
+      const rows = open ? '<div class="dl-songs">' + block(g.songs, (s, i) => songRow(s, start + i)) + "</div>" : "";
       return '<div class="dl-group' + (open ? " is-open" : "") + (g.all ? " is-all" : "") + '">' + head + rows + "</div>";
-    }).join("");
+    }).join(""));
   }
   let libGroups = [];
   let mobHist = null, mobHistBusy = false;
@@ -2536,14 +2534,14 @@
       const dt = new Date(at);
       return dt.toLocaleDateString("tr-TR", { day: "numeric", month: "short" });
     };
-    const part = recs.slice(0, libLimit);
-    el.innerHTML = part.map((r, k) => {
+    renderRows(el, rows => rows(DESKTOP ? recs : recs.slice(0, libLimit), (r, k) => {
       const sub = [cleanArt(r.artist || ""), agoTxt(r.at)].filter(Boolean).join(" · ");
       return songRow(libShown[k], k, { sub: sub || undefined });
-    }).join("");
+    }));
   }
 
   function renderLib() {
+    clearWindows($("#lib-list"));
     const scLibOn = HAS_SC && MODE === "sc";
     $('[data-view="lib"] .page').classList.toggle("is-sclib", scLibOn);
     $("#sclib").hidden = !scLibOn;
@@ -2579,10 +2577,10 @@
       if (!DESKTOP) { el.innerHTML = shown.map(row).join(""); return; }
       // Masaüstü: önce YouTube (ve kendi listelerin), çizgi, sonra SoundCloud; liste ya da kart görünümü.
       const draw = libView === "grid" ? card : row;
-      const wrap = (arr) => '<div class="' + (libView === "grid" ? "pl-grid" : "pl-rows") + '">' + arr.map(draw).join("") + "</div>";
+      const wrap = (arr, rows) => '<div class="' + (libView === "grid" ? "pl-grid" : "pl-rows") + '">' + (libView === "grid" ? arr.map(draw).join("") : rows(arr, draw)) + "</div>";
       const [yt, scl] = splitLists(shown);
-      el.innerHTML = (yt.length ? '<div class="lib-grp mono">YOUTUBE MUSIC · ' + yt.length + "</div>" + wrap(yt) : "") +
-        (scl.length ? '<div class="lib-grp mono is-sc">SOUNDCLOUD · ' + scl.length + "</div>" + wrap(scl) : "");
+      renderRows(el, rows => (yt.length ? '<div class="lib-grp mono">YOUTUBE MUSIC · ' + yt.length + "</div>" + wrap(yt, rows) : "") +
+        (scl.length ? '<div class="lib-grp mono is-sc">SOUNDCLOUD · ' + scl.length + "</div>" + wrap(scl, rows) : ""));
       return;
     }
 
@@ -2601,6 +2599,7 @@
       el.innerHTML = '<div class="empty-box">' + msg + "</div>";
       return;
     }
+    if (DESKTOP) { renderRows(el, rows => rows(libShown, (s, k) => songRow(s, k))); return; }
     const part = libShown.slice(0, libLimit);
     el.innerHTML = part.map((s, k) => songRow(s, k)).join("") +
       (libShown.length > part.length ? '<button class="btn btn-ghost" style="margin:1rem auto" type="button" id="lib-more">+ ' + (libShown.length - part.length) + " DAHA</button>" : "");
