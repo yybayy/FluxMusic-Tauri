@@ -516,6 +516,7 @@ impl Bridge {
             "account" => text(crate::ytmusic::account_json(app).to_string()),
             "logout" => {
                 crate::ytmusic::logout(app);
+                #[cfg(not(target_os = "android"))]
                 crate::browserlogin::forget(app, "youtube");
                 #[cfg(target_os = "android")]
                 crate::mobile::clear_cookies();
@@ -523,11 +524,13 @@ impl Bridge {
             }
             "scAccount" => text(app.sc.json(app).to_string()),
             "loginCancel" => {
+                #[cfg(not(target_os = "android"))]
                 crate::browserlogin::cancel();
                 void()
             }
             "scLogout" => {
                 app.sc.logout(app);
+                #[cfg(not(target_os = "android"))]
                 crate::browserlogin::forget(app, "soundcloud");
                 #[cfg(target_os = "android")]
                 crate::mobile::clear_cookies();
@@ -747,21 +750,19 @@ impl Bridge {
             "scanLocal" => Ok(json!({
                 "count": app.library.replace_local(lm::scan(app, &lm::root(app))),
             })),
-            "login" => {
-                let ok = crate::browserlogin::login_youtube(app).await;
-                Ok(json!({"ok": ok}))
-            }
-            "scLogin" => {
-                // Android: harici tarayıcı yok; giriş uygulama içi WebView'de açılır,
-                // sonuç `login` olayı ile gelir. Masaüstünde tarayıcı akışı korunur.
+            "login" | "scLogin" => {
                 #[cfg(target_os = "android")]
                 {
-                    crate::mobile::open_login("soundcloud");
+                    crate::mobile::open_login(if name == "login" { "youtube" } else { "soundcloud" });
                     return json!({"ok": true, "pending": true}).to_string();
                 }
                 #[cfg(not(target_os = "android"))]
                 {
-                    let ok = crate::browserlogin::login_soundcloud(app).await;
+                    let ok = if name == "login" {
+                        crate::browserlogin::login_youtube(app).await
+                    } else {
+                        crate::browserlogin::login_soundcloud(app).await
+                    };
                     Ok(json!({"ok": ok}))
                 }
             }

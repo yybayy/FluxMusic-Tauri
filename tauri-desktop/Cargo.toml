@@ -22,9 +22,6 @@ rand = "0.8"
 sha1 = "0.10"
 hex = "0.4"
 url = "2"
-rusqlite = { version = "0.32", features = ["bundled"] }
-tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
-futures-util = "0.3"
 percent-encoding = "2"
 dirs = "5"
 regex-lite = "0.1"
@@ -36,8 +33,11 @@ include_dir = "0.7"
 jni = "0.21"
 ndk-context = "0.1"
 
-# Masaüstünde Discord Rich Presence (Discord IPC). Android'de kullanılmaz.
+# Desktop browser login and Discord IPC.
 [target.'cfg(not(target_os = "android"))'.dependencies]
+rusqlite = { version = "0.32", features = ["bundled"] }
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+futures-util = "0.3"
 discord-rich-presence = "1"
 
 [target.'cfg(windows)'.dependencies]

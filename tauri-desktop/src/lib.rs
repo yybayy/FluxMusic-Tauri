@@ -4,6 +4,7 @@
 // oynatıcı + arayüzü sunan yerel HTTP sunucusu. Arayüz (`app.js`) hiç
 // değiştirilmez: köprü (`window.FM`) yerel sunucuya gider, mpv sesi çalar.
 pub mod bridge;
+#[cfg(not(target_os = "android"))]
 pub mod browserlogin;
 pub mod ctx;
 #[cfg(not(target_os = "android"))]

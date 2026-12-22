@@ -688,24 +688,20 @@ async fn run_chrome_window(app: &App, service: &str, url: &str, youtube: bool) -
 
 // ---- dışa açık API ----
 
-#[cfg(not(target_os = "android"))]
 fn automatic_probe<T>(custom_data: bool, permission: &str, probe: impl FnOnce() -> T) -> Option<T> {
     (!custom_data && permission == "true").then(probe)
 }
 
 pub async fn fresh_yt_cookie(app: &App) -> Option<String> {
-    #[cfg(not(target_os = "android"))]
     let probe = automatic_probe(
         crate::arg("--data").is_some(),
         &app.prefs.get("browserAutoLogin"),
         || peek_yt(app),
     )?;
-    #[cfg(target_os = "android")]
-    let probe = peek_yt(app);
     probe.await
 }
 
-#[cfg(all(test, not(target_os = "android")))]
+#[cfg(test)]
 #[test]
 fn automatic_login_requires_consent_and_normal_profile() {
     let mut calls = 0;

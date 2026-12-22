@@ -5,7 +5,7 @@ use crate::extract;
 use crate::library::Song;
 use crate::net;
 use crate::thumbs::{fix_thumb, upscale, video_thumb};
-use crate::util::{java_hash, now_ms};
+use crate::util::now_ms;
 use serde_json::{json, Map, Value};
 use sha1::{Digest, Sha1};
 use std::collections::{HashMap, HashSet};
@@ -513,6 +513,7 @@ pub async fn post(
 
 // ---- hesap ----
 
+#[cfg(not(target_os = "android"))]
 pub async fn check_cookie(app: &App, candidate: &str) -> &'static str {
     if sapisid(candidate).is_none() {
         return "invalid";
@@ -682,6 +683,7 @@ pub async fn restore(app: &App) {
         app.account_store.put("expired", Some("true"));
         app.log.add("DBG", "kayıtlı YouTube oturumu reddedildi");
     }
+    #[cfg(not(target_os = "android"))]
     if let Some(cand) = crate::browserlogin::fresh_yt_cookie(app).await {
         if login(app, &cand).await.is_ok() {
             *app.account.auto.lock().unwrap() = true;
@@ -2867,16 +2869,6 @@ pub async fn sync_all(app: &App) -> Result<Value, String> {
     Ok(json!({"lists": synced, "songs": songs}))
 }
 
-/// Kapak önbelleği için yardımcı.
-pub fn hash_thumb(t: &str) -> i32 {
-    java_hash(t)
-}
-
-/// Kullanılmayan ama dışa açık: ihtiyaç halinde.
-pub fn empty_obj() -> Value {
-    Value::Object(Map::new())
-}
-
 // ---- yazma uçları (Kotlin YtAccount.rate + liste düzenleme) ----
 
 /// Beğen / beğeniyi kaldır.
@@ -2949,12 +2941,6 @@ pub async fn delete_playlist(app: &App, playlist_id: &str) -> Result<(), String>
     )
     .await
     .map(|_| ())
-}
-
-/// test/uyumluluk: HashMap kullanımını koru.
-#[allow(dead_code)]
-fn _use_hashmap() -> HashMap<String, String> {
-    HashMap::new()
 }
 
 #[cfg(test)]
