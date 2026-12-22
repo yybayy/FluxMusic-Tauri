@@ -207,6 +207,14 @@ class PlaybackService : MediaSessionService() {
                     command == Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM ||
                     super.isCommandAvailable(command)
 
+            // Keep notification/lock-screen intent in the same queue as in-app controls.
+            override fun play() = setPlayWhenReady(true)
+            override fun pause() = setPlayWhenReady(false)
+            override fun setPlayWhenReady(playWhenReady: Boolean) {
+                val event = if (playWhenReady) "play-request" else "pause-request"
+                PlayerBridge.send(JSONObject().put("event", event).toString())
+            }
+
             override fun hasNextMediaItem(): Boolean = true
             override fun hasPreviousMediaItem(): Boolean = true
 

@@ -78,6 +78,7 @@ mod job {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StreamIssue {
+    Offline,
     Unavailable,
     Auth,
     Forbidden,
@@ -98,6 +99,7 @@ impl StreamIssue {
 
     fn message(self) -> &'static str {
         match self {
+            Self::Offline => "İnternet bağlantısı bekleniyor.",
             Self::Unavailable => "Akış açılamadı. Yeniden deneyin.",
             Self::Auth => "Sağlayıcı bu parça için oturum veya erişim izni istiyor.",
             Self::Forbidden => "Sağlayıcı akışa erişimi reddetti (403).",
@@ -614,13 +616,68 @@ impl MpvPlayer {
         self.inner.lock().unwrap().load_token == token
     }
 
+    // Only the failed load can consume a confirmed offline -> online transition.
+    fn waiting(&self, token: i64) -> bool {
+        let g = self.inner.lock().unwrap();
+        !self.stopped.load(Ordering::SeqCst) && g.load_token == token && g.state == 5 && g.want
+    }
+
+    fn network_result(self: &Arc<Self>, token: i64, online: bool) -> bool {
+        let mut g = self.inner.lock().unwrap();
+        if self.stopped.load(Ordering::SeqCst) || g.load_token != token || g.state != 5 || !g.want {
+            return false;
+        }
+        if !online {
+            g.issue = Some(StreamIssue::Offline);
+            return true;
+        }
+        if g.issue != Some(StreamIssue::Offline) {
+            // Online throughout: provider failure. Do not retry on unrelated network events.
+            g.want = false;
+            return false;
+        }
+        let Some(id) = g.items.get(g.index as usize).cloned() else { return false };
+        let next = self.resume_load(&mut g);
+        g.retried = false;
+        g.issue = None;
+        drop(g);
+        self.start_stream(id, next);
+        false
+    }
+
+    fn resume_load(&self, g: &mut Inner) -> i64 {
+        if g.history_reported_token == g.load_token { g.history_reported_token += 1; }
+        g.load_token += 1;
+        g.state = 2;
+        g.entry = None;
+        g.started = false;
+        g.pending_seek_ms = self.position_ms().max(0);
+        g.load_token
+    }
+
     #[cfg(target_os = "android")]
-    pub fn retry_network(self: &Arc<Self>) {
-        let failed = {
-            let g = self.inner.lock().unwrap();
-            g.state == 5 && g.issue.is_none()
-        };
-        if failed && crate::net::online() { self.play(); }
+    pub fn network_ready(self: &Arc<Self>) {
+        let token = self.inner.lock().unwrap().load_token;
+        let me = self.clone();
+        crate::spawn(async move {
+            crate::net::probe_once().await;
+            if crate::net::online() && me.inner.lock().unwrap().issue == Some(StreamIssue::Offline) {
+                me.network_result(token, true);
+            }
+        });
+    }
+
+    fn watch_network(self: &Arc<Self>, token: i64) {
+        let me = self.clone();
+        crate::spawn(async move {
+            let mut delay = 2;
+            while me.waiting(token) {
+                crate::net::probe_once().await;
+                if !me.network_result(token, crate::net::online()) { break; }
+                tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+                delay = (delay * 2).min(15);
+            }
+        });
     }
 
     /// Android: ExoPlayer önceden hazırlanan sıradaki parçaya kendisi geçti
@@ -1180,6 +1237,11 @@ impl MpvPlayer {
                 match reason.as_str() {
                     "error" => self.stream_failed(token, issue, false),
                     "eof" if issue.is_some() => self.stream_failed(token, issue, false),
+                    // A truncated HTTP response can end with eof instead of error.
+                    "eof" if self.duration_ms() - self.position_ms() > 5_000
+                        && self.current_id().and_then(|id| self.app.library.get(&id))
+                            .is_some_and(|s| s.is_remote() && !s.offline()) =>
+                        self.stream_failed(token, None, false),
                     "eof" => self.on_ended(),
                     _ => {}
                 }
@@ -1312,12 +1374,11 @@ impl MpvPlayer {
                         let _idx = me.inner.lock().unwrap().index as usize;
                         me.prefetch_ahead(_idx);
                     }
-                    let want = {
+                    {
                         let g = me.inner.lock().unwrap();
-                        if g.load_token != tok { return; }
-                        g.want
-                    };
-                    me.send_cmd(json!(["set_property", "pause", !want]));
+                        if g.load_token != tok || me.stopped.load(Ordering::SeqCst) { return; }
+                        me.send_cmd(json!(["set_property", "pause", !g.want]));
+                    }
                     // Android: 15 sn içinde ses başlamazsa hata göster; arayüz sonsuz
                     // "yükleniyor" durumunda kalmasın.
                     #[cfg(target_os = "android")]
@@ -1727,6 +1788,9 @@ impl MpvPlayer {
         // Some mpv builds omit the HTTP status (e.g. 416). Never infer a
         // specific code or skip a remote track after an unsuccessful refresh.
         g.issue = issue.or(g.issue);
+        let network_candidate = remote.is_some() && !exhausted
+            && matches!(g.issue, None | Some(StreamIssue::Unavailable));
+        let online = crate::net::online();
         #[cfg(not(target_os = "android"))]
         if g.entry.is_some() && remote.is_some() && g.issue.is_none() {
             g.issue = Some(StreamIssue::Unavailable);
@@ -1740,7 +1804,7 @@ impl MpvPlayer {
             return;
         }
         if remote.is_some() && !g.retried && !exhausted && g.issue != Some(StreamIssue::Auth)
-            && crate::net::online()
+            && online
         {
             g.retried = true;
             g.state = 2;
@@ -1759,6 +1823,14 @@ impl MpvPlayer {
                 }
                 me.start_stream(id, next_token);
             });
+            return;
+        }
+        if network_candidate {
+            if g.history_reported_token == token { g.history_reported_token = next_token; }
+            g.state = 5;
+            g.issue = Some(if online { StreamIssue::Unavailable } else { StreamIssue::Offline });
+            drop(g);
+            self.watch_network(next_token);
             return;
         }
         if cfg!(target_os = "android") || g.issue.is_some() {
@@ -1821,7 +1893,13 @@ impl MpvPlayer {
     }
 
     pub fn pause(&self) {
-        self.inner.lock().unwrap().want = false;
+        let mut g = self.inner.lock().unwrap();
+        if g.state == 5 && g.want {
+            g.state = 1;
+            g.issue = None;
+        }
+        g.want = false;
+        drop(g);
         self.send_cmd(json!(["set_property", "pause", true]));
     }
 
@@ -2478,6 +2556,50 @@ mod recovery_tests {
         player.mobile_error(22, 401, true, 0, true);
         assert_eq!(player.build_snapshot()["streamError"], StreamIssue::Auth.message());
         assert_eq!(player.position_ms(), 1750);
+    }
+
+    #[test]
+    fn network_return_only_consumes_the_waiting_load_once() {
+        let data = std::env::temp_dir().join(format!("flux-net-{}-{}", std::process::id(), crate::util::now_ms()));
+        std::fs::create_dir(&data).unwrap();
+        let p = Arc::new(MpvPlayer::new(Arc::new(App::new(data)), String::new()));
+        crate::RT.get_or_init(|| tokio::runtime::Runtime::new().unwrap());
+        *p.test_stream.lock().unwrap() = Some("test".into());
+        let arm = |token| {
+            let mut g = p.inner.lock().unwrap();
+            g.items = vec!["yt:test".into()];
+            g.index = 0;
+            g.state = 5;
+            g.want = true;
+            g.load_token = token;
+            g.issue = Some(StreamIssue::Unavailable);
+        };
+        arm(1);
+        assert!(!p.network_result(1, true));
+        assert!(!p.inner.lock().unwrap().want);
+        arm(2);
+        assert!(p.network_result(2, false));
+        p.pause();
+        assert!(!p.network_result(2, true));
+        assert_eq!(p.inner.lock().unwrap().state, 1);
+        arm(3);
+        assert!(p.network_result(3, false));
+        arm(4);
+        assert!(p.network_result(4, false));
+        assert!(!p.network_result(3, true));
+        assert!(p.waiting(4));
+        p.pos_ms.store(4200, Ordering::SeqCst);
+        assert!(!p.network_result(4, true));
+        assert!(!p.network_result(4, true));
+        {
+            let g = p.inner.lock().unwrap();
+            assert_eq!((g.state, g.load_token, g.pending_seek_ms), (2, 5, 4200));
+        }
+        arm(6);
+        assert!(p.network_result(6, false));
+        p.stopped.store(true, Ordering::SeqCst);
+        assert!(!p.network_result(6, true));
+        assert_eq!(p.inner.lock().unwrap().state, 5);
     }
 
     #[cfg(windows)]

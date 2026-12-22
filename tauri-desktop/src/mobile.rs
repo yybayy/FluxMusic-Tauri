@@ -307,10 +307,7 @@ fn handle_event(text: &str) {
         "advanced" => p.mobile_advanced(
             v.get("id").and_then(|x| x.as_str()).unwrap_or(""),
         ),
-        "network-ready" => { crate::spawn(async move {
-            crate::net::probe_once().await;
-            p.retry_network();
-        }); },
+        "network-ready" => p.network_ready(),
         "player-error" => p.mobile_error(
             load,
             v["code"].as_u64().unwrap_or(0),
@@ -329,6 +326,8 @@ fn handle_event(text: &str) {
                 );
             }
         }
+        "pause-request" => p.pause(),
+        "play-request" => p.play(),
         "next-request" => p.next(),
         "prev-request" => p.prev(),
         "login-error" => {
