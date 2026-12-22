@@ -1034,8 +1034,8 @@
         banner.lastChild.onclick = () => { banner.hidden = true; window.FM.play(); };
         document.body.append(banner);
       }
-      banner.firstChild.textContent = !navigator.onLine || !s.online
-        ? "İnternet bağlantısı yok" : "Ses akışı açılamadı";
+      banner.firstChild.textContent = s.streamError || (!navigator.onLine || !s.online
+        ? "İnternet bağlantısı yok" : "Ses akışı açılamadı");
       banner.hidden = false;
     }
     if (!started) { started = true; schedule(); }

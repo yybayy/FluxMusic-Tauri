@@ -2243,7 +2243,8 @@ async fn audio_url_inner(video_id: &str, high: bool) -> Result<String, String> {
                 cache_put(video_id, high, &u);
                 return Ok(u);
             }
-            Err(e) => eprintln!("FLUX VISIONOS ses hatası: {video_id} · {e}"),
+            Err(e) if e.contains("LOGIN_REQUIRED") => return Err(e),
+            Err(_) => {}
         }
         let url = format!("https://www.youtube.com/watch?v={video_id}");
         let stream = extract::audio_url(&url, high).await?;
@@ -2282,7 +2283,8 @@ pub async fn video_streams(video_id: &str, max_height: u32) -> Result<(String, O
             cache_put_video(&cache_id, &s);
             return Ok(s);
         }
-        Err(e) => eprintln!("FLUX VISIONOS video hatası: {video_id} · {e}"),
+        Err(e) if e.contains("LOGIN_REQUIRED") => return Err(e),
+        Err(_) => {}
     }
     let page = format!("https://www.youtube.com/watch?v={video_id}");
     let streams = extract::video_urls(&page, h).await?;
@@ -2352,6 +2354,7 @@ async fn fetch_visitor_data(video_id: &str) -> Option<String> {
 async fn visionos_audio_url(video_id: &str, high: bool) -> Result<String, String> {
     match visionos_audio_url_once(video_id, high, false).await {
         Ok(u) => Ok(u),
+        Err(e) if e.contains("LOGIN_REQUIRED") => Err(e),
         Err(e) => {
             // Önbellekteki visitorData bayatlamış olabilir: bir kez taze sayfayla dene.
             vd_clear();
@@ -2621,19 +2624,17 @@ fn cache_put(video_id: &str, high: bool, stream: &str) {
     );
 }
 
+pub(crate) fn stream_expiry(stream: &str) -> Option<u64> {
+    let (_, query) = stream.split_once('?')?;
+    query.split('#').next()?.split('&').find_map(|field| field.strip_prefix("expire=")?.parse().ok())
+}
+
 /// googlevideo adresinin kendi `expire` alanından güvenli önbellek ömrü çıkar
 /// (60 sn pay bırakılır, en çok 6 saat). Alansa yoksa temkinli 30 dk.
 fn stream_ttl(stream: &str) -> Duration {
-    if let Some((_, query)) = stream.split_once('?') {
-        let query = query.split('#').next().unwrap_or_default();
-        if let Some(exp) = query.split('&').find_map(|field| field.strip_prefix("expire=")?.parse::<u64>().ok()) {
-            let now = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            let left = exp.saturating_sub(now + 60);
-            return Duration::from_secs(left.min(6 * 3600));
-        }
+    if let Some(exp) = stream_expiry(stream) {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        return Duration::from_secs(exp.saturating_sub(now + 60).min(6 * 3600));
     }
     Duration::from_secs(30 * 60)
 }

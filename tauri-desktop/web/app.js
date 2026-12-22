@@ -4100,6 +4100,9 @@
           el.classList.toggle("is-cur", id === s.cur?.id));
       }
     }
+    if (DESKTOP && s.streamError && (s.streamError !== S.streamError || s.cur?.id !== S.cur?.id)) {
+      toast(s.streamError, true);
+    }
     S = s;
     if (!DESKTOP) window.fmPlaybackStatus?.(s);
     checkSleepTimer();
