@@ -91,10 +91,6 @@ html.desktop[data-mode="yt"] .topbar .conn { order: 7; }
 html.desktop[data-mode="yt"] .topbar #gear { order: 9; }
 html.desktop[data-mode="yt"] .topbar #me { order: 10; }
 
-/* Kenar çubuğu daraltma (menü düğmesi) */
-html.desktop[data-mode="yt"].ytm-side-off { --sidew: 0px !important; }
-html.desktop[data-mode="yt"].ytm-side-off .bnav { display: none !important; }
-
 /* --- Kenar çubuğu: YT Music satırları --- */
 html.desktop[data-mode="yt"] .bnav {
   background: #030303 !important;
@@ -521,4 +517,25 @@ html.desktop[data-mode="yt"] #player:not(.is-sc) .lyric-line[data-start]:not([da
     min-height: 2.2rem !important; padding: 0.45rem 0.95rem !important;
     font: 500 0.78rem/1 var(--sans) !important; letter-spacing: 0.02em;
   }
+}
+
+html.desktop .side-pl > .ico { display: none; }
+html.desktop .bnav .g { display: grid; place-items: center; }
+html.desktop .topbar #gear .ico { margin: auto; }
+html.desktop :is(.bnav button, .ytm-menu):focus-visible {
+  outline: 2px solid currentColor; outline-offset: -3px;
+}
+@media (min-width: 900px) {
+  html.desktop[data-mode="yt"] .side-new {
+    display: flex; align-items: center; gap: .5rem; justify-content: center;
+  }
+  html.desktop[data-mode="yt"].nav-compact { --sidew: 4.75rem; }
+  html.desktop[data-mode="yt"].nav-compact .bnav { padding-inline: .5rem !important; }
+  html.desktop[data-mode="yt"].nav-compact .bnav button {
+    padding-inline: 0 !important; justify-content: center; align-items: center; min-height: 2.75rem;
+  }
+  html.desktop[data-mode="yt"].nav-compact .bnav button > span:not(.g),
+  html.desktop[data-mode="yt"].nav-compact .side-empty { display: none; }
+  html.desktop[data-mode="yt"].nav-compact .side-pl > .ico { display: block; }
+  html.desktop[data-mode="yt"].nav-compact .side-lists { padding: 0; }
 }

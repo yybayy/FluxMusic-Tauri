@@ -449,7 +449,18 @@
   try { $("#ver").textContent = "v" + FM.version(); } catch (e) { /* yok */ }
 
   // --- ikonlar (SVG; yazı karakterleri küçük ve bulanık görünüyordu) ---
+  // FluxMusic için çizilen gezinme simgeleri. Harici paket veya font kullanılmaz.
+  const outline = (d) => '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="' + d + '"/>';
   const ICO = {
+    home: outline("M3 10l9-7 9 7v11h-6v-7H9v7H3z"),
+    feed: outline("M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"),
+    search: outline("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M16 8l-2.5 5.5L8 16l2.5-5.5z"),
+    lib: outline("M4 4v16M9 4v16M14 5l4-1 3 15-4 1z"),
+    add: outline("M5 12h14M12 5v14"),
+    playlist: outline("M3 5h12M3 10h8M3 15h5M16 17V8l5 2m-5 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0"),
+    panel: outline("M3 4h18v16H3zM9 4v16"),
+    find: outline("M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0m-2 5 6 6"),
+    settings: outline("M3 7h4m4 0h10M3 17h10m4 0h4M7 4h4v6H7zM13 14h4v6h-4z"),
     play: '<path d="M7 4.6v14.8c0 .8.9 1.3 1.6.8l11.3-7.4c.6-.4.6-1.3 0-1.7L8.6 3.8C7.9 3.3 7 3.8 7 4.6z" fill="currentColor"/>',
     pause: '<rect x="6" y="4.5" width="4.2" height="15" rx="1" fill="currentColor"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1" fill="currentColor"/>',
     prev: '<rect x="5" y="5" width="2.6" height="14" rx="1" fill="currentColor"/><path d="M19 6.1v11.8c0 .8-.9 1.3-1.6.8L9.6 13.1a1.3 1.3 0 0 1 0-2.2l7.8-5.6c.7-.5 1.6 0 1.6.8z" fill="currentColor"/>',
@@ -482,6 +493,48 @@
     ["#player-close", "down"], ["#player-more", "more"], ["#sheet-more", "more"], ["#sc-play", "play"],
     ["#mini-play", "play"], ["#mini-next", "next"], ["#nav-back", "back"], ["#nav-fwd", "fwd"],
     ["#settings-close", "back"], ["#sheet-back", "back"], ["#lib-q-x", "close"], ["#sc-more", "more"]].forEach(([s, n]) => setIco($(s), n));
+
+  function setupDesktopNav() {
+    const nav = $(".bnav");
+    nav.id = "desktop-nav";
+    nav.setAttribute("aria-label", "Ana gezinme");
+    for (const button of $$(".bnav button[data-tab]")) {
+      const label = button.lastChild.textContent.trim();
+      button.title = label;
+      button.setAttribute("aria-label", label);
+      setIco(button.querySelector(".g"), button.dataset.tab);
+      const text = document.createElement("span");
+      text.textContent = label;
+      button.lastChild.replaceWith(text);
+    }
+    const create = $("#side-new");
+    create.title = "Yeni oynatma listesi";
+    create.setAttribute("aria-label", create.title);
+    create.innerHTML = ico("add") + "<span>Yeni oynatma listesi</span>";
+    setIco($("#gear"), "settings");
+    setIco($("#s-form .ic"), "find");
+    setIco($("#s-form .s-go"), "find");
+    for (const b of $$(".topbar button")) {
+      if (!b.title) b.title = b.getAttribute("aria-label") || b.textContent.trim();
+      if (!b.hasAttribute("aria-label") && b.title) b.setAttribute("aria-label", b.title);
+    }
+    $(".topbar").insertAdjacentHTML("afterbegin",
+      '<button type="button" id="ytm-menu" class="ytm-menu" aria-controls="desktop-nav">' + ico("panel") + '</button>' +
+      '<span class="ytm-brand"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#ff0033"/><path d="M9.6 7.9v8.2l7-4.1z" fill="#fff"/></svg><span>Music</span></span>');
+    const menu = $("#ytm-menu");
+    function collapse(compact) {
+      document.documentElement.classList.toggle("nav-compact", compact);
+      menu.setAttribute("aria-expanded", String(!compact));
+      menu.title = compact ? "Sol menüyü genişlet" : "Sol menüyü daralt";
+      menu.setAttribute("aria-label", menu.title);
+    }
+    collapse(readPlayerPref("compactNav", "0") === "1");
+    menu.addEventListener("click", () => {
+      const compact = menu.getAttribute("aria-expanded") === "true";
+      collapse(compact);
+      savePlayerPref("compactNav", compact ? "1" : "0");
+    });
+  }
 
   // --- sekmeler ----------------------------------------------------------------------
 
@@ -4489,7 +4542,7 @@
       return p.count ? p.count + " parça" : "Oynatma listesi";
     };
     const row = (p) => '<button type="button" class="side-pl' + (p.id === cur ? " is-on" : "") + '" data-pl="' + esc(p.id) + '" title="' +
-      esc(p.name) + " · " + subOf(p) + '"><span class="nm">' + esc(p.name) + '</span><span class="sub">' + esc(subOf(p)) + "</span></button>";
+      esc(p.name) + " · " + subOf(p) + '" aria-label="' + esc(p.name) + '">' + ico("playlist") + '<span class="nm">' + esc(p.name) + '</span><span class="sub">' + esc(subOf(p)) + "</span></button>";
     const [yt, scl] = splitLists(desktopLists);
     el.innerHTML = yt.map(row).join("") + (yt.length && scl.length ? '<div class="side-sep"></div>' : "") + scl.map(row).join("") ||
       '<p class="muted mono side-empty">henüz liste yok</p>';
@@ -5229,6 +5282,7 @@
   if (!DESKTOP) renderModeUi();
 
   if (DESKTOP) {
+    setupDesktopNav();
     // Arama kutusu üst çubukta (geniş ekranda ortada).
     $(".topbar").insertBefore($("#s-form"), $("#gear"));
     $("#s-q").setAttribute("aria-label", "Müzik ara");

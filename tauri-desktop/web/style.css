@@ -4569,7 +4569,6 @@ html.desktop #lib-list .pl-rows > .row:nth-child(n+18) {
   html.desktop[data-mode] .topbar #s-form { flex: 1 1 0; padding-inline: .65rem; }
   html.desktop[data-mode] .topbar #s-form .ic { flex: none; }
   html.desktop[data-mode] .topbar #s-q { width: 100%; }
-  html.desktop[data-mode="yt"].ytm-side-off .bnav { display: flex !important; }
   html.desktop[data-mode="yt"] #home .hs-head { margin: 1.3rem 1rem .7rem; gap: .5rem; }
   html.desktop[data-mode="yt"] #home .hs-head h2 { font-size: 1.25rem; }
   html.desktop[data-mode="yt"] #home .ytm-chips {
