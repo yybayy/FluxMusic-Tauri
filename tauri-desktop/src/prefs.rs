@@ -11,6 +11,8 @@ pub struct Prefs {
 impl Prefs {
     pub fn new(store: FileStore) -> Self {
         let mut defaults = BTreeMap::new();
+        #[cfg(not(target_os = "android"))]
+        defaults.insert("browserAutoLogin", "false");
         defaults.insert("quality", "high");
         defaults.insert("videoQuality", "720");
         #[cfg(target_os = "android")]
@@ -78,6 +80,8 @@ impl Prefs {
         for k in self.defaults.keys() {
             m.insert(k.to_string(), Value::String(self.get(k)));
         }
+        #[cfg(not(target_os = "android"))]
+        m.insert("customData".into(), Value::Bool(crate::arg("--data").is_some()));
         Value::Object(m)
     }
 }

@@ -688,26 +688,37 @@ async fn run_chrome_window(app: &App, service: &str, url: &str, youtube: bool) -
 
 // ---- dışa açık API ----
 
-/// ytmusic::restore için: tarayıcıdan sessizce taze YouTube çerezi.
-pub async fn fresh_yt_cookie(app: &App) -> Option<String> {
-    peek_yt(app).await
+#[cfg(not(target_os = "android"))]
+fn automatic_probe<T>(custom_data: bool, permission: &str, probe: impl FnOnce() -> T) -> Option<T> {
+    (!custom_data && permission == "true").then(probe)
 }
 
-/// Arayüzde göstermek için: giriş nerede açılacak.
-pub fn describe() -> String {
-    let def = default_browser();
-    if use_firefox(&def) {
-        firefox_name(&def)
-    } else {
-        browser()
-            .map(|b| {
-                let n = Path::new(&b)
-                    .file_name()
-                    .map(|x| x.to_string_lossy().to_string())
-                    .unwrap_or_default();
-                format!("{} (ayrı pencere)", n.trim_end_matches(".exe"))
-            })
-            .unwrap_or_else(|| "yok".into())
+pub async fn fresh_yt_cookie(app: &App) -> Option<String> {
+    #[cfg(not(target_os = "android"))]
+    let probe = automatic_probe(
+        crate::arg("--data").is_some(),
+        &app.prefs.get("browserAutoLogin"),
+        || peek_yt(app),
+    )?;
+    #[cfg(target_os = "android")]
+    let probe = peek_yt(app);
+    probe.await
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+#[test]
+fn automatic_login_requires_consent_and_normal_profile() {
+    let mut calls = 0;
+    for (custom, permission, expected) in [
+        (false, "", 0),
+        (false, "false", 0),
+        (false, "yes", 0),
+        (true, "true", 0),
+        (false, "true", 1),
+        (false, "false", 1),
+    ] {
+        automatic_probe(custom, permission, || calls += 1);
+        assert_eq!(calls, expected);
     }
 }
 

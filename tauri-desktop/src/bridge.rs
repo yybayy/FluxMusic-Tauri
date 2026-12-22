@@ -539,7 +539,6 @@ impl Bridge {
                 let o = json!({
                     "dl": dl,
                     "local": local,
-                    "browser": crate::browserlogin::describe(),
                 });
                 text(o.to_string())
             }

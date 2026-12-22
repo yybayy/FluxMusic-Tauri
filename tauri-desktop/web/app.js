@@ -3432,6 +3432,20 @@
 
   // --- AYAR ------------------------------------------------------------------------------------------
 
+  if (DESKTOP) {
+    $('#set-menu [data-open="acct"]').insertAdjacentHTML("afterend",
+      '<button type="button" data-open="privacy"><span class="g">◇</span><span class="t"><b>Gizlilik</b><small>Tarayıcıdan otomatik giriş</small></span><i>›</i></button>');
+    $("#acct-panel").insertAdjacentHTML("beforebegin", `<div class="panel sp" data-sp="privacy" hidden>
+      <div class="panel-head"><h2>GİZLİLİK</h2></div>
+      <div class="opt col">
+        <div class="n">Tarayıcıdan YouTube Music hesabını algıla</div>
+        ${prefs.customData ? '<div class="d">Özel veri klasöründe otomatik algılama kapalıdır. Hesap bölümünden giriş yapabilirsin.</div>' :
+          `<div class="d">İzin verirsen sonraki açılışlarda kayıtlı oturum çalışmadığında FluxMusic, Firefox ve benzeri tarayıcıların profillerindeki veya kendi giriş penceresindeki YouTube oturum çerezlerini okur. Bulduğu hesabı Google ile doğrulayıp otomatik giriş yapar ve oturumu kaydeder. İzni kaldırmak kayıtlı oturumu kapatmaz.</div>
+          <div class="seg" data-pref="browserAutoLogin"><button type="button" data-v="false">İzin verme</button><button type="button" data-v="true">İzin ver</button></div>`}
+      </div>
+    </div>`);
+  }
+
   function renderPrefs() {
     if (!DESKTOP) $('[data-pref="videoQuality"]').closest(".opt").hidden = prefs.playMusicVideos !== "true";
     document.documentElement.dataset.theme = prefs.theme || "midnight";
@@ -3446,7 +3460,7 @@
     const b = e.target.closest("button");
     if (!b) return;
     prefs[seg.dataset.pref] = b.dataset.v;
-    savePlayerPref(seg.dataset.pref, b.dataset.v);
+    if (seg.dataset.pref !== "browserAutoLogin") savePlayerPref(seg.dataset.pref, b.dataset.v);
     if (seg.dataset.pref === "playerAccent") savePlayerPref("playerAccent", b.dataset.v);
     else FM.setPref(seg.dataset.pref, b.dataset.v);
     if (seg.dataset.pref === "normalize" || seg.dataset.pref === "crossfadeSecs") {
