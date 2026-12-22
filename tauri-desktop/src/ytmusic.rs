@@ -2235,6 +2235,18 @@ async fn audio_url_inner(video_id: &str, high: bool) -> Result<String, String> {
         if let Some(u) = cache_get(video_id, high) {
             return Ok(u);
         }
+        #[cfg(all(test, windows))]
+        if let Some(fixture) = video_id.strip_prefix("fixture-") {
+            let (port, track) = fixture.split_once('-').unwrap();
+            let base = format!("http://127.0.0.1:{}", port.parse::<u16>().unwrap());
+            let body = reqwest::Client::builder().no_proxy().build().unwrap()
+                .get(format!("{base}/resolve/{track}")).send().await.unwrap()
+                .bytes().await.unwrap();
+            assert_eq!(body.len(), 4096);
+            let url = format!("{base}/silent.wav");
+            cache_put(video_id, high, &url);
+            return Ok(url);
+        }
         let t0 = std::time::Instant::now();
         // Hızlı yol: Innertube VISIONOS + sayfadan visitorData (Android ile aynı,
         // PC'de 12.2026'da doğrulandı). yt-dlp başlatma maliyetini atlar.

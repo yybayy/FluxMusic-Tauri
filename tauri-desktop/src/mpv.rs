@@ -2701,6 +2701,79 @@ mod recovery_tests {
 
     #[cfg(windows)]
     #[test]
+    #[ignore = "requires bundled mpv and isolated profile"]
+    fn real_mpv_next() {
+        use axum::{routing::get, Router};
+        use std::time::{Duration, Instant};
+        let data = Path::new(&std::env::var("FLUX_TEST_DATA").unwrap()).to_owned();
+        assert!(data.read_dir().unwrap().next().is_none());
+        let app = Arc::new(App::new(data));
+        assert!(!app.account.logged_in() && !app.sc.logged_in());
+        let p = Arc::new(MpvPlayer::new(app, format!(r"\\.\pipe\flux-e04-{}", std::process::id())));
+        let rt = crate::RT.get_or_init(|| tokio::runtime::Runtime::new().unwrap());
+        let conn = rt.block_on(p.launch(Path::new("mpv/mpv.exe"), &[
+            "--force-window=no".into(), "--vo=null".into(), "--ao=null".into()
+        ])).unwrap();
+        let _guard = rt.enter();
+        p.attach(conn);
+        silent_wav(&p);
+        let wav = p.app.data_dir.join("silent.wav");
+        let mut first = Song::new("local:a".into(), "A".into(), String::new(), 10, String::new());
+        first.file = Some(wav.to_string_lossy().into_owned());
+        p.app.library.upsert(first);
+        let listener = rt.block_on(tokio::net::TcpListener::bind("127.0.0.1:0")).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let counts = Arc::new(Mutex::new((0, 0)));
+        let resolver = counts.clone();
+        let media = counts.clone();
+        let routes = Router::new()
+            .route("/resolve/:id", get(move || async move {
+                resolver.lock().unwrap().0 += 1;
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                vec![0u8; 4096]
+            }))
+            .route("/silent.wav", get(move || async move {
+                media.lock().unwrap().1 += 1;
+                std::fs::read(wav).unwrap()
+            }));
+        let server = rt.spawn(async move { axum::serve(listener, routes).await.unwrap() });
+        for run in 0..3 {
+            *counts.lock().unwrap() = (0, 0);
+            let ids: Vec<_> = (0..4).map(|n| {
+                let id = format!("yt:fixture-{port}-{run}{n}");
+                p.app.library.upsert(Song::new(id.clone(), "test".into(), String::new(), 10, String::new()));
+                id
+            }).collect();
+            let mut queue = vec!["local:a".to_owned()];
+            queue.extend_from_slice(&ids[..3]);
+            p.enqueue(queue, "replace", 0);
+            let wait_ready = || {
+                let start = Instant::now();
+                while p.inner.lock().unwrap().state != 3 {
+                    assert!(start.elapsed() < Duration::from_secs(5));
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            };
+            wait_ready();
+            std::thread::sleep(Duration::from_millis(500));
+            p.clear_upcoming();
+            p.enqueue(vec![ids[3].clone()], "end", 0);
+            std::thread::sleep(Duration::from_millis(500));
+            let start = Instant::now();
+            p.next();
+            wait_ready();
+            let ms = start.elapsed().as_millis();
+            assert_eq!(p.current_id().as_ref(), Some(&ids[3]));
+            let (requests, streams) = *counts.lock().unwrap();
+            println!("E04 next→file-loaded {ms} ms, resolver={requests}, wav={streams}, body={} B",
+                requests * 4096 + streams * 160044);
+        }
+        server.abort();
+        p.stop();
+    }
+
+    #[cfg(windows)]
+    #[test]
     #[ignore = "requires bundled mpv, null output and isolated profile"]
     fn real_mpv_restart() {
         use std::time::Duration;
