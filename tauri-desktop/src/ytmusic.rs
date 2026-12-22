@@ -2255,7 +2255,8 @@ async fn audio_url_inner(video_id: &str, high: bool) -> Result<String, String> {
 /// Kotlin `Yt.forget(videoId)`: başarısız çalmadan sonra o parçanın önbelleğini temizle.
 pub fn forget_audio(video_id: &str) {
     audio_cache().lock().unwrap().remove(video_id);
-    video_cache().lock().unwrap().remove(video_id);
+    let prefix = format!("{video_id}@");
+    video_cache().lock().unwrap().retain(|key, _| !key.starts_with(&prefix));
 }
 
 /// Video içerikli parça için görüntü + (gerekirse ayrı) ses akışı (yt-dlp).
@@ -2623,21 +2624,15 @@ fn cache_put(video_id: &str, high: bool, stream: &str) {
 /// googlevideo adresinin kendi `expire` alanından güvenli önbellek ömrü çıkar
 /// (60 sn pay bırakılır, en çok 6 saat). Alansa yoksa temkinli 30 dk.
 fn stream_ttl(stream: &str) -> Duration {
-    if let Some(pos) = stream.find("expire=") {
-        let digits: String = stream[pos + 7..]
-            .chars()
-            .take_while(|c| c.is_ascii_digit())
-            .collect();
-        if let Ok(exp) = digits.parse::<i64>() {
+    if let Some((_, query)) = stream.split_once('?') {
+        let query = query.split('#').next().unwrap_or_default();
+        if let Some(exp) = query.split('&').find_map(|field| field.strip_prefix("expire=")?.parse::<u64>().ok()) {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs() as i64)
+                .map(|d| d.as_secs())
                 .unwrap_or(0);
-            let left = exp - now - 60;
-            if left <= 0 {
-                return Duration::ZERO;
-            }
-            return Duration::from_secs((left as u64).min(6 * 3600));
+            let left = exp.saturating_sub(now + 60);
+            return Duration::from_secs(left.min(6 * 3600));
         }
     }
     Duration::from_secs(30 * 60)
@@ -2942,4 +2937,30 @@ pub async fn delete_playlist(app: &App, playlist_id: &str) -> Result<(), String>
 #[allow(dead_code)]
 fn _use_hashmap() -> HashMap<String, String> {
     HashMap::new()
+}
+
+#[cfg(test)]
+mod stream_cache_tests {
+    use super::*;
+
+    #[test]
+    fn rejection_clears_audio_and_all_heights_for_one_track() {
+        cache_put("e02", true, "audio");
+        for key in ["e02@720", "e02@1080", "e020@720"] {
+            cache_put_video(key, &("video".into(), Some("audio".into())));
+        }
+        forget_audio("e02");
+        assert!(cache_get("e02", true).is_none());
+        assert!(video_cache_get("e02@720").is_none());
+        assert!(video_cache_get("e02@1080").is_none());
+        assert!(video_cache_get("e020@720").is_some());
+        forget_audio("e020");
+    }
+
+    #[test]
+    fn expired_component_invalidates_pair() {
+        assert_eq!(stream_ttl("u?otherexpire=1"), Duration::from_secs(1800));
+        cache_put_video("expired@720", &("video".into(), Some("u?a=2&expire=1".into())));
+        assert!(video_cache_get("expired@720").is_none());
+    }
 }
