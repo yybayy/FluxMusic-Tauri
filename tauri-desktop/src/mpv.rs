@@ -78,6 +78,7 @@ mod job {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StreamIssue {
+    Engine,
     Offline,
     Unavailable,
     Auth,
@@ -99,6 +100,7 @@ impl StreamIssue {
 
     fn message(self) -> &'static str {
         match self {
+            Self::Engine => "mpv başlatılamadı. Uygulamayı yeniden açın.",
             Self::Offline => "İnternet bağlantısı bekleniyor.",
             Self::Unavailable => "Akış açılamadı. Yeniden deneyin.",
             Self::Auth => "Sağlayıcı bu parça için oturum veya erişim izni istiyor.",
@@ -141,6 +143,7 @@ struct Inner {
     expires: Option<u64>,
     #[cfg(target_os = "android")]
     video_active: bool,
+    speed: f64,
     volume: i32,
     ab_a: i64,
     ab_b: i64,
@@ -245,6 +248,7 @@ impl MpvPlayer {
                 expires: None,
                 #[cfg(target_os = "android")]
                 video_active: false,
+                speed: 1.0,
                 volume,
                 ab_a: -1,
                 ab_b: -1,
@@ -514,38 +518,40 @@ impl MpvPlayer {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
         crate::util::hide_console(&mut cmd);
-        let child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                self.app
-                    .log
-                    .add("ERR", &format!("mpv açılamadı (kurulu mu?): {e}"));
-                return None;
-            }
-        };
-        #[cfg(windows)]
-        job::assign(&child);
-        self.mpv_pid.store(child.id(), Ordering::SeqCst);
-        self.video_hwnd.store(0, Ordering::SeqCst);
-        self.video_shown.store(false, Ordering::SeqCst);
-        *self.proc.lock().unwrap() = Some(child);
+        {
+            let mut slot = self.proc.lock().unwrap();
+            if self.stopped.load(Ordering::SeqCst) || slot.is_some() { return None; }
+            let child = match cmd.spawn() {
+                Ok(c) => c,
+                Err(e) => {
+                    self.app
+                        .log
+                        .add("ERR", &format!("mpv açılamadı (kurulu mu?): {e}"));
+                    return None;
+                }
+            };
+            #[cfg(windows)]
+            job::assign(&child);
+            self.mpv_pid.store(child.id(), Ordering::SeqCst);
+            self.video_hwnd.store(0, Ordering::SeqCst);
+            self.video_shown.store(false, Ordering::SeqCst);
+            *slot = Some(child);
+        }
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         loop {
             {
                 let mut g = self.proc.lock().unwrap();
-                if let Some(c) = g.as_mut() {
-                    if let Ok(Some(_)) = c.try_wait() {
-                        return None;
-                    }
+                if self.stopped.load(Ordering::SeqCst) { return None; }
+                if let Ok(Some(_)) = g.as_mut()?.try_wait() {
+                    *g = None;
+                    return None;
                 }
             }
             if let Ok(c) = connect(&self.ipc_path).await {
                 return Some(c);
             }
             if std::time::Instant::now() > deadline {
-                if let Some(mut c) = self.proc.lock().unwrap().take() {
-                    let _ = c.kill();
-                }
+                self.reap_engine();
                 return None;
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -773,6 +779,17 @@ impl MpvPlayer {
         }
         #[cfg(not(target_os = "android"))]
         self.kill_orphans();
+        let conn = self.open_engine().await?;
+        let reader = self.configure_engine(conn, false);
+        self.restore();
+        let _ = self.build_snapshot();
+        self.spawn_loops();
+        let me = self.clone();
+        crate::spawn(async move { me.supervise(reader).await });
+        Ok(())
+    }
+
+    async fn open_engine(&self) -> Result<Conn, String> {
         let exe = crate::desktop::tool("mpv").ok_or_else(|| {
             if cfg!(windows) {
                 "mpv bulunamadı. Kur: winget install mpv-player.mpv-CI.MSVC".to_string()
@@ -807,26 +824,77 @@ impl MpvPlayer {
                 }
             }
         };
-        let pid = self
-            .proc
-            .lock()
-            .unwrap()
-            .as_ref()
-            .map(|c| c.id())
-            .unwrap_or(0);
+        Ok(conn)
+    }
+
+    // Serialize attachment with load submission. During a restart the user can
+    // pause, clear or select another track. Only the latest intent survives.
+    fn configure_engine(self: &Arc<Self>, conn: Conn, restart: bool) -> tokio::task::JoinHandle<()> {
+        let mut g = self.inner.lock().unwrap();
+        let pid = self.mpv_pid.load(Ordering::SeqCst);
+        if self.stopped.load(Ordering::SeqCst) { return tokio::spawn(async {}); }
         write_atomic(&self.pid_file, format!("{pid} 0").as_bytes());
-        self.attach(conn);
+        let reader = self.attach(conn);
+        self.send_cmd(json!(["set_property", "pause", true]));
         self.send_cmd(json!(["request_log_messages", "warn"]));
         self.send_cmd(json!(["observe_property", 1, "pause"]));
         self.send_cmd(json!(["observe_property", 2, "time-pos"]));
         self.send_cmd(json!(["observe_property", 3, "duration"]));
-        let vol = self.inner.lock().unwrap().volume;
-        self.send_cmd(json!(["set_property", "volume", vol]));
+        self.send_cmd(json!(["set_property", "volume", g.volume]));
+        self.send_cmd(json!(["set_property", "speed", g.speed]));
         self.apply_audio_prefs();
-        self.restore();
-        let _ = self.build_snapshot();
-        self.spawn_loops();
-        Ok(())
+        if restart && matches!(g.state, 2 | 3) {
+            let token = self.resume_load(&mut g);
+            if let Some(id) = g.items.get(g.index as usize).cloned().filter(|_| g.want) {
+                self.start_stream(id, token);
+            } else {
+                g.state = 1;
+            }
+        }
+        reader
+    }
+
+    fn reap_engine(&self) {
+        let mut slot = self.proc.lock().unwrap();
+        if let Some(child) = slot.as_mut() {
+            let _ = child.kill();
+            if child.wait().is_ok() { *slot = None; }
+        }
+        self.mpv_pid.store(0, Ordering::SeqCst);
+        self.video_hwnd.store(0, Ordering::SeqCst);
+        self.video_shown.store(false, Ordering::SeqCst);
+    }
+
+    // One supervisor owns successive readers. No new timers, queue restores
+    // or process launches from the writer side of a broken connection.
+    async fn supervise(self: Arc<Self>, mut reader: tokio::task::JoinHandle<()>) {
+        let mut restarts = std::collections::VecDeque::new();
+        loop {
+            let _ = reader.await;
+            if self.stopped.load(Ordering::SeqCst) { return; }
+            self.app.log.add("ERR", "mpv bağlantısı kapandı");
+            *self.tx.lock().unwrap() = None;
+            self.paused.store(true, Ordering::SeqCst);
+            self.reap_engine();
+            let now = std::time::Instant::now();
+            restarts.retain(|t| now.duration_since(*t).as_secs() < 30);
+            if restarts.len() < 3 {
+                restarts.push_back(now);
+                if let Ok(conn) = self.open_engine().await {
+                    reader = self.configure_engine(conn, true);
+                    continue;
+                }
+            }
+            if !self.stopped.load(Ordering::SeqCst) {
+                let mut g = self.inner.lock().unwrap();
+                g.load_token += 1;
+                g.started = false;
+                g.want = false;
+                g.issue = Some(StreamIssue::Engine);
+                g.state = 5;
+            }
+            return;
+        }
     }
 
     /// Ayarlara göre mpv ses özelliklerini uygula. ReplayGain yalnızca etiket
@@ -1039,7 +1107,7 @@ impl MpvPlayer {
     }
 
     /// IPC bağlantısını tak: yazıcı ve okuyucu görevlerini başlat.
-    fn attach(self: &Arc<Self>, conn: Conn) {
+    fn attach(self: &Arc<Self>, conn: Conn) -> tokio::task::JoinHandle<()> {
         let (rd, wr) = tokio::io::split(conn);
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
         *self.tx.lock().unwrap() = Some(tx);
@@ -1070,8 +1138,7 @@ impl MpvPlayer {
                     Err(_) => break,
                 }
             }
-            me.app.log.add("ERR", "mpv bağlantısı kapandı");
-        });
+        })
     }
 
     pub fn stop(self: &Arc<Self>) {
@@ -1088,17 +1155,11 @@ impl MpvPlayer {
         self.save();
         self.send_cmd(json!(["quit"]));
         std::thread::sleep(std::time::Duration::from_millis(1500));
-        if let Some(mut c) = self.proc.lock().unwrap().take() {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
+        self.reap_engine();
         *self.tx.lock().unwrap() = None;
         if !cfg!(windows) {
             let _ = std::fs::remove_file(&self.ipc_path);
         }
-        self.mpv_pid.store(0, Ordering::SeqCst);
-        self.video_hwnd.store(0, Ordering::SeqCst);
-        self.video_shown.store(false, Ordering::SeqCst);
         let _ = std::fs::remove_file(&self.pid_file);
     }
 
@@ -1123,6 +1184,7 @@ impl MpvPlayer {
 
     pub fn set_speed(&self, speed: f64) {
         if (0.5..=2.0).contains(&speed) {
+            self.inner.lock().unwrap().speed = speed;
             self.send_cmd(json!(["set_property", "speed", speed]));
         }
     }
@@ -1868,7 +1930,7 @@ impl MpvPlayer {
     pub fn play(self: &Arc<Self>) {
         let (index, state, started) = {
             let mut g = self.inner.lock().unwrap();
-            if g.items.is_empty() {
+            if g.items.is_empty() || g.issue == Some(StreamIssue::Engine) {
                 return;
             }
             g.want = true;
@@ -2603,6 +2665,77 @@ mod recovery_tests {
     }
 
     #[cfg(windows)]
+    fn silent_wav(player: &MpvPlayer) {
+        let wav = player.app.data_dir.join("silent.wav");
+        let mut bytes = b"RIFF\x24\x71\x02\x00WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\0\x71\x02\0".to_vec();
+        bytes.resize(160044, 0);
+        std::fs::write(wav, bytes).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires bundled mpv, null output and isolated profile"]
+    fn real_mpv_restart() {
+        use std::time::Duration;
+        fn until(check: impl Fn() -> bool) {
+            for _ in 0..200 {
+                if check() { return; }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            panic!("mpv did not reach expected state");
+        }
+
+        let data = Path::new(&std::env::var("FLUX_TEST_DATA").unwrap()).to_owned();
+        assert!(data.read_dir().unwrap().next().is_none());
+        assert!(std::env::var("FLUX_MPV_ARGS").unwrap().contains("--ao=null"));
+        let app = Arc::new(App::new(data));
+        assert!(!app.account.logged_in() && !app.sc.logged_in());
+        let p = Arc::new(MpvPlayer::new(app, format!(r"\\.\pipe\flux-e03-{}", std::process::id())));
+        let rt = crate::RT.get_or_init(|| tokio::runtime::Runtime::new().unwrap());
+        rt.block_on(p.start()).unwrap();
+        silent_wav(&p);
+        *p.test_stream.lock().unwrap() = Some(p.app.data_dir.join("silent.wav").to_string_lossy().into_owned());
+        let queue = vec!["local:first".to_owned(), "local:second".to_owned()];
+        {
+            let mut g = p.inner.lock().unwrap();
+            g.items = queue.clone();
+            g.want = true;
+        }
+        p.load(0, 2500);
+        until(|| p.is_playing() && p.position_ms() > 2600);
+        let kill = || {
+            let mut slot = p.proc.lock().unwrap();
+            let child = slot.as_mut().unwrap();
+            child.kill().unwrap();
+            child.id()
+        };
+        let pid = || p.mpv_pid.load(Ordering::SeqCst);
+        let pos = p.position_ms();
+        let first = kill();
+        until(|| pid() != 0 && pid() != first && p.is_playing() && p.position_ms() > pos);
+        assert!(p.position_ms() < pos + 1500);
+        assert_eq!(p.inner.lock().unwrap().items, queue);
+        p.pause();
+        until(|| p.paused.load(Ordering::SeqCst));
+        let second = kill();
+        until(|| pid() != 0 && pid() != second && p.inner.lock().unwrap().state == 1);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!p.is_playing());
+        assert!(!p.inner.lock().unwrap().want);
+        p.play();
+        until(|| p.is_playing());
+        let third = kill();
+        p.jump(1);
+        until(|| pid() != 0 && pid() != third && p.is_playing() && p.position_ms() > 100);
+        assert_eq!(p.current_id().as_ref(), Some(&queue[1]));
+        assert!(p.position_ms() < 2000);
+        assert_eq!(p.proc.lock().unwrap().as_ref().unwrap().id(), pid());
+        p.stop();
+        assert_eq!(pid(), 0);
+        assert!(p.proc.lock().unwrap().is_none() && !p.pid_file.exists());
+    }
+
+    #[cfg(windows)]
     #[test]
     #[ignore = "requires bundled mpv and isolated profile"]
     fn real_mpv_http_recovery() {
@@ -2645,10 +2778,7 @@ mod recovery_tests {
                 }
             });
             if success {
-                let wav = player.app.data_dir.join("silent.wav");
-                let mut bytes = b"RIFF\x24\x71\x02\x00WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\0\x71\x02\0".to_vec();
-                bytes.resize(160044, 0);
-                std::fs::write(wav, bytes).unwrap();
+                silent_wav(&player);
             }
             let queue = vec![id.clone(), "local:next".into()];
             let token = {
