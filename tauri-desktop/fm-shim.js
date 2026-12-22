@@ -36,6 +36,36 @@
     }
   }
 
+  // Only desktop snapshot reads use promises. Keep FM and FMcb compatible with Android.
+  if (window.FM_DESKTOP) {
+    const arrays = new Set(["library", "queue", "playlists", "suggestions"]);
+    const objects = new Set(["state", "account", "scAccount", "suggestChips"]);
+    window.FMRead = async (name, signal) => {
+      if (!arrays.has(name) && !objects.has(name)) throw new Error("Unknown FM read");
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      const timer = setTimeout(abort, 5000);
+      signal?.addEventListener("abort", abort);
+      try {
+        if (signal?.aborted) throw new BağlantıYok(name);
+        const response = await fetch("/fm/" + name, {
+          method: "POST", body: "[]", signal: controller.signal,
+          headers: { "X-FM-Token": window.FM_TOKEN, "Content-Type": "application/json" },
+        });
+        if (!response.ok) throw new BağlantıYok(name);
+        const value = await response.json();
+        if (!value || typeof value !== "object" || Array.isArray(value) !== arrays.has(name))
+          throw new BağlantıYok(name);
+        return value;
+      } catch (_) {
+        throw new BağlantıYok(name);
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", abort);
+      }
+    };
+  }
+
   window.FM = new Proxy({}, {
     get(_, name) {
       if (typeof name !== "string") return undefined;
