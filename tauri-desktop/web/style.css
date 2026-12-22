@@ -4610,3 +4610,24 @@ html.desktop #player {
     radial-gradient(60% 70% at 95% 100%, color-mix(in srgb, var(--player-accent, #333) 10%, transparent), transparent 72%),
     linear-gradient(#0c0c0c, #030303) !important;
 }
+
+/* Masaüstünde sayfa boyu kaydırma ve video üzerinde hareketli kırpma yok. */
+html.desktop :is(.view.is-active, .list.a-sw, .sp.a-in, .set-menu.a-in) {
+  animation-name: desk-content-in;
+  animation-timing-function: cubic-bezier(.2, .75, .25, 1);
+  animation-fill-mode: backwards;
+}
+html.desktop :is(#player, .over, .sheet).a-in {
+  animation-name: a-fade;
+  animation-fill-mode: backwards;
+}
+html.desktop :is(#player, .over, .sheet).a-out {
+  animation-name: a-fade-out;
+  pointer-events: none;
+}
+@keyframes desk-content-in { from { opacity: .4; transform: translateY(5px); } }
+@media (prefers-reduced-motion: reduce) {
+  html.desktop :is(.view.is-active, .list.a-sw, .sp.a-in, .set-menu.a-in, .over, .sheet) {
+    animation: none !important;
+  }
+}

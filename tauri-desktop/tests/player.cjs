@@ -45,3 +45,19 @@ test("desktop cover changes discard stale loads and sample each artwork once", (
   assert.equal(color, "");
   assert.equal(reads, 1);
 });
+
+test("desktop motion preference overrides page timing without losing custom speed", () => {
+  const media = { matches: false };
+  const duration = vm.runInNewContext(
+    app.slice(app.indexOf("  const reducedMotion ="), app.indexOf("  function applyAnim()")) + "ams", {
+      DESKTOP: true, window: { matchMedia: () => media },
+      ANIMS: [{ k: "tab", base: 200 }, { k: "over", base: 260 }],
+      anim: { tab: { on: false }, over: { on: true, speed: 2 } },
+    });
+  assert.equal(duration("tab"), 0);
+  assert.equal(duration("over"), 130);
+  media.matches = true;
+  assert.equal(duration("over"), 0);
+  media.matches = false;
+  assert.equal(duration("over"), 130);
+});

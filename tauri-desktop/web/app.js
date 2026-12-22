@@ -609,7 +609,7 @@
     if (t === tab) {
       // Aynı sekmeye tekrar dokun: başa kaydır.
       const pg = $(".view.is-active .page");
-      if (pg) pg.scrollTo({ top: 0, behavior: "smooth" });
+      if (pg) pg.scrollTo({ top: 0, behavior: reducedMotion?.matches ? "instant" : "smooth" });
     }
     tab = t;
     $$(".bnav button[data-tab], #topnav button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === t)));
@@ -651,7 +651,9 @@
   function animDefaults() { const o = {}; ANIMS.forEach((x) => { o[x.k] = { on: true, speed: 1 }; }); return o; }
   try { anim = Object.assign(animDefaults(), JSON.parse(localStorage.getItem(ANIM_KEY) || "{}")); } catch (e) { anim = animDefaults(); }
   /** Bu animasyonun şu anki süresi (ms); kapalıysa 0. */
+  const reducedMotion = DESKTOP ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
   function ams(k) {
+    if (reducedMotion?.matches && (k === "tab" || k === "over")) return 0;
     const d = ANIMS.find((x) => x.k === k);
     const c = anim[k] || { on: true, speed: 1 };
     return c.on && d ? Math.round(d.base / (Number(c.speed) || 1)) : 0;
@@ -661,6 +663,7 @@
     try { localStorage.setItem(ANIM_KEY, JSON.stringify(anim)); } catch (e) { /* yok */ }
   }
   applyAnim();
+  reducedMotion?.addEventListener("change", applyAnim);
 
   /** Sınıfı kaldırıp yeniden ekle: animasyon baştan oynasın. */
   function replay(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
