@@ -898,6 +898,102 @@
    * opts: { remote, handle, ctx:{ kind, pid } }
    * Satırlar liste öğesine bağlanan dizideki sıra numarasını (data-k) taşıyor.
    */
+  // Uniform desktop rows only. Keep the full data and the original event indices.
+  const rowWindows = new WeakMap();
+  function clearWindows(el) {
+    for (const view of rowWindows.get(el) || []) view.dispose();
+    rowWindows.delete(el);
+  }
+
+  function rowScroller(el) {
+    for (let p = el; p; p = p.parentElement) {
+      if (/^(auto|scroll)$/.test(getComputedStyle(p).overflowY)) return p;
+    }
+    return document.scrollingElement;
+  }
+
+  function rowWindow(box, items, draw) {
+    const count = items.length;
+    box.dataset.count = count;
+    const mounted = new Map();
+    const template = document.createElement("template");
+    let scroller, height = 56, frame = 0;
+    function insert(i, before) {
+      template.innerHTML = draw(items[i], i);
+      const row = template.content.firstElementChild;
+      row.dataset.slot = i;
+      row.style.top = i * height + "px";
+      box.insertBefore(row, before);
+      mounted.set(i, row);
+      return row;
+    }
+
+    // Keep a real row for measuring fractional CSS sizes after resize/show.
+    const first = insert(0, null);
+    function update() {
+      const rect = scroller.getBoundingClientRect();
+      const top = rect.top - box.getBoundingClientRect().top;
+      const start = Math.max(0, Math.floor(top / height) - 8);
+      const end = Math.min(count, Math.ceil((top + scroller.clientHeight) / height) + 8);
+      const focused = document.activeElement?.closest(".row");
+      const keep = new Set([0]);
+      for (let i = start; i < end; ++i) keep.add(i);
+      for (const [i, row] of mounted) {
+        if (row.classList.contains("is-drag")) keep.add(i);
+        // Native Tab and Shift+Tab must reach the logical neighbours even
+        // after the mouse wheel has moved focus outside the viewport.
+        if (row === focused) {
+          for (let j = Math.max(0, i - 1); j <= Math.min(count - 1, i + 1); ++j) keep.add(j);
+        }
+      }
+      for (const [i, row] of mounted) {
+        if (!keep.has(i)) { row.remove(); mounted.delete(i); }
+      }
+      let next = null;
+      for (const i of [...keep].sort((a, b) => b - a)) next = mounted.get(i) || insert(i, next);
+    }
+    function schedule() {
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; update(); });
+    }
+    function measure() {
+      const parent = rowScroller(box);
+      if (parent !== scroller) {
+        scroller?.removeEventListener("scroll", schedule);
+        scroller = parent;
+        scroller.addEventListener("scroll", schedule, { passive: true });
+      }
+      height = parseFloat(getComputedStyle(first).height) || height;
+      box.style.height = count * height + "px";
+      for (const [i, row] of mounted) row.style.top = i * height + "px";
+      update();
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(first);
+    observer.observe(box.parentElement);
+    box.addEventListener("focusin", update);
+    measure();
+    return { update, dispose() {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      scroller.removeEventListener("scroll", schedule);
+      box.removeEventListener("focusin", update);
+    } };
+  }
+
+  // Allow fixed headers, multiple groups and suggestions outside the window.
+  function renderRows(el, build) {
+    const blocks = [];
+    el.innerHTML = build((items, draw) => {
+      if (!DESKTOP || items.length <= 100) return items.map(draw).join("");
+      blocks.push({ items, draw });
+      return '<div class="row-window" style="height:' + items.length * 56 + 'px"></div>';
+    });
+    if (!blocks.length) return;
+    const boxes = $$(".row-window", el);
+    rowWindows.set(el, blocks.map(({ items, draw }, i) => rowWindow(boxes[i], items, draw)));
+  }
+
+
   function songRow(s, k, opts) {
     const o = opts || {};
     const off = !S.online && !s.dl;
@@ -1031,12 +1127,14 @@
       const h = e.target.closest(".handle");
       if (!h) return;
       const row = h.closest(".row");
-      const rows = $$(".row", listEl);
-      const from = rows.indexOf(row);
+      const box = row.closest(".row-window");
+      const rows = () => $$(".row", box || listEl);
+      const from = box ? Number(row.dataset.slot) : rows().indexOf(row);
+      const count = box ? Number(box.dataset.count) : rows().length;
       if (from < 0) return;
       e.preventDefault();
-      const H = row.offsetHeight;
-      const scroller = listEl.closest(".page, .sheet-body") || document.scrollingElement;
+      const H = DESKTOP ? row.getBoundingClientRect().height : row.offsetHeight;
+      const scroller = DESKTOP ? rowScroller(listEl) : listEl.closest(".page, .sheet-body") || document.scrollingElement;
       const y0 = e.clientY, s0 = scroller.scrollTop;
       let to = from, lastY = y0, raf = 0;
       listEl.classList.add("is-dragging");
@@ -1046,8 +1144,10 @@
       const layout = () => {
         const dy = lastY - y0 + (scroller.scrollTop - s0);
         row.style.transform = "translateY(" + dy + "px)";
-        to = Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / H)));
-        rows.forEach((r, i) => {
+        to = Math.max(0, Math.min(count - 1, from + Math.round(dy / H)));
+        if (box) rowWindows.get(listEl)?.forEach(view => view.update());
+        rows().forEach((r, index) => {
+          const i = box ? Number(r.dataset.slot) : index;
           if (r === row) return;
           let sh = 0;
           if (from < to && i > from && i <= to) sh = -H;
@@ -1057,6 +1157,7 @@
       };
       // Kenara yaklaşınca kendiliğinden kaydır.
       const auto = () => {
+        if (!row.isConnected) { up({ type: "cancel" }); return; }
         const r = scroller.getBoundingClientRect();
         const edge = 56;
         let v = 0;
@@ -1067,15 +1168,15 @@
       };
       raf = requestAnimationFrame(auto);
       const move = (ev) => { lastY = ev.clientY; layout(); };
-      const up = () => {
+      const up = (event) => {
         cancelAnimationFrame(raf);
         h.removeEventListener("pointermove", move);
         h.removeEventListener("pointerup", up);
         h.removeEventListener("pointercancel", up);
-        rows.forEach((r) => { r.style.transform = ""; });
+        rows().forEach((r) => { r.style.transform = ""; });
         row.classList.remove("is-drag");
         listEl.classList.remove("is-dragging");
-        if (to !== from) onMove(from, to);
+        if (to !== from && event.type === "pointerup" && row.isConnected) onMove(from, to);
       };
       h.addEventListener("pointermove", move);
       h.addEventListener("pointerup", up);
@@ -2601,10 +2702,12 @@
     if (!open) showOver($("#sheet")); else replay($("#sheet-body"), "a-sw");
     $("#sheet-body").scrollTop = 0;
     renderSheet();
+    if (DESKTOP && fromFwd) $("#sheet-body").scrollTop = sh._scroll || 0;
   }
   /** Geri: önceki sayfa varsa ona dön, yoksa kapat. */
   function closeSheet() {
     spinner($("#sheet-spin"), false);
+    if (DESKTOP && sh) sh._scroll = $("#sheet-body").scrollTop;
     if (shStack.length) {
       if (sh && !(DESKTOP && sh.loading)) fwdStack.push(sh);
       sh = shStack.pop();
@@ -2624,6 +2727,7 @@
   }
   function renderSheet() {
     if (!sh) return;
+    clearWindows($("#sheet-list"));
     $("#sheet-title").textContent = sh.kind === "artist" ? "SANATÇI"
       : (!DESKTOP ? (sh.kind === "yt" && /^MPRE/.test(String(sh.id || sh.url || "")) ? "ALBÜM" : "ÇALMA LİSTESİ") : "LİSTE");
     $("#sheet").classList.toggle("is-artist", sh.kind === "artist");
@@ -2714,12 +2818,13 @@
       });
       return groups.map((g) => '<div class="sec" style="padding:1.2rem 0 .3rem"><b>≡</b> ' + up(g.t, "Albümler · Tekliler") + "</div>" + g.rows).join("");
     })();
-    el.innerHTML = (sh.kind === "artist" && songs.length ? '<div class="sec" style="padding:.4rem 0 .3rem"><b>♪</b> ' + up(sh.songsTitle, "Popüler şarkılar") + "</div>" : "") +
-      songs.map((s, k) => songRow(s, k, { handle: sh.kind === "pl", remote: sh.kind !== "pl" && !s.dl })).join("") +
+    const playlist = sh.kind === "pl";
+    renderRows(el, rows => (sh.kind === "artist" && songs.length ? '<div class="sec" style="padding:.4rem 0 .3rem"><b>♪</b> ' + up(sh.songsTitle, "Popüler şarkılar") + "</div>" : "") +
+      rows(songs, (s, k) => songRow(s, k, { handle: playlist, remote: !playlist && !s.dl })) +
       discoHtml +
       (sh.kind === "pl" && S.online ? '<div class="sugg-head"><div class="sec"><b>≈</b> ÖNERİLEN</div><button class="btn btn-ghost" type="button" data-sugg="more">↻</button></div>' +
         '<div class="sugg">' + (sh.sugg || []).map((s, i) => songRow(s, songs.length + ls.length + i, { remote: !s.dl })).join("") +
-        (sh.sugg && !sh.sugg.length ? '<div class="empty-box">öneri yok</div>' : "") + "</div>" : "");
+        (sh.sugg && !sh.sugg.length ? '<div class="empty-box">öneri yok</div>' : "") + "</div>" : ""));
     if (sh.kind === "pl" && S.online && !sh.sugg && !sh.suggBusy) loadPlSugg();
   }
   /** Listenin şarkılarından rastgele birkaçına benzer şarkılar. */

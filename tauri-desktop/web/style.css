@@ -4600,3 +4600,6 @@ html.desktop #sc-clist .sc-c:nth-child(n+12) {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 3.5rem;
 }
+
+html.desktop .row-window { position: relative; flex: none; overflow-anchor: none; }
+html.desktop .row-window > .row { position: absolute; left: 0; width: 100%; }
