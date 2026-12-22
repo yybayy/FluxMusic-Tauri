@@ -918,6 +918,7 @@
       template.innerHTML = draw(items[i], i);
       const row = template.content.firstElementChild;
       row.dataset.slot = i;
+      row.dataset.key = items[i].id;
       row.style.top = i * height + "px";
       box.insertBefore(row, before);
       mounted.set(i, row);
@@ -966,9 +967,17 @@
     const observer = new ResizeObserver(measure);
     observer.observe(first);
     observer.observe(box.parentElement);
+    observer.observe(document.documentElement);
     box.addEventListener("focusin", update);
     measure();
-    return { update, dispose() {
+    function restoreFocus({ index, key, button }) {
+      if (items[index]?.id !== key) index = items.findIndex(item => item.id === key);
+      if (index < 0 || button < 0) return;
+      const next = [...box.children].find(row => Number(row.dataset.slot) > index);
+      const row = mounted.get(index) || insert(index, next || null);
+      $$("button", row)[button]?.focus({ preventScroll: true });
+    }
+    return { update, restoreFocus, dispose() {
       observer.disconnect();
       cancelAnimationFrame(frame);
       scroller.removeEventListener("scroll", schedule);
@@ -979,14 +988,31 @@
   // Allow fixed headers, multiple groups and suggestions outside the window.
   function renderRows(el, build) {
     const blocks = [];
-    el.innerHTML = build((items, draw) => {
+    const active = document.activeElement;
+    const slot = DESKTOP && active?.closest(".row-window > .row");
+    const restore = slot && el.contains(slot) && {
+      group: $$(".row-window", el).indexOf(slot.parentElement),
+      index: Number(slot.dataset.slot), key: slot.dataset.key,
+      button: $$("button", slot).indexOf(active)
+    };
+    const html = build((items, draw) => {
       if (!DESKTOP || items.length <= 100) return items.map(draw).join("");
       blocks.push({ items, draw });
       return '<div class="row-window" style="height:' + items.length * 56 + 'px"></div>';
     });
+    // The provisional height can temporarily clamp scrollTop near the end.
+    const parent = blocks.length && rowScroller(el);
+    const scroll = parent && parent.scrollTop;
+    el.innerHTML = html;
     if (!blocks.length) return;
     const boxes = $$(".row-window", el);
-    rowWindows.set(el, blocks.map(({ items, draw }, i) => rowWindow(boxes[i], items, draw)));
+    const views = blocks.map(({ items, draw }, i) => rowWindow(boxes[i], items, draw));
+    rowWindows.set(el, views);
+    if (parent.scrollTop !== scroll) {
+      parent.scrollTop = scroll;
+      views.forEach(view => view.update());
+    }
+    if (restore) views[restore.group]?.restoreFocus(restore);
   }
 
 
