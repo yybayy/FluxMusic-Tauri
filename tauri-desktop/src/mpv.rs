@@ -154,6 +154,8 @@ struct Inner {
 pub struct MpvPlayer {
     #[cfg(test)]
     test_stream: Mutex<Option<String>>,
+    #[cfg(test)]
+    test_connected: AtomicBool,
     app: Arc<App>,
     ipc_path: String,
     tx: Mutex<Option<UnboundedSender<String>>>,
@@ -225,6 +227,8 @@ impl MpvPlayer {
         MpvPlayer {
             #[cfg(test)]
             test_stream: Mutex::new(None),
+            #[cfg(test)]
+            test_connected: AtomicBool::new(true),
             app,
             ipc_path,
             tx: Mutex::new(None),
@@ -490,6 +494,7 @@ impl MpvPlayer {
     }
 
     async fn launch(&self, exe: &Path, more: &[String]) -> Option<Conn> {
+        if self.stopped.load(Ordering::SeqCst) { return None; }
         if !cfg!(windows) {
             let _ = std::fs::remove_file(&self.ipc_path);
         }
@@ -678,8 +683,14 @@ impl MpvPlayer {
         crate::spawn(async move {
             let mut delay = 2;
             while me.waiting(token) {
-                crate::net::probe_once().await;
-                if !me.network_result(token, crate::net::online()) { break; }
+                #[cfg(not(test))]
+                let online = {
+                    crate::net::probe_once().await;
+                    crate::net::online()
+                };
+                #[cfg(test)]
+                let online = me.test_connected.load(Ordering::SeqCst);
+                if !me.network_result(token, online) { break; }
                 tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
                 delay = (delay * 2).min(15);
             }
@@ -1142,9 +1153,13 @@ impl MpvPlayer {
     }
 
     pub fn stop(self: &Arc<Self>) {
+        let mut g = self.inner.lock().unwrap();
         if self.stopped.swap(true, Ordering::SeqCst) {
             return; // zaten durduruldu (birden çok kapanış olayı)
         }
+        g.load_token += 1;
+        g.want = false;
+        drop(g);
         #[cfg(target_os = "android")]
         {
             self.save();
@@ -1254,7 +1269,8 @@ impl MpvPlayer {
                     if let Some(d) = o.get("data").and_then(|x| x.as_f64()) {
                         // Yeni parça yüklenirken (state 2) eski parçanın konum
                         // güncellemelerini yoksay; konum yeni parçanın başlangıcında kalsın.
-                        if self.inner.lock().unwrap().state == 3 {
+                        let g = self.inner.lock().unwrap();
+                        if g.state == 3 {
                             self.pos_ms.store((d * 1000.0) as i64, Ordering::SeqCst);
                         }
                     }
@@ -1270,6 +1286,7 @@ impl MpvPlayer {
             "playback-restart" => {
                 {
                     let mut g = self.inner.lock().unwrap();
+                    if g.entry.is_none() { return; }
                     g.http_error = None;
                     g.issue = None;
                     if g.state == 2 {
@@ -1332,6 +1349,10 @@ impl MpvPlayer {
         };
         let (id, tok) = {
             let mut g = self.inner.lock().unwrap();
+            if self.stopped.load(Ordering::SeqCst) || g.issue == Some(StreamIssue::Engine) {
+                g.want = false;
+                return;
+            }
             if i >= g.items.len() {
                 return;
             }
@@ -1346,6 +1367,9 @@ impl MpvPlayer {
             g.entry = None;
             g.load_token += 1;
             g.pending_seek_ms = start_ms;
+            // Publish identity, position and silence together, even during engine restart.
+            self.pos_ms.store(start_ms, Ordering::SeqCst);
+            self.send_cmd(json!(["set_property", "pause", true]));
             g.ab_a = -1;
             g.ab_b = -1;
             g.fade_out_at = -1;
@@ -1363,10 +1387,6 @@ impl MpvPlayer {
         if let Some(s) = self.app.library.get(&id) {
             self.app.taste.record_start(&s);
         }
-        self.pos_ms.store(start_ms, Ordering::SeqCst);
-        // Yeni parçanın adresi çözülene kadar önceki sesi hemen sustur: böylece
-        // ilerleme çubuğu yeni parçayı gösterirken eski parça çalmaya devam etmez.
-        self.send_cmd(json!(["set_property", "pause", true]));
         let dur = self
             .app
             .library
@@ -1409,7 +1429,7 @@ impl MpvPlayer {
                     {
                         let Some(song) = me.app.library.get(&id) else { return };
                         let mut g = me.inner.lock().unwrap();
-                        if g.load_token != tok { return; }
+                        if g.load_token != tok || me.stopped.load(Ordering::SeqCst) { return; }
                         g.video_active = u.video;
                         crate::mobile::command(&json!({
                             "cmd": "load", "url": u.url, "audio": u.audio.as_deref().unwrap_or(""),
@@ -1425,7 +1445,7 @@ impl MpvPlayer {
                             None => json!(["loadfile", u.url, "replace"]),
                         };
                         let mut g = me.inner.lock().unwrap();
-                        if g.load_token != tok { return; }
+                        if g.load_token != tok || me.stopped.load(Ordering::SeqCst) { return; }
                         g.expires = std::iter::once(u.url.as_str()).chain(u.audio.as_deref())
                             .filter_map(crate::ytmusic::stream_expiry).min();
                         me.send_ipc(json!({"command": command, "request_id": tok}));
@@ -1766,17 +1786,13 @@ impl MpvPlayer {
     }
 
     fn on_loaded(self: &Arc<Self>) {
-        self.inner.lock().unwrap().started = true;
-        let pending = {
-            let mut g = self.inner.lock().unwrap();
-            let p = g.pending_seek_ms;
-            g.pending_seek_ms = 0;
-            p
-        };
+        let mut g = self.inner.lock().unwrap();
+        if g.entry.is_none() { return; }
+        g.started = true;
+        let pending = std::mem::take(&mut g.pending_seek_ms);
         if pending > 0 {
             self.send_cmd(json!(["seek", pending as f64 / 1000.0, "absolute"]));
         }
-        let mut g = self.inner.lock().unwrap();
         g.state = 3;
         g.errors_in_row = 0;
     }
@@ -2074,6 +2090,10 @@ impl MpvPlayer {
                 };
                 {
                     let mut g = self.inner.lock().unwrap();
+                    // Invalidate recovery before changed() can yield to an old callback.
+                    g.load_token += 1;
+                    g.state = 1;
+                    g.entry = None;
                     g.items = list;
                     g.want = true;
                 }
@@ -2099,6 +2119,10 @@ impl MpvPlayer {
                 } else {
                     let at = {
                         let mut g = self.inner.lock().unwrap();
+                        if g.state == 5 {
+                            g.load_token += 1;
+                            g.state = 1;
+                        }
                         let cur = g.index.max(0) as usize;
                         let at = (cur + 1).min(g.items.len());
                         g.items.splice(at..at, ids.clone());
@@ -2184,6 +2208,9 @@ impl MpvPlayer {
                 g.index -= 1;
                 Act::Changed
             } else if i == g.index {
+                g.load_token += 1;
+                g.entry = None;
+                g.state = 1;
                 if g.items.is_empty() {
                     Act::Clear
                 } else {
@@ -2220,11 +2247,11 @@ impl MpvPlayer {
     }
 
     pub fn clear(self: &Arc<Self>) {
-        self.inner.lock().unwrap().load_token += 1;
-        self.send_cmd(json!(["stop"]));
         self.auto_ids.lock().unwrap().clear();
         {
             let mut g = self.inner.lock().unwrap();
+            g.load_token += 1;
+            self.send_cmd(json!(["stop"]));
             g.items.clear();
             g.entry = None;
             g.index = -1;
@@ -2817,6 +2844,32 @@ mod recovery_tests {
                 assert_eq!(player.position_ms(), 2500);
             }
         }
+        // A local endpoint disconnects without a response. Keep the OS
+        // network untouched and drive only the connectivity probe result.
+        player.test_connected.store(false, Ordering::SeqCst);
+        let endpoint = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        *player.test_stream.lock().unwrap() = Some(format!("http://{}/", endpoint.local_addr().unwrap()));
+        std::thread::spawn(move || {
+            if let Ok((mut socket, _)) = endpoint.accept() {
+                let _ = socket.read(&mut [0; 2048]);
+            }
+        });
+        player.load(0, 3200);
+        for _ in 0..200 {
+            if player.inner.lock().unwrap().issue == Some(StreamIssue::Offline) { break; }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(player.inner.lock().unwrap().issue, Some(StreamIssue::Offline));
+        assert_eq!(player.position_ms(), 3200);
+        *player.test_stream.lock().unwrap() = Some(player.app.data_dir.join("silent.wav").to_string_lossy().into_owned());
+        player.test_connected.store(true, Ordering::SeqCst);
+        for _ in 0..120 {
+            if player.position_ms() > 3300 { break; }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!((3300..4500).contains(&player.position_ms()));
+        assert_eq!(player.current_id(), Some(id));
+        assert_eq!(player.inner.lock().unwrap().items[1], "local:next");
         player.stop();
     }
 }
