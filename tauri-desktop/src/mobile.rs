@@ -204,6 +204,10 @@ pub fn warm_visible(ids: &str) -> Option<String> {
 }
 
 pub fn resolve_yt(video_id: &str) -> Option<String> {
+    resolve_playback(video_id).filter(|value| value != "LOGIN_REQUIRED")
+}
+
+pub fn resolve_playback(video_id: &str) -> Option<String> {
     let vm = vm()?;
     let mut guard = attach(&vm)?;
     let env = &mut *guard;
@@ -284,7 +288,12 @@ fn handle_event(text: &str) {
     let Some(p) = player() else {
         return;
     };
-    match v.get("event").and_then(|x| x.as_str()).unwrap_or("") {
+    let load = v.get("load").and_then(serde_json::Value::as_i64).unwrap_or(-1);
+    let event = v.get("event").and_then(|x| x.as_str()).unwrap_or("");
+    if matches!(event, "state" | "player-state" | "status" | "player-error" | "end-file") && !p.accepts_event(load) {
+        return;
+    }
+    match event {
         "status" => p.mobile_status(
             v.get("pos").and_then(|x| x.as_i64()).unwrap_or(0),
             v.get("dur").and_then(|x| x.as_i64()).unwrap_or(0),
@@ -302,17 +311,13 @@ fn handle_event(text: &str) {
             crate::net::probe_once().await;
             p.retry_network();
         }); },
-        "player-error" => {
-            let why = v
-                .get("message")
-                .and_then(|x| x.as_str())
-                .unwrap_or("Ses akışı açılamadı")
-                .to_string();
-            println!("FLUX oynatma hatası: {why}");
-            p.app().log.add("ERR", &format!("çalma: {why}"));
-
-            p.mobile_error(&why);
-        }
+        "player-error" => p.mobile_error(
+            load,
+            v["code"].as_u64().unwrap_or(0),
+            v["expired"].as_bool().unwrap_or(false),
+            v["pos"].as_i64().unwrap_or(-1),
+            v["io"].as_bool().unwrap_or(false),
+        ),
         "player-state" => {
             let st = v.get("state").and_then(|x| x.as_str()).unwrap_or("");
             let dur = v.get("dur").and_then(|x| x.as_i64()).unwrap_or(0);

@@ -51,7 +51,9 @@ class PlaybackService : MediaSessionService() {
         val durMs: Long = 0,
         val audio: String = "",
         val video: Boolean = false,
-        val id: String = ""
+        val id: String = "",
+        val load: Long = 0,
+        val startMs: Long = 0
     )
 
     // OkHttp bağlantı havuzu tüm yüklemelerde paylaşılır (şarkı geçişi hızlı olsun).
@@ -77,10 +79,7 @@ class PlaybackService : MediaSessionService() {
     @Volatile
     private var currentReq: Req? = null
     @Volatile
-    private var lastRetriedKey: String = ""
-    @Volatile
     private var loadStartedAtMs: Long = 0L
-    private val retryExec = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     private fun effDur(): Long {
         val d = player?.duration ?: 0L
@@ -126,7 +125,6 @@ class PlaybackService : MediaSessionService() {
                             // listeden çıkar (geçerli öğe 0'da kalsın).
                             currentReq = nextReq?.takeIf { it.id == mediaItem.mediaId }
                             nextReq = null
-                            lastRetriedKey = ""
                             Log.d(TAG, "FLUX otomatik geçiş: ${mediaItem.mediaMetadata.title} (${mediaItem.mediaId})")
                             val ev = JSONObject()
                             ev.put("event", "advanced")
@@ -162,33 +160,17 @@ class PlaybackService : MediaSessionService() {
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
-                        val c = error.cause
-                        val httpCode = if (c is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) c.responseCode else -1
-                        Log.e(TAG, "FLUX http hata: kod=$httpCode")
-                        val r = currentReq
-                        val cleanVid = r?.id?.removePrefix("yt:") ?: ""
-                        val retryKey = if (r != null) r.id.ifBlank { r.url } else ""
-                        if ((httpCode in setOf(403, 410, 416) || c is java.io.IOException) && r != null && cleanVid.isNotBlank() && !r.id.startsWith("sc:") && !r.video && !r.url.startsWith("/") && lastRetriedKey != retryKey) {
-                            lastRetriedKey = retryKey
-                            val badClient = YtResolver.sourceOf(r.url)
-                            val position = player?.currentPosition ?: 0L
-                            retryExec.execute {
-                                val fresh = runCatching {
-                                    YtResolver.resolveAudioAlternate(cleanVid, badClient, applicationContext)
-                                        ?: if (currentReq === r) YtResolver.audioUrlByVideoId(cleanVid, applicationContext) else null
-                                }.getOrNull()
-                                main.post {
-                                    if (currentReq !== r || player == null) return@post
-                                    if (!fresh.isNullOrBlank()) {
-                                        loadNow(r.copy(url = fresh, play = player?.playWhenReady == true), isRetry = true)
-                                        if (position > 0) player?.seekTo(position)
-                                    } else reportFailure()
-                                }
-                            }
-                            return
-                        }
-                        if (r != null && lastRetriedKey == retryKey) YtResolver.invalidate(cleanVid)
-                        reportFailure()
+                        val r = currentReq ?: return
+                        val causes = generateSequence<Throwable>(error) { it.cause }.take(12).toList()
+                        val code = causes.filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>()
+                            .firstOrNull()?.responseCode ?: 0
+                        val io = causes.any { it is java.io.IOException }
+                        val expired = StreamExpiry.elapsed(r.url, r.audio, System.currentTimeMillis() / 1000)
+                        if (io || expired) YtResolver.reject(r.id, r.url, r.audio, code != 401)
+                        // The Rust queue owns the only retry budget, including after READY.
+                        PlayerBridge.send(JSONObject().put("event", "player-error").put("load", r.load)
+                            .put("code", code).put("expired", expired).put("io", io)
+                            .put("pos", player?.currentPosition ?: -1L).toString())
                     }
 
                     override fun onEvents(player: Player, events: Player.Events) {
@@ -316,12 +298,14 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
     private fun emit(end: String, v: Boolean) {
-        PlayerBridge.send("{\"event\":\"$end\",\"data\":$v}")
+        PlayerBridge.send(JSONObject().put("event", end).put("data", v)
+            .put("load", currentReq?.load ?: return).toString())
     }
 
     private fun emitState(state: Int) {
         val o = JSONObject()
         o.put("event", "player-state")
+        o.put("load", currentReq?.load ?: return)
         o.put("state", stateName(state))
         o.put("dur", effDur())
         o.put("pos", player?.currentPosition ?: 0)
@@ -329,13 +313,14 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun emitEnded() {
-        PlayerBridge.send("{\"event\":\"end-file\",\"reason\":\"eof\"}")
+        PlayerBridge.send(JSONObject().put("event", "end-file").put("load", currentReq?.load ?: return).toString())
     }
 
     private fun emitPos() {
         val p = player ?: return
         val o = JSONObject()
         o.put("event", "status")
+        o.put("load", currentReq?.load ?: return)
         o.put("pos", p.currentPosition)
         o.put("dur", effDur())
         o.put("playing", p.isPlaying)
@@ -367,22 +352,15 @@ class PlaybackService : MediaSessionService() {
     }
 
     /** Ana iş parçacığında çalışır: MediaItem + başlıklı veri kaynağı hazırla. */
-    private fun reportFailure() {
-        PlayerBridge.send(JSONObject().put("event", "player-error")
-            .put("message", "Ses akışı açılamadı").toString())
-    }
-
-    private fun loadNow(r: Req, isRetry: Boolean = false) {
+    private fun loadNow(r: Req) {
         val p = player ?: run {
             pending = r
             return
         }
         if (r.url.isBlank()) {
-            Log.e(TAG, "FLUX hata: akış adresi boş")
-            PlayerBridge.send("{\"event\":\"player-error\",\"message\":\"Akış adresi bulunamadı\"}")
+            PlayerBridge.send(JSONObject().put("event", "player-error").put("load", r.load).toString())
             return
         }
-        if (!isRetry) lastRetriedKey = ""
         nextReq = null
         currentReq = r
         loadStartedAtMs = System.currentTimeMillis()
@@ -391,7 +369,8 @@ class PlaybackService : MediaSessionService() {
         // Video yüzeyi: yalnız video akışlarında bağla; ses parçalarında bırak.
         if (r.video) videoView?.let { runCatching { p.setVideoTextureView(it) } }
         else runCatching { p.clearVideoSurface() }
-        p.setMediaSource(buildSource(r))
+        if (r.startMs > 0) p.setMediaSource(buildSource(r), r.startMs)
+        else p.setMediaSource(buildSource(r))
         p.prepare()
         Log.d(TAG, "FLUX prepare çağrıldı")
         // Kullanıcı çalmak istiyorsa hazırlıktan hemen sonra başlat (Rust "play" yolu
@@ -427,7 +406,7 @@ class PlaybackService : MediaSessionService() {
         // Video kalitesi ile ses ayrı akışlardaysa Media3 ikisini tek zaman
         // çizelgesinde birleştirir (MergingMediaSource).
         val factory = DefaultMediaSourceFactory(ds)
-        if (!isLocal && !r.video && !r.id.startsWith("sc:")) {
+        if (!isLocal) {
             // Retry with a new signed stream instead of backing off on a rejected one.
             factory.setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(0))
         }
@@ -480,7 +459,6 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         currentReq = null
-        retryExec.shutdownNow()
         main.removeCallbacksAndMessages(null)
         session?.release()
         session = null
@@ -518,9 +496,9 @@ class PlaybackService : MediaSessionService() {
         }
 
         /** Rust'tan gelen yükleme isteği. Ana iş parçacığına postalanır. */
-        fun load(ctx: Context, url: String, title: String, artist: String, art: String, play: Boolean = true, durMs: Long = 0, audio: String = "", video: Boolean = false, id: String = "") {
+        fun load(ctx: Context, url: String, title: String, artist: String, art: String, play: Boolean = true, durMs: Long = 0, audio: String = "", video: Boolean = false, id: String = "", load: Long = 0, startMs: Long = 0) {
             Log.d(TAG, "FLUX yükleme istendi: $title (play=$play, video=$video, sesAyri=${audio.isNotEmpty()})")
-            val req = Req(url, title, artist, art, play, durMs, audio, video, id)
+            val req = Req(url, title, artist, art, play, durMs, audio, video, id, load, startMs)
             val svc = instance
             if (svc == null) {
                 pending = req
@@ -538,9 +516,9 @@ class PlaybackService : MediaSessionService() {
         /** Rust'tan gelen sıradaki parça: oynatıcı listesine eklenip önceden belleğe alınır. */
         fun preload(
             url: String, title: String, artist: String, art: String,
-            durMs: Long = 0, audio: String = "", video: Boolean = false, id: String = ""
+            durMs: Long = 0, audio: String = "", video: Boolean = false, id: String = "", load: Long = 0
         ) {
-            val req = Req(url, title, artist, art, true, durMs, audio, video, id)
+            val req = Req(url, title, artist, art, true, durMs, audio, video, id, load)
             onMain { svc -> svc.setNextNow(req) }
         }
 

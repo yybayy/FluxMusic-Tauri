@@ -25,6 +25,7 @@ import java.util.concurrent.TimeUnit
  * 3) NewPipeExtractor v0.27.1 yedeği.
  */
 object YtResolver {
+    class LoginRequired : Exception()
     private const val ANDROID_KEY = "AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w"
     private const val UA =
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36"
@@ -66,6 +67,7 @@ object YtResolver {
     // Çözülen ses adresleri TTL önbelleği (expire - 10 min) ve eş zamanlı çözüm tekilleştirme.
     private data class CachedUrl(val url: String, val expiresAtMs: Long)
     private val urlCache = java.util.concurrent.ConcurrentHashMap<String, CachedUrl>()
+    private val refreshSources = linkedMapOf<String, String>()
     private class Flight(val task: java.util.concurrent.FutureTask<String?>, var users: Int = 0)
     private val inFlight = mutableMapOf<String, Flight>()
     private val workers = java.util.concurrent.Executors.newFixedThreadPool(5)
@@ -101,7 +103,23 @@ object YtResolver {
         return if (expSec != null) (expSec * 1000L - 600_000L).coerceAtMost(now + 5 * 3600_000L) else 0L
     }
 
-    fun invalidate(videoId: String) {
+    @Synchronized fun reject(id: String, url: String, audio: String, refresh: Boolean) {
+        // SoundCloud may have resolved to a cached YouTube fallback.
+        val vid = if (id.startsWith("yt:")) id.removePrefix("yt:")
+            else urlCache.entries.firstOrNull { it.value.url == url }?.key ?: return
+        val cached = urlCache[vid]
+        if (cached != null && cached.url != url && cached.url != audio) return
+        invalidate(vid)
+        synchronized(inFlight) {
+            inFlight.keys.removeAll { it.startsWith("$vid:") }
+        }
+        if (refresh) {
+            refreshSources[vid] = sourceOf(url).orEmpty()
+            if (refreshSources.size > 8) refreshSources.remove(refreshSources.keys.first())
+        }
+    }
+
+    @Synchronized fun invalidate(videoId: String) {
         if (videoId.isBlank()) return
         urlCache.remove(videoId)?.let { uaByUrl.remove(it.url) }
     }
@@ -158,19 +176,18 @@ object YtResolver {
 
     fun audioUrlByVideoId(videoId: String, ctxForPo: android.content.Context? = null): String? {
         val vid = videoId.removePrefix("yt:")
+        val avoid = synchronized(this) { refreshSources.remove(vid) }
+        if (avoid != null) {
+            return bounded(vid, avoid, ctxForPo)
+                ?: if (avoid.isNotEmpty()) bounded(vid, null, ctxForPo) else null
+        }
         val now = System.currentTimeMillis()
         urlCache[vid]?.let { c ->
             if (c.expiresAtMs > now) return c.url
-            urlCache.remove(vid)
+            urlCache.remove(vid, c)
         }
         if (primed.compareAndSet(false, true)) workers.execute { runCatching { fetchVisitorData(vid) } }
         return bounded(vid, null, ctxForPo)
-    }
-
-    fun resolveAudioAlternate(videoId: String, avoidClient: String?, ctxForPo: android.content.Context? = null): String? {
-        val vid = videoId.removePrefix("yt:")
-        invalidate(vid)
-        return bounded(vid, avoidClient?.uppercase(), ctxForPo)
     }
 
     private fun bounded(vid: String, avoid: String?, ctx: android.content.Context?, restored: Boolean = false): String? {
@@ -198,7 +215,15 @@ object YtResolver {
             }.also { it.users++ }
         }
         return try {
-            flight.task.get(6, TimeUnit.SECONDS)?.also { remember(vid, it) }
+            val result = flight.task.get(6, TimeUnit.SECONDS)
+            synchronized(this) {
+                if (synchronized(inFlight) { inFlight[key] === flight }) {
+                    result?.also { remember(vid, it) }
+                } else null
+            }
+        } catch (e: java.util.concurrent.ExecutionException) {
+            if (e.cause is LoginRequired) throw LoginRequired()
+            null
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             null
@@ -208,7 +233,7 @@ object YtResolver {
             synchronized(inFlight) {
                 flight.users--
                 if (flight.users == 0) {
-                    inFlight.remove(key)
+                    if (inFlight[key] === flight) inFlight.remove(key)
                     if (!flight.task.isDone) flight.task.cancel(true)
                 }
             }
@@ -484,8 +509,10 @@ object YtResolver {
             val raw = client.newCall(rb.build()).execute().use { it.body?.string() ?: "" }
             val j = JSONObject(raw)
             val ps = j.optJSONObject("playabilityStatus")
-            val status = ps?.optString("status") ?: "?"
+            if (ps?.optString("status") == "LOGIN_REQUIRED") throw LoginRequired()
             return j.optJSONObject("streamingData")
+        } catch (e: LoginRequired) {
+            throw e
         } catch (e: Throwable) {
             null
         }
@@ -570,13 +597,15 @@ object YtResolver {
             val raw = client.newCall(rb.build()).execute().use { it.body?.string() ?: "" }
             val j = JSONObject(raw)
             val ps = j.optJSONObject("playabilityStatus")
-            val status = ps?.optString("status") ?: "?"
+            if (ps?.optString("status") == "LOGIN_REQUIRED") throw LoginRequired()
             return j.optJSONObject("streamingData")
+        } catch (e: LoginRequired) {
+            throw e
         } catch (e: Throwable) {
             null
         }
     }
-        private fun innertubeAudioUrl(videoId: String, pot: String?, potVd: String?): String? {
+    private fun innertubeAudioUrl(videoId: String, pot: String?, potVd: String?): String? {
         return try {
             // PC'de doğrulanan ayarlar (20.10.38); yeni sürüm adres vermiyor.
             val ver = "20.10.38"
@@ -624,7 +653,7 @@ object YtResolver {
             val raw = client.newCall(req).execute().use { it.body?.string() ?: "" }
             val j = JSONObject(raw)
             val ps = j.optJSONObject("playabilityStatus")
-            val status = ps?.optString("status") ?: "?"
+            if (ps?.optString("status") == "LOGIN_REQUIRED") throw LoginRequired()
             val sd = j.optJSONObject("streamingData") ?: run {
                 android.util.Log.w("FluxResolve", "FLUX Innertube: streamingData yok, anahtarlar=${j.keys().asSequence().toList()}")
                 return null
@@ -651,6 +680,8 @@ object YtResolver {
             if (u != null && !probeOk(u, UA, best!!.third)) return null
             if (u != null) tag(u, UA)
             u
+        } catch (e: LoginRequired) {
+            throw e
         } catch (e: Throwable) {
             null
         }

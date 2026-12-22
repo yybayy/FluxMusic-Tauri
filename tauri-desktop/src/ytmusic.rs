@@ -2222,8 +2222,13 @@ async fn audio_url_inner(video_id: &str, high: bool) -> Result<String, String> {
         let _ = high;
         // Android has one expiry and invalidation authority in YtResolver.
         let id = video_id.to_owned();
-        return tokio::task::spawn_blocking(move || crate::mobile::resolve_yt(&id))
-            .await.ok().flatten().ok_or_else(|| "YouTube akışı çözülemedi".to_owned());
+        let result = tokio::task::spawn_blocking(move || crate::mobile::resolve_playback(&id))
+            .await.ok().flatten();
+        return match result {
+            Some(value) if value == "LOGIN_REQUIRED" => Err(value),
+            Some(url) => Ok(url),
+            None => Err("YouTube akışı çözülemedi".to_owned()),
+        };
     }
     #[allow(unreachable_code)]
     {

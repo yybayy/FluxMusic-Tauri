@@ -579,47 +579,39 @@ impl MpvPlayer {
 
     /// Android: player hazır (Media3 STATE_READY). Süre ve konum güncellenir;
     /// duraklat/çal durumu `want` bayrağında kalır.
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", test))]
     pub fn mobile_ready(&self, pos: i64, dur: i64) {
         self.pos_ms.store(pos.max(0), Ordering::SeqCst);
         if dur > 0 {
             self.dur_ms.store(dur, Ordering::SeqCst);
         }
-        let (want, seek) = {
-            let mut g = self.inner.lock().unwrap();
-            let s = g.pending_seek_ms;
-            g.pending_seek_ms = 0;
-            g.started = true;
-            if g.want {
-                g.state = 3;
-                g.errors_in_row = 0;
-            }
-            (g.want, s)
-        };
-        // Açılışta kaldığı yerden devam: Media3 dosyayı hazırlayınca konuma sar.
-        if want && seek > 1000 {
-            self.send_cmd(json!(["seek", seek as f64 / 1000.0, "absolute"]));
-        }
+        let mut g = self.inner.lock().unwrap();
+        g.pending_seek_ms = 0;
+        g.started = true;
+        g.state = 3;
+        g.errors_in_row = 0;
+        g.issue = None;
     }
 
     /// Android: player hatası (Media3 onPlayerError).
-    #[cfg(target_os = "android")]
-    pub fn mobile_error(self: &Arc<Self>, msg: &str) {
-        if msg == "Ses akışı açılamadı" {
-            self.mobile_failed();
-        } else {
-            let token = self.inner.lock().unwrap().load_token;
-            self.stream_failed(token, None, false);
+    #[cfg(any(target_os = "android", test))]
+    pub fn mobile_error(self: &Arc<Self>, token: i64, code: u64, expired: bool, pos: i64, io: bool) {
+        {
+            let g = self.inner.lock().unwrap();
+            if token != g.load_token { return; }
+            if g.state == 3 && pos >= 0 { self.pos_ms.store(pos, Ordering::SeqCst); }
         }
+        let issue = match StreamIssue::http(code) {
+            Some(StreamIssue::Auth) => Some(StreamIssue::Auth),
+            _ if expired => Some(StreamIssue::Expired),
+            other => other,
+        };
+        self.stream_failed(token, issue, !io && issue.is_none());
     }
 
     #[cfg(target_os = "android")]
-    fn mobile_failed(&self) {
-        let mut g = self.inner.lock().unwrap();
-        g.state = if g.want { 5 } else { 1 };
-        g.started = false;
-        g.want = false;
-        g.load_token += 1;
+    pub fn accepts_event(&self, token: i64) -> bool {
+        self.inner.lock().unwrap().load_token == token
     }
 
     #[cfg(target_os = "android")]
@@ -1087,28 +1079,6 @@ impl MpvPlayer {
         };
         let name = arr.first().and_then(|x| x.as_str()).unwrap_or("");
         match name {
-            "loadfile" => {
-                let url = arr.get(1).and_then(|x| x.as_str()).unwrap_or("");
-                let audio = arr
-                    .get(4)
-                    .and_then(|x| x.as_str())
-                    .unwrap_or("")
-                    .strip_prefix("audio-files-append=")
-                    .unwrap_or("")
-                    .to_string();
-                let video = arr.get(5).and_then(|x| x.as_str()).unwrap_or("") == "flux-video=1";
-                let (title, artist, art, dur_ms) = self
-                    .current_id()
-                    .and_then(|id| self.app.library.get(&id))
-                    .map(|s| (s.title, s.artist, s.thumb, s.duration_sec * 1000))
-                    .unwrap_or_default();
-                let want = self.inner.lock().map(|g| g.want).unwrap_or(true);
-                let id = self.current_id().unwrap_or_default();
-                crate::mobile::command(&json!({
-                    "cmd": "load", "url": url, "title": title, "artist": artist, "art": art,
-                    "play": want, "durMs": dur_ms, "audio": audio, "video": video, "id": id
-                }));
-            }
             "set_property" => {
                 let prop = arr.get(1).and_then(|x| x.as_str()).unwrap_or("");
                 let v = arr.get(2).cloned().unwrap_or(Value::Null);
@@ -1305,7 +1275,7 @@ impl MpvPlayer {
                 Ok(u) => {
                     #[cfg(not(target_os = "android"))]
                     println!("FLUX akış hazır (video={})", u.video);
-                    let want = me.inner.lock().unwrap().want;
+
                     // Önce yeni dosyayı yükle (eski ses kesilir), sonra istenen
                     // duraklat/çal durumunu uygula — eski parça arada duyulmaz.
                     // Video akışı ayrı ses dosyası gerektiriyorsa (YouTube DASH)
@@ -1313,24 +1283,16 @@ impl MpvPlayer {
                     // senkron oynatır.
                     #[cfg(target_os = "android")]
                     {
-                        {
-                            let mut g = me.inner.lock().unwrap();
-                            if g.load_token != tok { return; }
-                            g.video_active = u.video;
-                        }
-                        let audio_arg = u
-                            .audio
-                            .as_ref()
-                            .map(|a| format!("audio-files-append={a}"))
-                            .unwrap_or_default();
-                        me.send_cmd(json!([
-                            "loadfile",
-                            u.url,
-                            "replace",
-                            -1,
-                            audio_arg,
-                            if u.video { "flux-video=1" } else { "" }
-                        ]));
+                        let Some(song) = me.app.library.get(&id) else { return };
+                        let mut g = me.inner.lock().unwrap();
+                        if g.load_token != tok { return; }
+                        g.video_active = u.video;
+                        crate::mobile::command(&json!({
+                            "cmd": "load", "url": u.url, "audio": u.audio.as_deref().unwrap_or(""),
+                            "video": u.video, "id": id, "title": song.title, "artist": song.artist,
+                            "art": song.thumb, "durMs": song.duration_sec * 1000, "play": g.want,
+                            "load": tok, "startMs": g.pending_seek_ms.max(0)
+                        }));
                     }
                     #[cfg(not(target_os = "android"))]
                     {
@@ -1350,6 +1312,11 @@ impl MpvPlayer {
                         let _idx = me.inner.lock().unwrap().index as usize;
                         me.prefetch_ahead(_idx);
                     }
+                    let want = {
+                        let g = me.inner.lock().unwrap();
+                        if g.load_token != tok { return; }
+                        g.want
+                    };
                     me.send_cmd(json!(["set_property", "pause", !want]));
                     // Android: 15 sn içinde ses başlamazsa hata göster; arayüz sonsuz
                     // "yükleniyor" durumunda kalmasın.
@@ -1359,15 +1326,15 @@ impl MpvPlayer {
                         let tok2 = tok;
                         crate::spawn(async move {
                             tokio::time::sleep(std::time::Duration::from_secs(15)).await;
-                            let (st, pos, cur_tok) = {
+                            let (st, cur_tok) = {
                                 let g = me2.inner.lock().unwrap();
-                                (g.state, me2.position_ms(), g.load_token)
+                                (g.state, g.load_token)
                             };
                             // Parça değiştiyse eski denemenin zaman aşımı yeni parçayı bozmasın.
                             if cur_tok != tok2 {
                                 return;
                             }
-                            if st == 2 && pos < 500 {
+                            if st == 2 {
                                 println!("FLUX zaman aşımı: şarkı 15 sn içinde başlamadı");
                                 me2.app().log.add("ERR", "çalma: şarkı 15 saniye içinde başlamadı");
                                 me2.stream_failed(tok2, None, false);
@@ -1484,7 +1451,7 @@ impl MpvPlayer {
         if s.video || crate::thumbs::is_video_thumb(&s.thumb) || url.is_empty() {
             return;
         }
-        {
+        let load = {
             let g = self.inner.lock().unwrap();
             if g.repeat == 1 {
                 return;
@@ -1493,10 +1460,10 @@ impl MpvPlayer {
             if g.items.get(ni).map(|x| x.as_str()) != Some(s.id.as_str()) {
                 return;
             }
-        }
-        println!("FLUX ön yükleme: {}", s.title);
+            g.load_token + 1
+        };
         crate::mobile::command(&json!({
-            "cmd": "preload",
+            "cmd": "preload", "load": load,
             "id": s.id,
             "url": url,
             "title": s.title,
@@ -1612,6 +1579,7 @@ impl MpvPlayer {
                 if is_video {
                     let h = self.app.prefs.video_height();
                     if let Some(j) = crate::mobile::resolve_yt_media(&s.video_id(), true, h) {
+                        if j == "LOGIN_REQUIRED" { return Err(j); }
                         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&j) {
                             let url = v
                                 .get("url")
@@ -1793,14 +1761,12 @@ impl MpvPlayer {
             });
             return;
         }
-        if g.issue.is_some() {
+        if cfg!(target_os = "android") || g.issue.is_some() {
             g.want = false;
             g.state = 5;
             return;
         }
         drop(g);
-        #[cfg(target_os = "android")]
-        self.mobile_failed();
         #[cfg(not(target_os = "android"))]
         {
         let (errs, next, skip_offline) = {
@@ -2475,6 +2441,43 @@ mod recovery_tests {
         assert_eq!(StreamIssue::mpv("HTTP error 401"), Some(StreamIssue::Auth));
         assert_eq!(StreamIssue::mpv("failed /403?expire=410"), None);
         assert_eq!(StreamIssue::mpv("HTTP error 503"), None);
+    }
+
+    #[test]
+    fn media3_stale_events_and_ready_do_not_reset_retry_budget() {
+        let data = std::env::temp_dir().join(format!("flux-e02-{}-{}", std::process::id(), crate::util::now_ms()));
+        std::fs::create_dir(&data).unwrap();
+        let player = Arc::new(MpvPlayer::new(Arc::new(App::new(data)), String::new()));
+        let id = "yt:fixture".to_string();
+        player.app.library.upsert(Song::new(id.clone(), "test".into(), String::new(), 10, String::new()));
+        let queue = vec![id, "local:next".into()];
+        {
+            let mut g = player.inner.lock().unwrap();
+            g.items = queue.clone();
+            g.index = 0;
+            g.load_token = 20;
+            g.want = true;
+            g.retried = true;
+        }
+        player.mobile_ready(1000, 10000);
+        player.mobile_error(19, 403, false, 50, true);
+        assert_eq!(player.position_ms(), 1000);
+        player.mobile_error(20, 403, true, 1750, true);
+        assert_eq!(player.position_ms(), 1750);
+        assert_eq!(player.build_snapshot()["streamError"], StreamIssue::Expired.message());
+        {
+            let mut g = player.inner.lock().unwrap();
+            assert_eq!(g.items, queue);
+            assert_eq!(g.index, 0);
+            assert_eq!(g.state, 5);
+            assert!(!g.want);
+            g.want = true;
+            g.retried = false;
+            g.load_token = 22;
+        }
+        player.mobile_error(22, 401, true, 0, true);
+        assert_eq!(player.build_snapshot()["streamError"], StreamIssue::Auth.message());
+        assert_eq!(player.position_ms(), 1750);
     }
 
     #[cfg(windows)]

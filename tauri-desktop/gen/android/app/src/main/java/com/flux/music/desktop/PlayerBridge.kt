@@ -100,7 +100,9 @@ object PlayerBridge {
                     o.optLong("durMs", 0),
                     o.optString("audio", ""),
                     o.optBoolean("video", false),
-                    o.optString("id", "")
+                    o.optString("id", ""),
+                    o.optLong("load"),
+                    o.optLong("startMs")
                 )
             }
             "preload" -> {
@@ -112,7 +114,8 @@ object PlayerBridge {
                     o.optLong("durMs", 0),
                     o.optString("audio", ""),
                     o.optBoolean("video", false),
-                    o.optString("id", "")
+                    o.optString("id", ""),
+                    o.optLong("load")
                 )
             }
             "clearnext" -> PlaybackService.clearNext()
@@ -160,6 +163,8 @@ object PlayerBridge {
             // Token videoId'ye de bağlı: hedef video için taze token basılması gerekir.
             val u = YtResolver.audioUrlByVideoId(videoId, poCtx())
             u
+        } catch (_: YtResolver.LoginRequired) {
+            "LOGIN_REQUIRED"
         } catch (e: Throwable) {
             null
         }
@@ -184,6 +189,8 @@ object PlayerBridge {
                 o.optInt("height", 720),
                 poCtx()
             )
+        } catch (_: YtResolver.LoginRequired) {
+            "LOGIN_REQUIRED"
         } catch (e: Throwable) {
             null
         }
