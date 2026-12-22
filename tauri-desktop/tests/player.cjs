@@ -61,3 +61,44 @@ test("desktop motion preference overrides page timing without losing custom spee
   media.matches = false;
   assert.equal(duration("over"), 130);
 });
+
+test("Windows fullscreen exits before closing the player and preserves an exit on failure", () => {
+  const calls = [];
+  let escape, click, hidden = false, accepted = true;
+  const button = {
+    addEventListener(_, fn) { click = fn; },
+    setAttribute(name, value) { this[name] = value; },
+  };
+  const source = app.slice(app.indexOf("  let playerFullscreen"), app.indexOf("  let setPage"));
+  const close = vm.runInNewContext(source + "closePlayer", {
+    DESKTOP: true, playerOpen: true,
+    window: {
+      FM_WINDOWS: true,
+      FM: { playerFullscreen(on) { calls.push(on); return accepted; } },
+      addEventListener(_, fn, capture) { assert.equal(capture, true); escape = fn; },
+    },
+    document: { createElement: () => button },
+    $: () => ({ before(el) { assert.equal(el, button); } }),
+    hideOver() { hidden = true; }, ico: name => name,
+    scheduleVideoRect() {}, renderMini() {}, toast() {},
+  });
+  click();
+  assert.match(button["aria-label"], /Esc/);
+  let stopped = false;
+  escape({ key: "Escape", preventDefault() {}, stopImmediatePropagation() { stopped = true; } });
+  assert.ok(stopped);
+  assert.equal(hidden, false);
+  click();
+  accepted = false;
+  close();
+  assert.equal(hidden, false);
+  accepted = true;
+  close();
+  assert.equal(hidden, true);
+  assert.deepEqual(calls, [true, false, true, false, false]);
+});
+
+test("other platforms do not install Windows player controls", () => {
+  const source = app.slice(app.indexOf("  let playerFullscreen"), app.indexOf("  let setPage"));
+  for (const DESKTOP of [false, true]) vm.runInNewContext(source, { DESKTOP, window: {} });
+});

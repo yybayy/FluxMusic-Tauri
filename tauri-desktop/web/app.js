@@ -458,6 +458,8 @@
   // FluxMusic için çizilen gezinme simgeleri. Harici paket veya font kullanılmaz.
   const outline = (d) => '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="' + d + '"/>';
   const ICO = {
+    fullscreen: '<path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
+    restore: '<path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>',
     home: outline("M3 10l9-7 9 7v11h-6v-7H9v7H3z"),
     feed: outline("M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"),
     search: outline("M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M16 8l-2.5 5.5L8 16l2.5-5.5z"),
@@ -767,8 +769,45 @@
     $("#now-page").scrollTop = 0;
     scheduleVideoRect();
   }
+  let playerFullscreen = false;
+  let fullscreenButton;
+  function renderFullscreenButton() {
+    const label = playerFullscreen ? "Tam ekrandan çık (Esc)" : "Tam ekran";
+    fullscreenButton.title = label;
+    fullscreenButton.setAttribute("aria-label", label);
+    fullscreenButton.innerHTML = ico(playerFullscreen ? "restore" : "fullscreen");
+  }
+  function setPlayerFullscreen(enabled) {
+    if (enabled === playerFullscreen) return true;
+    try {
+      if (window.FM.playerFullscreen(enabled)) {
+        playerFullscreen = enabled;
+        renderFullscreenButton();
+        scheduleVideoRect();
+        return true;
+      }
+    } catch (_) {}
+    toast("Tam ekran değiştirilemedi", true);
+    return false;
+  }
+  if (DESKTOP && window.FM_WINDOWS) {
+    fullscreenButton = document.createElement("button");
+    fullscreenButton.type = "button";
+    fullscreenButton.className = "btn btn-ghost";
+    fullscreenButton.id = "player-fullscreen";
+    renderFullscreenButton();
+    $("#player-more").before(fullscreenButton);
+    fullscreenButton.addEventListener("click", () => setPlayerFullscreen(!playerFullscreen));
+    window.addEventListener("keydown", e => {
+      if (e.key !== "Escape" || !playerFullscreen) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setPlayerFullscreen(false);
+    }, true);
+  }
   function closePlayer(instant) {
     if (!playerOpen) return;
+    if (playerFullscreen && !setPlayerFullscreen(false)) return;
     playerOpen = false;
     hideOver($("#player"), instant === true);
     renderMini();
