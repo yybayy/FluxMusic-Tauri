@@ -128,6 +128,7 @@ class PlaybackService : MediaSessionService() {
                             Log.d(TAG, "FLUX otomatik geçiş: ${mediaItem.mediaMetadata.title} (${mediaItem.mediaId})")
                             val ev = JSONObject()
                             ev.put("event", "advanced")
+                            ev.put("load", currentReq?.load ?: return)
                             ev.put("id", mediaItem.mediaId ?: "")
                             PlayerBridge.send(ev.toString())
                             main.post {
@@ -429,7 +430,7 @@ class PlaybackService : MediaSessionService() {
     /** Sıradaki parçayı oynatıcının listesine ekler (ön yükleme için). */
     private fun setNextNow(r: Req) {
         val p = player ?: return
-        if (r.url.isBlank()) return
+        if (r.url.isBlank() || currentReq?.load != r.load - 1) return
         val cur = p.currentMediaItemIndex
         // Aynı parça zaten sıradaysa yeniden ekleme (prefetch iki kez çağırabilir).
         if (p.mediaItemCount > cur + 1) {
@@ -438,7 +439,7 @@ class PlaybackService : MediaSessionService() {
         }
         runCatching {
             if (p.mediaItemCount > cur + 1) {
-                p.removeMediaItems(cur + 1, p.mediaItemCount - (cur + 1))
+                p.removeMediaItems(cur + 1, p.mediaItemCount)
             }
             nextReq = r
             p.addMediaSource(cur + 1, buildSource(r))
@@ -451,11 +452,12 @@ class PlaybackService : MediaSessionService() {
 
     /** Sıradaki parça listesini temizle (tekrar tek parça / kuyruk sonu). */
     private fun clearNextNow() {
+        nextReq = null
         val p = player ?: return
         runCatching {
             val cur = p.currentMediaItemIndex
             if (p.mediaItemCount > cur + 1) {
-                p.removeMediaItems(cur + 1, p.mediaItemCount - (cur + 1))
+                p.removeMediaItems(cur + 1, p.mediaItemCount)
             }
         }
     }

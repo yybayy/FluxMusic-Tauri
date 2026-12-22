@@ -305,7 +305,7 @@ fn handle_event(text: &str) {
         }
         "end-file" => p.mobile_ended(),
         "advanced" => p.mobile_advanced(
-            v.get("id").and_then(|x| x.as_str()).unwrap_or(""),
+            v.get("id").and_then(|x| x.as_str()).unwrap_or(""), load,
         ),
         "network-ready" => p.network_ready(),
         "player-error" => p.mobile_error(

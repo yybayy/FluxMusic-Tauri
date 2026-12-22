@@ -122,7 +122,13 @@ impl StreamIssue {
     }
 }
 
+struct Preparation {
+    id: String,
+    task: tokio::task::AbortHandle,
+}
+
 struct Inner {
+    preparation: Option<Preparation>,
     items: Vec<String>,
     index: i64,
     want: bool,
@@ -149,6 +155,29 @@ struct Inner {
     ab_b: i64,
     fade_out_at: i64,
     fade_token: i64,
+}
+
+impl Inner {
+    fn upcoming(&self) -> Option<usize> {
+        if self.index < 0 || self.repeat == 1 || self.items.is_empty() { return None; }
+        let i = self.index as usize + 1;
+        if i < self.items.len() { Some(i) }
+        else if self.repeat == 2 && self.items.len() > 1 { Some(0) }
+        else { None }
+    }
+
+    fn cancel_preparation(&mut self) {
+        if let Some(old) = self.preparation.take() {
+            old.task.abort();
+            #[cfg(target_os = "android")]
+            crate::mobile::command(&json!({"cmd": "clearnext"}));
+        }
+    }
+
+    fn advance_load(&mut self) {
+        self.cancel_preparation();
+        self.load_token += 1;
+    }
 }
 
 pub struct MpvPlayer {
@@ -234,6 +263,7 @@ impl MpvPlayer {
             tx: Mutex::new(None),
             proc: Mutex::new(None),
             inner: Mutex::new(Inner {
+                preparation: None,
                 items: Vec::new(),
                 index: -1,
                 want: false,
@@ -593,7 +623,7 @@ impl MpvPlayer {
     /// Android: player hazır (Media3 STATE_READY). Süre ve konum güncellenir;
     /// duraklat/çal durumu `want` bayrağında kalır.
     #[cfg(any(target_os = "android", test))]
-    pub fn mobile_ready(&self, pos: i64, dur: i64) {
+    pub fn mobile_ready(self: &Arc<Self>, pos: i64, dur: i64) {
         self.pos_ms.store(pos.max(0), Ordering::SeqCst);
         if dur > 0 {
             self.dur_ms.store(dur, Ordering::SeqCst);
@@ -604,6 +634,8 @@ impl MpvPlayer {
         g.state = 3;
         g.errors_in_row = 0;
         g.issue = None;
+        drop(g);
+        self.sync_preload_now();
     }
 
     /// Android: player hatası (Media3 onPlayerError).
@@ -658,7 +690,7 @@ impl MpvPlayer {
 
     fn resume_load(&self, g: &mut Inner) -> i64 {
         if g.history_reported_token == g.load_token { g.history_reported_token += 1; }
-        g.load_token += 1;
+        g.advance_load();
         g.state = 2;
         g.entry = None;
         g.started = false;
@@ -699,36 +731,22 @@ impl MpvPlayer {
 
     /// Android: ExoPlayer önceden hazırlanan sıradaki parçaya kendisi geçti
     /// (arada boşluk yok). Sıra dizinini ilerlet; yeni çözümleme/load yok.
-    #[cfg(target_os = "android")]
-    pub fn mobile_advanced(self: &Arc<Self>, adv_id: &str) {
-        let (cur_id, next_idx, len) = {
-            let g = self.inner.lock().unwrap();
-            let cid = if g.index >= 0 {
-                g.items.get(g.index as usize).cloned()
-            } else {
-                None
-            };
-            // Ön yüklü öğenin kimliği kuyrukla eşleşiyorsa onun dizinini kullan
-            // (kuyruk bu arada değiştiyse yanlış parçaya geçilmez).
-            let found = if !adv_id.is_empty() {
-                g.items.iter().position(|x| x == adv_id).map(|p| p as i64)
-            } else {
-                None
-            };
-            (cid, found.unwrap_or(g.index + 1), g.items.len() as i64)
-        };
-        if next_idx < 0 || next_idx >= len {
-            return;
-        }
-        if let Some(id) = cur_id {
-            if let Some(s) = self.app.library.get(&id) {
-                self.app.taste.record_finish(&id, &s.artist);
-            }
-        }
-        self.app.history.flush_open();
-        let (id, want) = {
+    #[cfg(any(target_os = "android", test))]
+    pub fn mobile_advanced(self: &Arc<Self>, adv_id: &str, load: i64) {
+        let (cur_id, id, want) = {
             let mut g = self.inner.lock().unwrap();
-            g.index = next_idx;
+            if load != g.load_token + 1 || self.stopped.load(Ordering::SeqCst) { return; }
+            let Some(next_idx) = g.upcoming().filter(|&i| g.items[i] == adv_id) else {
+                // AUTO raced clearNext. Stop the removed item and follow the live queue.
+                #[cfg(target_os = "android")]
+                crate::mobile::command(&json!({"cmd": "stop"}));
+                drop(g);
+                self.on_ended();
+                return;
+            };
+            let cur_id = g.items.get(g.index as usize).cloned();
+            g.index = next_idx as i64;
+            g.preparation.take();
             g.retried = false;
             g.issue = None;
             #[cfg(target_os = "android")]
@@ -736,14 +754,19 @@ impl MpvPlayer {
             g.next_adds = 0;
             g.state = 3;
             g.started = true;
-            g.load_token += 1;
+            g.advance_load();
             g.pending_seek_ms = 0;
             g.ab_a = -1;
             g.ab_b = -1;
             g.fade_out_at = -1;
             g.fade_token += 1;
-            (g.items[next_idx as usize].clone(), g.want)
+            (cur_id, g.items[next_idx].clone(), g.want)
         };
+        self.sync_preload_now();
+        if let Some(s) = cur_id.and_then(|id| self.app.library.get(&id)) {
+            self.app.taste.record_finish(&s.id, &s.artist);
+        }
+        self.app.history.flush_open();
         self.pos_ms.store(0, Ordering::SeqCst);
         let dur = self
             .app
@@ -898,7 +921,7 @@ impl MpvPlayer {
             }
             if !self.stopped.load(Ordering::SeqCst) {
                 let mut g = self.inner.lock().unwrap();
-                g.load_token += 1;
+                g.advance_load();
                 g.started = false;
                 g.want = false;
                 g.issue = Some(StreamIssue::Engine);
@@ -1042,7 +1065,6 @@ impl MpvPlayer {
             let mut t = tokio::time::interval(std::time::Duration::from_secs(1));
             t.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             t.tick().await; // ilk anlık tıkı atla (Kotlin: 1 sn gecikme)
-            let mut warmed = String::new();
             loop {
                 t.tick().await;
                 let playing = me.is_playing();
@@ -1057,30 +1079,9 @@ impl MpvPlayer {
                     me.tick_crossfade();
                 }
                 me.suggestions.near_end(playing, dur, pos);
-                // Sıradaki parça: çalma başlar başlamaz ve biteceğine yakın
-                // önceden çözülür. Anahtar (mevcut + sonraki) değişince yeniden
-                // çalışır; kuyruğa sonradan eklenen parça da önceden hazırlanır.
-                let cid = current.unwrap_or_default();
-                let (next_id, repeat) = {
-                    let g = me.inner.lock().unwrap();
-                    let ni = (g.index.max(0) as usize) + 1;
-                    (g.items.get(ni).cloned().unwrap_or_default(), g.repeat)
-                };
-                let key = format!("{cid}|{next_id}|{repeat}");
-                if playing
-                    && dur > 0
-                    && (pos < 3_000 || dur - pos <= 15_000)
-                    && key != warmed
-                {
-                    warmed = key;
-                    if repeat == 1 || next_id.is_empty() {
-                        // Tek parça tekrarı / kuyruk sonu: ön yüklenen sonraki
-                        // parça yanlış geçişe yol açmasın diye listeden çıkar.
-                        #[cfg(target_os = "android")]
-                        me.clear_preload();
-                    } else {
-                        me.prefetch_next();
-                    }
+                // Also catch connectivity returning after an offline queue edit.
+                if playing && dur > 0 && (pos < 3_000 || dur - pos <= 15_000) {
+                    me.sync_preload_now();
                 }
             }
         });
@@ -1157,7 +1158,7 @@ impl MpvPlayer {
         if self.stopped.swap(true, Ordering::SeqCst) {
             return; // zaten durduruldu (birden çok kapanış olayı)
         }
-        g.load_token += 1;
+        g.advance_load();
         g.want = false;
         drop(g);
         #[cfg(target_os = "android")]
@@ -1356,6 +1357,12 @@ impl MpvPlayer {
             if i >= g.items.len() {
                 return;
             }
+            // Let playback join the provider's in-flight resolution on a manual skip.
+            if g.preparation.as_ref().is_some_and(|job| job.id == g.items[i]) {
+                g.preparation.take();
+                #[cfg(target_os = "android")]
+                crate::mobile::command(&json!({"cmd": "clearnext"}));
+            }
             g.index = i as i64;
             #[cfg(target_os = "android")]
             { g.video_active = false; }
@@ -1365,7 +1372,7 @@ impl MpvPlayer {
             g.retried = false;
             g.issue = None;
             g.entry = None;
-            g.load_token += 1;
+            g.advance_load();
             g.pending_seek_ms = start_ms;
             // Publish identity, position and silence together, even during engine restart.
             self.pos_ms.store(start_ms, Ordering::SeqCst);
@@ -1451,11 +1458,6 @@ impl MpvPlayer {
                         me.send_ipc(json!({"command": command, "request_id": tok}));
                     }
                     me.apply_video_window();
-                    // Sonraki parçayı önceden hazırla (geçiş gecikmesini azaltır).
-                    if me.inner.lock().unwrap().items.len() > 1 {
-                        let _idx = me.inner.lock().unwrap().index as usize;
-                        me.prefetch_ahead(_idx);
-                    }
                     {
                         let g = me.inner.lock().unwrap();
                         if g.load_token != tok || me.stopped.load(Ordering::SeqCst) { return; }
@@ -1497,16 +1499,6 @@ impl MpvPlayer {
                 }
             }
         });
-    }
-
-    /// SADECE bir sonraki parçanın akış adresini çöz ve önbelleğe al. Şarkının
-    /// bitmesine yakın çağrılır: geçiş anında hazır olur, akış adresi erken dolmaz.
-    pub fn prefetch_next(self: &Arc<Self>) {
-        let i = {
-            let g = self.inner.lock().unwrap();
-            g.index.max(0) as usize
-        };
-        self.prefetch_ahead(i);
     }
 
     /// Verilen şarkının akış adresini hemen çöz (dokunma başlarken ısıtma).
@@ -1582,112 +1574,6 @@ impl MpvPlayer {
                     }
                 }
             });
-        }
-    }
-
-    /// Android: sıradaki parçanın adresini oynatıcıya ön yükleme için gönder.
-    /// Yalnızca gerçekten sıradaki parça ve tek-parça tekrarı kapalıysa gider.
-    #[cfg(target_os = "android")]
-    fn send_preload(self: &Arc<Self>, s: &Song, url: &str, audio: Option<&str>) {
-        // Video akışları ayrı kalite/çözümleme yolu kullanır; onlarda eski akış
-        // korunur (yalnız ses parçaları ön yüklenir).
-        if s.video || crate::thumbs::is_video_thumb(&s.thumb) || url.is_empty() {
-            return;
-        }
-        let load = {
-            let g = self.inner.lock().unwrap();
-            if g.repeat == 1 {
-                return;
-            }
-            let ni = (g.index.max(0) as usize) + 1;
-            if g.items.get(ni).map(|x| x.as_str()) != Some(s.id.as_str()) {
-                return;
-            }
-            g.load_token + 1
-        };
-        crate::mobile::command(&json!({
-            "cmd": "preload", "load": load,
-            "id": s.id,
-            "url": url,
-            "title": s.title,
-            "artist": s.artist,
-            "art": s.thumb,
-            "durMs": s.duration_sec * 1000,
-            "audio": audio.unwrap_or(""),
-            "video": false
-        }));
-    }
-
-    #[cfg(target_os = "android")]
-    fn clear_preload(&self) {
-        crate::mobile::command(&json!({"cmd": "clearnext"}));
-    }
-
-    fn prefetch_ahead(self: &Arc<Self>, i: usize) {
-        if !crate::net::online() {
-            return;
-        }
-        let upcoming: Vec<Song> = {
-            let g = self.inner.lock().unwrap();
-            g.items
-                .iter()
-                .skip(i + 1)
-                .take(3)
-                .filter_map(|id| self.app.library.get(id))
-                .filter(|s| !s.offline())
-                .collect()
-        };
-        let high = self.app.prefs.high();
-        let vheight = self.app.prefs.video_height();
-        for (n, s) in upcoming.into_iter().enumerate() {
-            let immediate = n == 0;
-            if s.is_yt() {
-                let vid = s.video_id();
-                #[cfg(target_os = "android")]
-                let is_video = s.video && self.app.prefs.get("playMusicVideos") == "true";
-                #[cfg(not(target_os = "android"))]
-                let is_video = s.video || crate::thumbs::is_video_thumb(&s.thumb);
-                let me = self.clone();
-                crate::spawn(async move {
-                    if let Ok((url, audio)) = resolve_yt(&vid, is_video, high, vheight).await {
-                        #[cfg(target_os = "android")]
-                        if immediate {
-                            me.send_preload(&s, &url, audio.as_deref());
-                        }
-                        #[cfg(not(target_os = "android"))]
-                        let _ = (immediate, me, s, url, audio);
-                    }
-                });
-            } else if s.is_sc() {
-                let app = self.app.clone();
-                let sc_id = s.sc_id();
-                let me = self.clone();
-                crate::spawn(async move {
-                    // Tam akışı önceden çöz (önbelleğe). Başarısızsa YouTube yedeği ısıtılır.
-                    match crate::sc::stream(&app, &sc_id).await {
-                        Ok(st) => {
-                            #[cfg(target_os = "android")]
-                            if immediate {
-                                me.send_preload(&s, &st.url, None);
-                            }
-                            #[cfg(not(target_os = "android"))]
-                            let _ = (immediate, me, &st);
-                        }
-                        Err(_) => {
-                            if let Ok(vid) = crate::sc::video_for(&app, Some(&s)).await {
-                                if let Ok(url) = crate::ytmusic::audio_url(&vid, high).await {
-                                    #[cfg(target_os = "android")]
-                                    if immediate {
-                                        me.send_preload(&s, &url, None);
-                                    }
-                                    #[cfg(not(target_os = "android"))]
-                                    let _ = (immediate, me, &url);
-                                }
-                            }
-                        }
-                    }
-                });
-            }
         }
     }
 
@@ -1795,6 +1681,8 @@ impl MpvPlayer {
         }
         g.state = 3;
         g.errors_in_row = 0;
+        drop(g);
+        self.sync_preload_now();
     }
 
     /// mpv yalnızca ses akışını çeker; başlayan parçayı YT Music'e açıkça bildir.
@@ -1875,7 +1763,7 @@ impl MpvPlayer {
         }
         g.entry = None;
         g.started = false;
-        g.load_token += 1;
+        g.advance_load();
         let next_token = g.load_token;
         if !g.want {
             g.state = 1;
@@ -2065,8 +1953,8 @@ impl MpvPlayer {
             g.repeat
         };
         let _ = r;
-        self.save();
         self.sync_preload_now();
+        self.save();
         self.kick_suggestions();
     }
 
@@ -2091,7 +1979,7 @@ impl MpvPlayer {
                 {
                     let mut g = self.inner.lock().unwrap();
                     // Invalidate recovery before changed() can yield to an old callback.
-                    g.load_token += 1;
+                    g.advance_load();
                     g.state = 1;
                     g.entry = None;
                     g.items = list;
@@ -2120,7 +2008,7 @@ impl MpvPlayer {
                     let at = {
                         let mut g = self.inner.lock().unwrap();
                         if g.state == 5 {
-                            g.load_token += 1;
+                            g.advance_load();
                             g.state = 1;
                         }
                         let cur = g.index.max(0) as usize;
@@ -2208,7 +2096,7 @@ impl MpvPlayer {
                 g.index -= 1;
                 Act::Changed
             } else if i == g.index {
-                g.load_token += 1;
+                g.advance_load();
                 g.entry = None;
                 g.state = 1;
                 if g.items.is_empty() {
@@ -2250,7 +2138,7 @@ impl MpvPlayer {
         self.auto_ids.lock().unwrap().clear();
         {
             let mut g = self.inner.lock().unwrap();
-            g.load_token += 1;
+            g.advance_load();
             self.send_cmd(json!(["stop"]));
             g.items.clear();
             g.entry = None;
@@ -2364,32 +2252,51 @@ impl MpvPlayer {
         self.qrev.fetch_add(1, Ordering::SeqCst);
         let ids = self.inner.lock().unwrap().items.clone();
         *self.queue_ids.lock().unwrap() = ids;
-        self.save();
         self.sync_preload_now();
+        self.save();
         self.kick_suggestions();
     }
 
-    /// Kuyruk değiştiğinde (sıradaki silindi/eklendi) ExoPlayer listesindeki
-    /// ön yüklü öğeyi hemen yeni sıradakiyle eşitle (1 sn'lik döngüyü bekleme).
-    #[cfg(target_os = "android")]
+    // One job per active load. Keep completed jobs as a deduplication marker
+    // until the successor changes, including across ticks and tail edits.
     fn sync_preload_now(self: &Arc<Self>) {
-        let (repeat, next_id) = {
-            let g = self.inner.lock().unwrap();
-            if g.index < 0 || g.state < 2 {
-                return;
-            }
-            let ni = (g.index.max(0) as usize) + 1;
-            (g.repeat, g.items.get(ni).cloned().unwrap_or_default())
-        };
-        if repeat == 1 || next_id.is_empty() {
-            self.clear_preload();
-        } else {
-            self.prefetch_next();
+        let mut g = self.inner.lock().unwrap();
+        let next = g.upcoming().filter(|_| g.started && g.state == 3
+            && !self.stopped.load(Ordering::SeqCst));
+        if g.preparation.as_ref().map(|job| &job.id) == next.map(|i| &g.items[i]) {
+            return;
         }
-    }
+        g.cancel_preparation();
+        let Some(i) = next else { return };
+        if !crate::net::online() { return; }
+        let id = g.items[i].clone();
+        let Some(song) = self.app.library.get(&id) else { return };
+        if !song.is_remote() || song.offline() { return; }
+        #[cfg(target_os = "android")]
+        if song.video && self.app.prefs.get("playMusicVideos") == "true" { return; }
 
-    #[cfg(not(target_os = "android"))]
-    fn sync_preload_now(self: &Arc<Self>) {}
+        let me = self.clone();
+        let task = crate::RT.get().unwrap().spawn(async move {
+            #[cfg(not(target_os = "android"))]
+            let _ = me.resolve(&song.id).await;
+            #[cfg(target_os = "android")]
+            if let Ok(stream) = me.resolve(&song.id, false).await {
+                // Serialize validation and JNI dispatch with queue updates. A
+                // blocking resolver may finish after A → B → A or a new load.
+                let g = me.inner.lock().unwrap();
+                if !g.preparation.as_ref().is_some_and(|job| job.task.id() == tokio::task::id())
+                    || !g.upcoming().is_some_and(|i| g.items[i] == song.id)
+                    || stream.video || stream.url.is_empty() { return; }
+                crate::mobile::command(&json!({
+                    "cmd": "preload", "load": g.load_token + 1, "id": song.id,
+                    "url": stream.url, "title": song.title, "artist": song.artist,
+                    "art": song.thumb, "durMs": song.duration_sec * 1000,
+                    "audio": "", "video": false
+                }));
+            }
+        });
+        g.preparation = Some(Preparation { id, task: task.abort_handle() });
+    }
 
     fn kick_suggestions(self: &Arc<Self>) {
         let me = self.clone();
@@ -2611,6 +2518,60 @@ mod recovery_tests {
     }
 
     #[test]
+    fn next_preparation_cancels_pending_work_and_respects_repeat() {
+        let data = std::env::temp_dir().join(format!("flux-prep-{}-{}", std::process::id(), crate::util::now_ms()));
+        std::fs::create_dir(&data).unwrap();
+        let p = Arc::new(MpvPlayer::new(Arc::new(App::new(data)), String::new()));
+        let rt = crate::RT.get_or_init(|| tokio::runtime::Runtime::new().unwrap());
+        let pending = rt.spawn(std::future::pending::<()>());
+        {
+            let mut g = p.inner.lock().unwrap();
+            g.items = vec!["local:a".into(), "yt:b".into(), "local:c".into()];
+            g.index = 0;
+            g.started = true;
+            g.state = 3;
+            g.preparation = Some(Preparation { id: "yt:b".into(), task: pending.abort_handle() });
+        }
+        p.enqueue(vec!["local:d".into()], "end", 0);
+        assert_eq!(p.inner.lock().unwrap().preparation.as_ref().unwrap().task.id(), pending.id());
+        p.move_item(2, 1);
+        assert!(rt.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(2), pending).await.unwrap()
+        }).unwrap_err().is_cancelled());
+        let mut g = p.inner.lock().unwrap();
+        assert!(g.preparation.is_none());
+        assert_eq!(g.upcoming(), Some(1));
+        g.repeat = 1;
+        assert_eq!(g.upcoming(), None);
+        g.index = 3;
+        g.repeat = 0;
+        assert_eq!(g.upcoming(), None);
+        g.repeat = 2;
+        assert_eq!(g.upcoming(), Some(0));
+    }
+
+    #[test]
+    fn media3_advance_checks_load_and_duplicate_position() {
+        let data = std::env::temp_dir().join(format!("flux-auto-{}-{}", std::process::id(), crate::util::now_ms()));
+        std::fs::create_dir(&data).unwrap();
+        let p = Arc::new(MpvPlayer::new(Arc::new(App::new(data)), String::new()));
+        crate::RT.get_or_init(|| tokio::runtime::Runtime::new().unwrap());
+        {
+            let mut g = p.inner.lock().unwrap();
+            g.items = vec!["local:a".into(), "local:b".into(), "local:a".into()];
+            g.index = 1;
+            g.load_token = 7;
+        }
+        p.mobile_advanced("local:a", 7);
+        assert_eq!(p.inner.lock().unwrap().index, 1);
+        p.mobile_advanced("local:a", 8);
+        assert_eq!(p.inner.lock().unwrap().index, 2);
+        p.mobile_advanced("local:b", 9);
+        assert!(p.ended());
+        assert_eq!(p.inner.lock().unwrap().index, 2);
+    }
+
+    #[test]
     fn media3_stale_events_and_ready_do_not_reset_retry_budget() {
         let data = std::env::temp_dir().join(format!("flux-e02-{}-{}", std::process::id(), crate::util::now_ms()));
         std::fs::create_dir(&data).unwrap();
@@ -2765,9 +2726,30 @@ mod recovery_tests {
             let ms = start.elapsed().as_millis();
             assert_eq!(p.current_id().as_ref(), Some(&ids[3]));
             let (requests, streams) = *counts.lock().unwrap();
+            assert_eq!((requests, streams), (2, 1));
             println!("E04 next→file-loaded {ms} ms, resolver={requests}, wav={streams}, body={} B",
                 requests * 4096 + streams * 160044);
         }
+        // Hold a real HTTP response open and verify removing the successor
+        // closes the connection before the provider has returned a URL.
+        rt.block_on(async {
+            use tokio::io::AsyncReadExt;
+            let stalled = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let id = format!("yt:fixture-{}-slow", stalled.local_addr().unwrap().port());
+            p.app.library.upsert(Song::new(id.clone(), "slow".into(), String::new(), 10, String::new()));
+            tokio::time::timeout(Duration::from_secs(3), async {
+                p.enqueue(vec![id], "end", 0);
+                let (mut socket, _) = stalled.accept().await.unwrap();
+                let mut byte = [0u8; 1];
+                assert_eq!(socket.read(&mut byte).await.unwrap(), 1);
+                p.clear_upcoming();
+                let mut rest = Vec::new();
+                if let Err(e) = socket.read_to_end(&mut rest).await {
+                    assert_eq!(e.kind(), std::io::ErrorKind::ConnectionReset);
+                }
+                assert!(p.inner.lock().unwrap().preparation.is_none());
+            }).await.expect("obsolete resolver connection remained open");
+        });
         server.abort();
         p.stop();
     }
@@ -2890,7 +2872,7 @@ mod recovery_tests {
                 g.issue = None;
                 g.retried = false;
                 g.pending_seek_ms = 2500;
-                g.load_token += 1;
+                g.advance_load();
                 g.load_token
             };
             player.pos_ms.store(2500, Ordering::SeqCst);
