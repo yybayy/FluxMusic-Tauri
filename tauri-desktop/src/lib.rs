@@ -33,6 +33,8 @@ pub mod updater;
 pub mod util;
 #[cfg(windows)]
 mod webview_power;
+#[cfg(windows)]
+mod mini_window;
 pub mod ytmusic;
 
 use std::future::Future;
@@ -568,6 +570,7 @@ fn app() {
                 #[cfg(windows)]
                 if matches!(page.event(), tauri::webview::PageLoadEvent::Started) {
                     let _ = _window.set_fullscreen(false);
+                    let _ = mini_window::restore(&_window);
                 }
                 if matches!(page.event(), tauri::webview::PageLoadEvent::Finished) {
                     warmup.call_once(|| spawn(ytmusic::prewarm_visitor_data()));

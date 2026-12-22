@@ -175,6 +175,12 @@ impl Bridge {
 
         let out: (String, String) = match name {
             #[cfg(windows)]
+            "playerMini" => {
+                let enabled = a.first().and_then(Value::as_bool).ok_or(())?;
+                let ok = self.window.get().is_some_and(|w| crate::mini_window::change(w, enabled));
+                ("b".to_string(), ok.to_string())
+            }
+            #[cfg(windows)]
             "playerFullscreen" => {
                 let enabled = a.first().and_then(Value::as_bool).ok_or(())?;
                 // Tao stores WINDOWPLACEMENT and selects the current monitor.
