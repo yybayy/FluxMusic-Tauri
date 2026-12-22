@@ -30,12 +30,13 @@ pub mod taste;
 pub mod thumbs;
 pub mod updater;
 pub mod util;
+#[cfg(windows)]
+mod webview_power;
 pub mod ytmusic;
 
 use std::future::Future;
 use std::net::TcpListener as StdListener;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use axum::body::Body;
@@ -525,8 +526,8 @@ fn app() {
     let log_app = app.clone();
     // Webview veri klasörü kalıcı: localStorage (önbellek/tema) açılışlar arası korunur.
     let web_data = app.data_dir.join("webview");
-    let background_generation = Arc::new(AtomicU64::new(0));
-    let backgrounded = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    #[cfg(windows)]
+    let media_player = player.clone();
 
     let tauri_app = tauri::Builder::default()
         .setup(move |handle| {
@@ -570,94 +571,27 @@ fn app() {
             }
             let exit_handle = app_handle.clone();
             let event_win = win.clone();
-            let background_log = log_app.clone();
-            let background_generation = background_generation.clone();
-            let backgrounded = backgrounded.clone();
+            let backgrounded = std::sync::atomic::AtomicBool::new(false);
+            #[cfg(windows)]
+            let power = webview_power::Power::new(log_app.clone(), media_player);
             win.on_window_event(move |event| {
-                if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
-                    exit_handle.exit(0);
-                }
                 match event {
-                    tauri::WindowEvent::Resized(_) => {
-                        let hidden = event_win.is_minimized().unwrap_or(false);
-                        let was_hidden = backgrounded.swap(hidden, Ordering::SeqCst);
-                        if hidden != was_hidden {
-                            net::set_ui_visible(!hidden);
-                        }
-                        if hidden && !was_hidden {
-                            let generation = background_generation.fetch_add(1, Ordering::SeqCst) + 1;
-                            let delayed_win = event_win.clone();
-                            let delayed_generation = background_generation.clone();
-                            let delayed_log = background_log.clone();
-                            crate::spawn(async move {
-                                tokio::time::sleep(std::time::Duration::from_secs(45)).await;
-                                if delayed_generation.load(Ordering::SeqCst) != generation
-                                    || !delayed_win.is_minimized().unwrap_or(false)
-                                {
-                                    return;
-                                }
-                                #[cfg(windows)]
-                                if !set_current_process_background(true) {
-                                    delayed_log.log.add("WARN", "Windows arka plan güç azaltımı uygulanamadı");
-                                }
-                                #[cfg(windows)]
-                                let _ = delayed_win.with_webview(move |webview| {
-                                    let (visibility_ok, memory_ok, action_result) =
-                                        set_webview_background(webview, true, delayed_log.clone());
-                                    let suspend_ok = action_result.is_ok();
-                                    delayed_log.log.add(
-                                        if visibility_ok && memory_ok && suspend_ok { "SYS" } else { "WARN" },
-                                        &format!("WebView2 arka plan: görünürlük={visibility_ok}, düşük bellek={memory_ok}, askıya alma={action_result:?}"),
-                                    );
-                                });
-                            });
-                        } else if was_hidden && !hidden {
-                            background_generation.fetch_add(1, Ordering::SeqCst);
-                            #[cfg(windows)]
-                            if !set_current_process_background(false) {
-                                background_log.log.add("WARN", "Windows ön plan güç ayarı geri alınamadı");
-                            }
-                            let resume_log = background_log.clone();
-                            let _ = event_win.with_webview(move |webview| {
-                                #[cfg(windows)]
-                                {
-                                    let (visibility_ok, memory_ok, action_result) =
-                                        set_webview_background(webview, false, resume_log.clone());
-                                    let resume_ok = action_result.is_ok();
-                                    resume_log.log.add(
-                                        if visibility_ok && memory_ok && resume_ok { "SYS" } else { "WARN" },
-                                        &format!("WebView2 ön plan: görünürlük={visibility_ok}, normal bellek={memory_ok}, devam={action_result:?}"),
-                                    );
-                                }
-                            });
-                            crate::spawn(async { net::probe_once().await });
-                        }
+                    tauri::WindowEvent::CloseRequested { .. } => {
+                        exit_handle.exit(0);
+                        return;
                     }
-                    tauri::WindowEvent::Focused(true) => {
-                        if backgrounded.swap(false, Ordering::SeqCst) {
-                            background_generation.fetch_add(1, Ordering::SeqCst);
-                            net::set_ui_visible(true);
-                            #[cfg(windows)]
-                            if !set_current_process_background(false) {
-                                background_log.log.add("WARN", "Windows ön plan güç ayarı geri alınamadı");
-                            }
-                            let resume_log = background_log.clone();
-                            let _ = event_win.with_webview(move |webview| {
-                                #[cfg(windows)]
-                                {
-                                    let (visibility_ok, memory_ok, action_result) =
-                                        set_webview_background(webview, false, resume_log.clone());
-                                    let resume_ok = action_result.is_ok();
-                                    resume_log.log.add(
-                                        if visibility_ok && memory_ok && resume_ok { "SYS" } else { "WARN" },
-                                        &format!("WebView2 ön plan: görünürlük={visibility_ok}, normal bellek={memory_ok}, devam={action_result:?}"),
-                                    );
-                                }
-                            });
-                            crate::spawn(async { net::probe_once().await });
-                        }
-                    }
-                    _ => {}
+                    tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(true) => {}
+                    _ => return,
+                }
+                let Ok(hidden) = event_win.is_minimized() else { return };
+                if backgrounded.swap(hidden, std::sync::atomic::Ordering::SeqCst) == hidden {
+                    return;
+                }
+                net::set_ui_visible(!hidden);
+                #[cfg(windows)]
+                power.transition(&event_win, hidden);
+                if !hidden {
+                    crate::spawn(async { net::probe_once().await });
                 }
             });
             // Windows başlık çubuğunu uygulamanın koyu paletine uydur (aksan rengini ezer).
@@ -683,81 +617,6 @@ fn app() {
         tauri::RunEvent::Exit => stop_player.stop(),
         _ => {}
     });
-}
-
-/// Let Windows reduce scheduling and timer-resolution costs only after the
-/// window has remained minimized long enough to suspend the WebView.
-#[cfg(windows)]
-fn set_current_process_background(background: bool) -> bool {
-    use windows_sys::Win32::System::Threading::{
-        GetCurrentProcess, ProcessPowerThrottling, SetProcessInformation,
-        PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-        PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
-    };
-    let flags =
-        PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
-    let state = PROCESS_POWER_THROTTLING_STATE {
-        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-        ControlMask: flags,
-        StateMask: if background { flags } else { 0 },
-    };
-    unsafe {
-        SetProcessInformation(
-            GetCurrentProcess(),
-            ProcessPowerThrottling,
-            &state as *const _ as *const std::ffi::c_void,
-            std::mem::size_of_val(&state) as u32,
-        ) != 0
-    }
-}
-
-/// Ask WebView2 to suspend its renderer and trim memory while the app is
-/// minimized. MPV is a separate process, so audio continues uninterrupted.
-#[cfg(windows)]
-fn set_webview_background(
-    webview: tauri::webview::PlatformWebview,
-    hidden: bool,
-    app: Arc<ctx::App>,
-) -> (bool, bool, Result<(), String>) {
-    use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2_19, ICoreWebView2_3, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL,
-    };
-    use windows_core::Interface;
-
-    let core = match unsafe { webview.controller().CoreWebView2() } {
-        Ok(core) => core,
-        Err(error) => return (false, false, Err(format!("CoreWebView2: {error:?}"))),
-    };
-    let v19 = match core.cast::<ICoreWebView2_19>() {
-        Ok(webview) => webview,
-        Err(error) => return (false, false, Err(format!("ICoreWebView2_19: {error:?}"))),
-    };
-    let level = COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL(if hidden { 1 } else { 0 });
-    let memory_ok = unsafe { v19.SetMemoryUsageTargetLevel(level).is_ok() };
-    let v3 = match core.cast::<ICoreWebView2_3>() {
-        Ok(webview) => webview,
-        Err(error) => return (false, memory_ok, Err(format!("ICoreWebView2_3: {error:?}"))),
-    };
-    let visibility_ok = unsafe { webview.controller().SetIsVisible(!hidden).is_ok() };
-    let action_result = if hidden {
-        let callback_app = app.clone();
-        let callback =
-            webview2_com::TrySuspendCompletedHandler::create(Box::new(move |error, success| {
-                let done = error.is_ok() && success;
-                callback_app.log.add(
-                    if done { "SYS" } else { "WARN" },
-                    &format!("WebView2 askıya alma tamamlandı={done}, sonuç={error:?}"),
-                );
-                Ok(())
-            }));
-        unsafe {
-            v3.TrySuspend(&callback)
-                .map_err(|error| format!("TrySuspend: {error:?}"))
-        }
-    } else {
-        unsafe { v3.Resume().map_err(|error| format!("Resume: {error:?}")) }
-    };
-    (visibility_ok, memory_ok, action_result)
 }
 
 /// Windows başlık çubuğunu uygulamanın koyu paletine uydurur: sistem aksan rengini
