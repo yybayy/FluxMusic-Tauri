@@ -3268,9 +3268,8 @@
   }, true);
   makeDraggable($("#sheet-list"), (from, to) => {
     if (!sh || sh.kind !== "pl") return;
-    FM.plMove(sh.id, from, to);
-    sh.songs.splice(to, 0, sh.songs.splice(from, 1)[0]);
-    renderSheet();
+    FM.plMove(sh.id, sh.songs[from].playlistIndex ?? from, sh.songs[to].playlistIndex ?? to);
+    reloadSheet();
   });
   $("#sh-play").addEventListener("click", () => sh && enqueue(sh.songs, "replace"));
   $("#sh-shuf").addEventListener("click", () => sh && enqueue(sh.songs, "shuffle"));
@@ -3724,7 +3723,12 @@
     if (artist) items.push({ g: "−", t: hiddenArtists.has(artist) ? "Sanatçıyı önerilerde tekrar göster" : "Sanatçıyı önerilerden gizle",
       fn: () => toggleRecommendation(hiddenArtists, artist, song.artist.trim()) });
     if (ctx && ctx.kind === "pl" && ctx.pid) {
-      items.push({ g: "−", t: "Listeden çıkar", danger: true, fn: () => { FM.plRemove(ctx.pid, ctx.k); reloadSheet(); toast("listeden çıkarıldı"); } });
+      items.push({ g: "−", t: "Listeden çıkar", danger: true, fn: () => {
+        const removed = FM.plRemove(ctx.pid, song.playlistIndex ?? ctx.k, song.id, song.setVideoId || "");
+        reloadSheet();
+        if (removed) toast("listeden çıkarıldı");
+        else toast("Satır doğrulanamadı. Listeyi eşitleyip tekrar dene.", true);
+      } });
     }
     if (known && ctx && ctx.kind === "lib") {
       items.push({ g: "✕", t: "Kitaplıktan sil", danger: true, fn: () => confirmDo("“" + song.title + "” kitaplıktan, listelerden ve indirmelerden silinsin mi?", () => { FM.forget(song.id); toast("silindi"); }) });

@@ -87,7 +87,7 @@ pub fn created(app: &Arc<App>, pid: &str, mode: &str) {
         Some(p) => p,
         None => return,
     };
-    let songs: Vec<Song> = p.songs.iter().filter_map(|i| app.library.get(i)).collect();
+    let songs: Vec<Song> = p.rows.iter().filter_map(|r| app.library.get(&r.id)).collect();
     if mode == "sc" {
         sc_lists_local_only(app);
     } else if mode != "sc" && yt_ok(app) {
@@ -144,7 +144,7 @@ pub fn added(app: &Arc<App>, pid: &str, ids: &[String]) {
     });
 }
 
-pub fn removed(app: &Arc<App>, pid: &str, id: &str) {
+pub fn removed(app: &Arc<App>, pid: &str, id: &str, set_id: Option<String>) {
     let (kind, rid) = match target(app, pid) {
         Some(t) => t,
         None => return,
@@ -162,7 +162,7 @@ pub fn removed(app: &Arc<App>, pid: &str, id: &str) {
             let app2 = app.clone();
             let vid = s.video_id();
             spawn_err(app, "YouTube listesinden çıkarma", async move {
-                crate::ytmusic::remove_from_playlist(&app2, &rid, &vid).await
+                crate::ytmusic::remove_from_playlist(&app2, &rid, &vid, set_id.as_deref()).await
             });
         }
     }

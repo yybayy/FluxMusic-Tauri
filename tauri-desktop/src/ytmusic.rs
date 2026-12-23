@@ -2,7 +2,7 @@
 // Kotlin YtAccount + Yt modüllerinin Rust karşılığı (tek dosya).
 use crate::ctx::App;
 use crate::extract;
-use crate::library::Song;
+use crate::library::{PlaylistRow, Song};
 use crate::net;
 use crate::thumbs::{fix_thumb, upscale, video_thumb};
 use crate::util::now_ms;
@@ -996,6 +996,53 @@ pub async fn playlist_page(
     limit: usize,
     require_auth: bool,
 ) -> Result<(Option<String>, Vec<Song>), String> {
+    let (name, rows) = playlist_rows(app, id, limit, require_auth, false).await?;
+    Ok((name, rows.into_iter().map(|(song, _)| song).collect()))
+}
+
+fn playlist_set_id(item: &Value, song: &Song) -> Option<String> {
+    for path in ["/playlistItemData/playlistSetVideoId", "/playlistItemData/setVideoId"] {
+        if let Some(id) = item.pointer(path).and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+            return Some(id.to_owned());
+        }
+    }
+    // Some responses only include the row identifier in the remove menu.
+    let video = song.video_id();
+    for endpoint in all(item.get("menu")?, "playlistEditEndpoint") {
+        for action in endpoint["actions"].as_array().into_iter().flatten() {
+            if action["action"] == "REMOVE_VIDEO" && action["removedVideoId"] == video {
+                if let Some(id) = action["setVideoId"].as_str().filter(|s| !s.trim().is_empty()) {
+                    return Some(id.to_owned());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn playlist_row(
+    item: &Value,
+    seen: &mut HashSet<String>,
+    likes: bool,
+) -> Option<(Song, Option<String>)> {
+    let song = song_of(item)?;
+    let set_id = if likes { None } else { playlist_set_id(item, &song) };
+    let key = match &set_id {
+        Some(id) => format!("set:{id}"),
+        None if likes => song.id.clone(),
+        // Keep unkeyed copies visible so a video-only edit cannot silently target both.
+        None => return Some((song, None)),
+    };
+    seen.insert(key).then_some((song, set_id))
+}
+
+async fn playlist_rows(
+    app: &App,
+    id: &str,
+    limit: usize,
+    require_auth: bool,
+    syncing: bool,
+) -> Result<(Option<String>, Vec<(Song, Option<String>)>), String> {
     let clean = id.trim_start_matches("VL");
     let r0 = post(
         app,
@@ -1023,7 +1070,7 @@ pub async fn playlist_page(
     };
     let shelf =
         first(&r0, "musicPlaylistShelfRenderer").or_else(|| first(&r0, "musicShelfRenderer"));
-    let mut out: Vec<Song> = Vec::new();
+    let mut out: Vec<(Song, Option<String>)> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
     #[cfg(target_os = "android")]
     let album_info = clean.starts_with("OLAK5uy").then(|| (
@@ -1033,15 +1080,16 @@ pub async fn playlist_page(
     let mut pages = 0;
     loop {
         for it in all(&cur, "musicResponsiveListItemRenderer") {
-            if let Some(s) = song_of(&it) {
-                if seen.insert(s.id.clone()) {
-                    #[cfg(target_os = "android")]
-                    let s = match &album_info {
-                        Some((artist, cover)) => album_track(s, artist, cover),
-                        None => s,
-                    };
-                    out.push(s);
+            if let Some((s, set_id)) = playlist_row(&it, &mut seen, clean == "LM") {
+                if !syncing && set_id.is_none() && clean != "LM" && !seen.insert(s.id.clone()) {
+                    continue;
                 }
+                #[cfg(target_os = "android")]
+                let s = match &album_info {
+                    Some((artist, cover)) => album_track(s, artist, cover),
+                    None => s,
+                };
+                out.push((s, set_id));
             }
         }
         if out.len() >= limit {
@@ -2850,18 +2898,21 @@ pub async fn sync_one(
     name: Option<&str>,
     thumb: Option<&str>,
 ) -> Result<usize, String> {
-    let (_, songs) = playlist_page(
+    let (_, entries) = playlist_rows(
         app,
         list_id,
         5000,
         app.account.logged_in() || list_id == "LM",
+        true,
     )
     .await?;
-    let ids: Vec<String> = songs.iter().map(|s| s.id.clone()).collect();
-    let n = ids.len();
+    let n = entries.len();
+    let (songs, rows) = entries.into_iter().map(|(song, set_video_id)| {
+        let row = PlaylistRow { id: song.id.clone(), set_video_id };
+        (song, row)
+    }).unzip();
     app.library.upsert_all(songs);
-    app.library
-        .sync_playlist(&format!("yt:{list_id}"), name, ids, thumb);
+    app.library.sync_rows(&format!("yt:{list_id}"), name, rows, thumb);
     Ok(n)
 }
 
@@ -2957,12 +3008,21 @@ pub async fn add_to_playlist(
     edit_playlist_actions(app, playlist_id, Value::Array(actions)).await
 }
 
+fn remove_action(video_id: &str, set_id: Option<&str>) -> Value {
+    let mut action = json!({"action": "REMOVE_VIDEO", "removedVideoId": video_id});
+    if let Some(id) = set_id {
+        action["setVideoId"] = json!(id);
+    }
+    action
+}
+
 pub async fn remove_from_playlist(
     app: &App,
     playlist_id: &str,
     video_id: &str,
+    set_id: Option<&str>,
 ) -> Result<(), String> {
-    let actions = json!([{"action": "REMOVE_VIDEO", "removedVideoId": video_id}]);
+    let actions = Value::Array(vec![remove_action(video_id, set_id)]);
     edit_playlist_actions(app, playlist_id, actions).await
 }
 
@@ -3006,5 +3066,55 @@ mod stream_cache_tests {
         assert_eq!(stream_ttl("u?otherexpire=1"), Duration::from_secs(1800));
         cache_put_video("expired@720", &("video".into(), Some("u?a=2&expire=1".into())));
         assert!(video_cache_get("expired@720").is_none());
+    }
+}
+
+#[cfg(test)]
+mod playlist_tests {
+    use super::*;
+    use crate::library::Playlist;
+
+    #[test]
+    fn duplicate_rows_survive_sync_reload_and_target_only_the_selected_copy() {
+        let first = json!({"playlistItemData":{"videoId":"v","playlistSetVideoId":"one"}});
+        let second = json!({"playlistItemData":{"videoId":"v"}, "menu":{"playlistEditEndpoint":{
+            "actions":[{"action":"REMOVE_VIDEO","removedVideoId":"v","setVideoId":"two"}]
+        }}});
+        let mut seen = HashSet::new();
+        let mut list = Playlist::from_json(&json!({"id":"p","src":"yt:PL"})).unwrap();
+        for item in [&first, &second, &first] {
+            if let Some((song, set_video_id)) = playlist_row(item, &mut seen, false) {
+                list.rows.push(PlaylistRow { id: song.id, set_video_id });
+            }
+        }
+        let mut list = Playlist::from_json(&list.to_json()).unwrap();
+        assert_eq!(list.ids(), ["yt:v", "yt:v"]);
+        assert!(list.remove_row(1, "yt:v", "one").is_none());
+        let row = list.remove_row(1, "yt:v", "two").unwrap();
+        assert_eq!(remove_action("v", row.set_video_id.as_deref()), json!({
+            "action":"REMOVE_VIDEO", "removedVideoId":"v", "setVideoId":"two"
+        }));
+        assert_eq!(list.to_json()["setVideoIds"], json!(["one"]));
+        let mut likes = HashSet::new();
+        assert!(playlist_row(&first, &mut likes, true).unwrap().1.is_none());
+        assert!(playlist_row(&second, &mut likes, true).is_none());
+    }
+
+    #[test]
+    fn legacy_lists_keep_order_and_avoid_ambiguous_youtube_edits() {
+        let item = json!({"playlistItemData":{"videoId":"a"}});
+        let mut seen = HashSet::new();
+        assert!(playlist_row(&item, &mut seen, false).is_some());
+        assert!(playlist_row(&item, &mut seen, false).is_some());
+        let old = json!({"id":"p", "src":"yt:PL", "songs":["yt:a","yt:b","yt:a"]});
+        let mut p = Playlist::from_json(&old).unwrap();
+        assert_eq!(p.to_json()["songs"], old["songs"]);
+        assert!(p.remove_row(2, "yt:a", "").is_none());
+        let row = p.remove_row(1, "yt:b", "").unwrap();
+        assert_eq!(remove_action("b", row.set_video_id.as_deref()),
+            json!({"action":"REMOVE_VIDEO","removedVideoId":"b"}));
+        p.src = None;
+        assert!(p.remove_row(1, "yt:a", "").is_some());
+        assert_eq!(p.ids(), ["yt:a"]);
     }
 }

@@ -62,3 +62,22 @@ test("scrolling keeps absolute order, focused neighbours and a captured drag", (
   assert.ok(children.every((row, i) => !i || children[i - 1].id < row.id));
   view.dispose();
 });
+
+test("playlist removal sends the selected occurrence and rejects stale rows", () => {
+  const source = app.slice(app.indexOf("  function openSongMenu("), app.indexOf("  function pickList("));
+  for (const result of [0, 1]) {
+    let args, items, error, reloads = 0;
+    const open = vm.runInNewContext(source + "\nopenSongMenu", {
+      lib: [{ id: "yt:v", title: "track" }],
+      hiddenSongs: new Map(), artistKey: () => "",
+      menu: data => { items = data.items; },
+      FM: { plRemove: (...a) => { args = a; return result; } },
+      reloadSheet: () => reloads++, toast: (_, failed) => { error = !!failed; }
+    });
+    open({ id: "yt:v", playlistIndex: 3, setVideoId: "second" }, { kind: "pl", pid: "p", k: 1 });
+    items.find(item => item.danger).fn();
+    assert.deepEqual(args, ["p", 3, "yt:v", "second"]);
+    assert.equal(reloads, 1);
+    assert.equal(error, !result);
+  }
+});

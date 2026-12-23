@@ -150,33 +150,66 @@ impl Song {
 }
 
 #[derive(Clone)]
+pub struct PlaylistRow {
+    pub id: String,
+    pub set_video_id: Option<String>,
+}
+
+impl From<String> for PlaylistRow {
+    fn from(id: String) -> Self {
+        Self { id, set_video_id: None }
+    }
+}
+
+#[derive(Clone)]
 pub struct Playlist {
     pub id: String,
     pub name: String,
-    pub songs: Vec<String>,
+    pub rows: Vec<PlaylistRow>,
     pub created_at: i64,
     pub src: Option<String>,
     pub thumb: Option<String>,
 }
 
 impl Playlist {
+    pub fn ids(&self) -> Vec<&str> {
+        self.rows.iter().map(|r| r.id.as_str()).collect()
+    }
+
+    pub fn remove_row(&mut self, index: usize, id: &str, set_id: &str) -> Option<PlaylistRow> {
+        let row = self.rows.get(index)?;
+        if row.id != id || row.set_video_id.as_deref().unwrap_or_default() != set_id {
+            return None; // The open sheet may predate a background sync.
+        }
+        if set_id.is_empty()
+            && self.src.as_deref().is_some_and(|s| s.starts_with("yt:") && s != "yt:LM")
+            && self.rows.iter().filter(|r| r.id == id).nth(1).is_some()
+        {
+            return None; // Never guess which duplicate a video-only edit would remove.
+        }
+        Some(self.rows.remove(index))
+    }
+
     pub fn to_json(&self) -> Value {
-        json!({
-            "id": self.id, "name": self.name, "songs": self.songs, "createdAt": self.created_at,
+        let mut value = json!({
+            "id": self.id, "name": self.name, "songs": self.ids(), "createdAt": self.created_at,
             "src": self.src, "thumb": self.thumb,
-        })
+        });
+        if self.rows.iter().any(|r| r.set_video_id.is_some()) {
+            value["setVideoIds"] = json!(self.rows.iter().map(|r| &r.set_video_id).collect::<Vec<_>>());
+        }
+        value
     }
     pub fn from_json(o: &Value) -> Option<Playlist> {
         let id = o.get("id")?.as_str()?.to_string();
-        let songs = o
-            .get("songs")
-            .and_then(|v| v.as_array())
-            .map(|a| {
-                a.iter()
-                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
-                    .collect()
+        let songs = o.get("songs").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        let sets = o.get("setVideoIds").and_then(Value::as_array).filter(|a| a.len() == songs.len());
+        let rows = songs.iter().enumerate().filter_map(|(i, song)| {
+            Some(PlaylistRow {
+                id: song.as_str()?.to_owned(),
+                set_video_id: sets.and_then(|a| a[i].as_str()).filter(|s| !s.trim().is_empty()).map(str::to_owned),
             })
-            .unwrap_or_default();
+        }).collect();
         let opt = |k: &str| {
             o.get(k)
                 .and_then(|v| v.as_str())
@@ -190,7 +223,7 @@ impl Playlist {
                 .and_then(|v| v.as_str())
                 .unwrap_or("liste")
                 .to_string(),
-            songs,
+            rows,
             created_at: o.get("createdAt").and_then(|v| v.as_i64()).unwrap_or(0),
             src: opt("src"),
             thumb: opt("thumb"),
@@ -429,7 +462,7 @@ impl Library {
             songs.remove(id);
             let mut lists = self.lists.lock().unwrap();
             for p in lists.iter_mut() {
-                p.songs.retain(|x| x != id);
+                p.rows.retain(|r| r.id != id);
             }
         }
         self.changed();
@@ -501,7 +534,7 @@ impl Library {
                 } else {
                     name.to_string()
                 },
-                songs: ids,
+                rows: ids.into_iter().map(Into::into).collect(),
                 created_at: now_ms(),
                 src: None,
                 thumb: None,
@@ -544,6 +577,16 @@ impl Library {
         ids: Vec<String>,
         thumb: Option<&str>,
     ) -> String {
+        self.sync_rows(src, name, ids.into_iter().map(Into::into).collect(), thumb)
+    }
+
+    pub fn sync_rows(
+        &self,
+        src: &str,
+        name: Option<&str>,
+        rows: Vec<PlaylistRow>,
+        thumb: Option<&str>,
+    ) -> String {
         let id = {
             let mut lists = self.lists.lock().unwrap();
             if let Some(p) = lists.iter_mut().find(|p| p.src.as_deref() == Some(src)) {
@@ -552,7 +595,7 @@ impl Library {
                         p.name = n.to_string();
                     }
                 }
-                p.songs = ids;
+                p.rows = rows;
                 if thumb.is_some() {
                     p.thumb = thumb.map(|s| s.to_string());
                 }
@@ -565,7 +608,7 @@ impl Library {
                 lists.push(Playlist {
                     id: nid.clone(),
                     name: name.unwrap_or("liste").to_string(),
-                    songs: ids,
+                    rows,
                     created_at: now_ms(),
                     src: Some(src.to_string()),
                     thumb: thumb.map(|s| s.to_string()),

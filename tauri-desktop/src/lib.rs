@@ -161,8 +161,8 @@ impl LocalServer {
             if cached.is_file() {
                 return nonempty(cached);
             }
-            if let Some(first) = p.songs.first() {
-                return self.song_art(first).await;
+            if let Some(first) = p.rows.first() {
+                return self.song_art(&first.id).await;
             }
             return None;
         }

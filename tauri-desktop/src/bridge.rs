@@ -373,7 +373,7 @@ impl Bridge {
             "playlists" => {
                 let mut arr = Vec::new();
                 for p in lib.playlists() {
-                    let songs: Vec<Song> = p.songs.iter().filter_map(|id| lib.get(id)).collect();
+                    let songs: Vec<Song> = p.rows.iter().filter_map(|r| lib.get(&r.id)).collect();
                     arr.push(json!({
                         "id": p.id,
                         "name": p.name,
@@ -385,14 +385,19 @@ impl Bridge {
                         "coverV": lib.cover_version(&p),
                         "custom": lib.cover_file(&p.id).exists(),
                         "src": p.src,
-                        "ids": p.songs,
+                        "ids": p.ids(),
                     }));
                 }
                 text(Value::Array(arr).to_string())
             }
             "playlist" => match lib.playlist(&s(0)) {
                 Some(p) => {
-                    let songs: Vec<Song> = p.songs.iter().filter_map(|id| lib.get(id)).collect();
+                    let songs: Vec<Value> = p.rows.iter().enumerate().filter_map(|(i, row)| {
+                        let mut song = lib.get(&row.id)?.ui_json();
+                        song["playlistIndex"] = json!(i);
+                        song["setVideoId"] = json!(row.set_video_id);
+                        Some(song)
+                    }).collect();
                     let o = json!({
                         "id": p.id,
                         "name": p.name,
@@ -401,7 +406,7 @@ impl Bridge {
                         "cover": format!("pl:{}", p.id),
                         "coverV": lib.cover_version(&p),
                         "custom": lib.cover_file(&p.id).exists(),
-                        "songs": Value::Array(songs.iter().map(|x| x.ui_json()).collect::<Vec<_>>()),
+                        "songs": songs,
                     });
                     text(o.to_string())
                 }
@@ -428,8 +433,8 @@ impl Bridge {
                 lib.edit_playlist(&s(0), |p| {
                     // Aynı şarkı iki kez eklenmesin (Yinelenen kayıt olmasın).
                     for id in add.iter() {
-                        if !p.songs.contains(id) {
-                            p.songs.push(id.clone());
+                        if !p.rows.iter().any(|r| &r.id == id) {
+                            p.rows.push(id.clone().into());
                             added.push(id.clone());
                         }
                     }
@@ -440,25 +445,25 @@ impl Bridge {
             }
             "plRemove" => {
                 let idx = n(1) as usize;
-                let mut gone: Option<String> = None;
+                let mut gone = None;
                 lib.edit_playlist(&s(0), |p| {
-                    if idx < p.songs.len() {
-                        gone = Some(p.songs.remove(idx));
-                    }
+                    gone = p.remove_row(idx, &s(2), &s(3));
                     true
                 });
-                if let Some(g) = gone {
-                    crate::remote::removed(app, &s(0), &g);
+                if let Some(row) = gone {
+                    crate::remote::removed(app, &s(0), &row.id, row.set_video_id);
+                    num(1)
+                } else {
+                    num(0)
                 }
-                void()
             }
             "plMove" => {
                 let from = n(1) as usize;
                 let to = n(2) as usize;
                 lib.edit_playlist(&s(0), |p| {
-                    if from < p.songs.len() && to < p.songs.len() {
-                        let it = p.songs.remove(from);
-                        p.songs.insert(to, it);
+                    if from < p.rows.len() && to < p.rows.len() {
+                        let it = p.rows.remove(from);
+                        p.rows.insert(to, it);
                     }
                     true
                 });
