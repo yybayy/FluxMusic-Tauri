@@ -644,3 +644,30 @@ html.desktop[data-mode="yt"] #sheet.is-artist-desk:not(.is-sc-artist) {
 html.desktop #lib-list [data-collection-id] { width: 100%; text-align: left; }
 html.desktop #lib-list [data-collection-id] .nm { display: block; }
 html.desktop #lib-list [data-collection-more] { display: flex; margin: 1rem auto; }
+
+/* Desktop pointer menus and search */
+html.desktop .scrim.at-pointer { z-index: 12000; background: transparent; animation: none; }
+html.desktop .scrim.at-pointer .menu {
+  position: fixed; width: min(21rem, calc(100vw - 12px)); max-height: calc(100vh - 12px);
+  animation: none; overscroll-behavior: contain; padding: .3rem; border: 1px solid var(--line);
+  border-radius: .85rem; box-shadow: 0 10px 36px #0008;
+}
+html.desktop .scrim.at-pointer .it { padding: .65rem .75rem; border-radius: .55rem; font-family: var(--sans); }
+html.desktop .scrim.at-pointer .it:is(:hover,:focus-visible), #query-hints button:is(:hover,.active),
+#explore button:is(:hover,[aria-pressed=true]) { background: var(--hover); color: var(--text); }
+#query-hints {
+  position: fixed; z-index: 11000; background: var(--panel-solid); color: var(--text);
+  border: 1px solid var(--line); border-radius: .85rem; box-shadow: 0 8px 32px #0006;
+  max-height: 55vh; overflow: auto; padding: .4rem;
+}
+#query-hints > div, .explore-nav { display: flex; gap: .4rem; }
+#query-hints button { padding: .7rem; border-radius: .6rem; text-align: left; overflow-wrap: anywhere; }
+#query-hints button:first-child { flex: 1; }
+#query-hints [data-toggle], #query-hints [data-clear] { color: var(--text-3); font-size: .82rem; }
+.explore-nav { flex-wrap: wrap; margin: 1rem 0; }
+#explore h3 { margin: 1.6rem 0 .8rem; }
+.explore-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(10rem,100%),1fr)); gap: .85rem; }
+.explore-card { min-width: 0; display: grid; align-content: start; gap: .4rem; text-align: left; padding: .65rem; border-radius: .8rem; background: var(--well); }
+.explore-card .art { width: 100%; height: auto; aspect-ratio: 1; border-radius: .6rem; }
+.explore-card :is(strong,small) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.explore-card small { color: var(--text-3); }

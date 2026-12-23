@@ -642,6 +642,10 @@
     // Alt menü her yerde: açık sayfaları kapatıp sekmeye git.
     closeMenu(); closePlayer(); closeSettings();
     closeSheetAll();
+    if (DESKTOP && MODE === "yt" && b.dataset.tab === "search") {
+      $("#s-q").value = "";
+      resetDeskSearch();
+    }
     go(b.dataset.tab);
   }));
   document.addEventListener("click", (e) => {
@@ -898,7 +902,7 @@
     $("#player-more").before(fullscreenButton);
     fullscreenButton.addEventListener("click", () => setPlayerFullscreen(!playerFullscreen));
     window.addEventListener("keydown", e => {
-      if (quickSearch?.open || e.key !== "Escape" || !playerFullscreen) return;
+      if (quickSearch?.open || e.key !== "Escape" || !playerFullscreen || e.target?.closest?.(".at-pointer")) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       setPlayerFullscreen(false);
@@ -1311,10 +1315,23 @@
   function bindSongList(el, getItems, getCtx, sel, attr) {
     sel = sel || ".row";
     attr = attr || "k";
+    if (DESKTOP) bindContext(el, sel, row => {
+      const k = Number(row.dataset[attr]), items = getItems();
+      const it = items[k];
+      if (!it) return;
+      if (it.kind === "pl") return openListMenu(it.id);
+      if (["artist", "album", "list"].includes(it.kind)) {
+        return menu({ title: it.title, items: [{ g: "→", t: "Aç", fn: () => row.click() }] });
+      }
+      const ctx = { k, items, ...getCtx?.() };
+      if (ctx.kind === "pl" && k >= ctx.list.length) ctx.kind = "qsugg";
+      if (ctx.kind === "home" || ctx.kind === "qsugg") delete ctx.items;
+      openSongMenu(it, ctx);
+    });
     let lp = null, lpFired = false;
     el.addEventListener("pointerdown", (e) => {
       const row = e.target.closest(sel);
-      if (!row || e.target.closest(".handle, [data-act]")) return;
+      if (e.button !== 0 || !row || e.target.closest(".handle, [data-act]")) return;
       lpFired = false;
       const x = e.clientX, y = e.clientY;
       lp = { x, y, t: setTimeout(() => {
@@ -1367,7 +1384,7 @@
     let st = null;
     listEl.addEventListener("pointerdown", (e) => {
       const row = e.target.closest(".row");
-      if (!row || row.closest(".hscroll") || e.target.closest(".handle, input")) return;
+      if (e.button !== 0 || !row || row.closest(".hscroll") || e.target.closest(".handle, input")) return;
       st = { row, x: e.clientX, y: e.clientY, dx: 0, on: false };
     });
     listEl.addEventListener("pointermove", (e) => {
@@ -1413,7 +1430,7 @@
   function makeDraggable(listEl, onMove) {
     listEl.addEventListener("pointerdown", (e) => {
       const h = e.target.closest(".handle");
-      if (!h) return;
+      if (e.button !== 0 || !h) return;
       const row = h.closest(".row");
       const box = row.closest(".row-window");
       const rows = () => $$(".row", box || listEl);
@@ -3676,6 +3693,153 @@
   }
 
 
+  let hints, exploreGeneration = 0;
+  function recentQueries(raw, query) {
+    const values = J(raw, []);
+    const previous = Array.isArray(values) ? values.filter(v => typeof v === "string" && v) : [];
+    return [...new Set(query ? [query, ...previous] : previous)].slice(0, 10);
+  }
+
+  function submitQuery(value) {
+    clearTimeout(sTimer);
+    $("#s-q").value = value;
+    doSearch(false, true);
+  }
+
+  function setupHints() {
+    const input = $("#s-q");
+    const panel = document.createElement("div");
+    panel.id = "query-hints";
+    panel.hidden = true;
+    document.body.append(panel);
+    input.setAttribute("aria-controls", panel.id);
+    input.setAttribute("aria-expanded", "false");
+    let timer, version = 0, choices = [], active = -1;
+    const enabled = () => readPlayerPref("recentEnabled", "") === "1";
+    const key = () => "queries." + MODE;
+    const recent = q => recentQueries(readPlayerPref(key(), "[]"), q);
+    function hide() {
+      clearTimeout(timer);
+      version++;
+      panel.hidden = true;
+      panel.replaceChildren();
+      choices = [];
+      active = -1;
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+    }
+    const link = /^(https?:|www\.|(?:[\w-]+\.)?(?:youtube\.com|youtu\.be)\/)/i;
+    function show() {
+      hide();
+      const q = input.value.trim(), mode = MODE, request = version;
+      if (document.activeElement !== input || link.test(q)) return;
+      function draw(values) {
+        choices = values;
+        const rect = $("#s-form").getBoundingClientRect();
+        panel.style.left = rect.left + "px";
+        panel.style.top = rect.bottom + 5 + "px";
+        panel.style.width = rect.width + "px";
+        panel.innerHTML = values.map((value, i) =>
+          '<div><button id="hint-' + i + '" data-pick="' + i + '">' + esc(value) + '</button>' +
+          (q ? "" : '<button data-remove="' + i + '" aria-label="Aramayı sil">×</button>') + '</div>').join("") +
+          (q ? "" : '<div><button data-toggle aria-pressed="' + enabled() + '">Son aramaları bu cihazda sakla · ' +
+            (enabled() ? "Açık" : "Kapalı") + '</button>' + (values.length ? '<button data-clear>Tümünü sil</button>' : "") + '</div>');
+        panel.hidden = false;
+        input.setAttribute("aria-expanded", "true");
+      }
+      if (!q) return draw(enabled() ? recent() : []);
+      if (mode !== "yt" || q.length < 2 || !S.online) return;
+      timer = setTimeout(async () => {
+        try {
+          const rows = await call("ytSuggest", q);
+          if (request === version && MODE === mode && input.value.trim() === q && rows?.length) draw(rows);
+        } catch { /* Tam arama bağımsız çalışır. */ }
+      }, 180);
+    }
+    panel.addEventListener("mousedown", e => e.preventDefault());
+    panel.addEventListener("click", e => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      if (b.hasAttribute("data-pick")) return submitQuery(choices[b.dataset.pick]);
+      if (b.hasAttribute("data-toggle")) {
+        savePlayerPref("recentEnabled", enabled() ? "0" : "1");
+        if (!enabled()) for (const mode of ["yt", "sc"]) savePlayerPref("queries." + mode, "[]");
+      } else {
+        const remaining = b.hasAttribute("data-clear") ? [] : choices.filter((_, i) => i !== Number(b.dataset.remove));
+        savePlayerPref(key(), JSON.stringify(remaining));
+      }
+      show();
+    });
+    input.addEventListener("focus", show);
+    input.addEventListener("input", show);
+    input.addEventListener("blur", () => { clearTimeout(sTimer); hide(); });
+    window.addEventListener("resize", hide);
+    input.addEventListener("keydown", e => {
+      if (panel.hidden || e.isComposing) return;
+      if (e.key === "Escape") { e.preventDefault(); hide(); return; }
+      if (!choices.length) return;
+      if (e.key === "Enter" && active >= 0) {
+        e.preventDefault();
+        submitQuery(choices[active]);
+      } else if (["ArrowDown", "ArrowUp"].includes(e.key)) {
+        e.preventDefault();
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        active = active < 0 ? (step > 0 ? 0 : choices.length - 1) : (active + step + choices.length) % choices.length;
+        input.setAttribute("aria-activedescendant", "hint-" + active);
+        $$("[data-pick]", panel).forEach((b, i) => b.classList.toggle("active", i === active));
+        $("#hint-" + active).scrollIntoView({ block: "nearest" });
+      }
+    });
+    return { hide, remember(q) {
+      if (enabled() && !link.test(q)) savePlayerPref(key(), JSON.stringify(recent(q)));
+    } };
+  }
+
+  const explorePages = { charts: "Popülerlik listeleri", moods: "Türler ve ruh halleri", new: "Yeni çıkanlar" };
+  async function explore(page, category) {
+    const request = ++exploreGeneration;
+    const el = $("#explore");
+    el.innerHTML = '<h2>Keşfet</h2><div class="explore-nav">' + Object.entries(explorePages).map(([id, label]) =>
+      '<button class="btn btn-ghost" data-page="' + id + '" aria-pressed="' + (page === id || (page === "category" && id === "moods")) + '">' + label + '</button>').join("") +
+      '</div><div class="explore-body" aria-live="polite">Yükleniyor…</div>';
+    const body = $(".explore-body", el);
+    el.onclick = e => {
+      const button = e.target.closest("[data-page]");
+      if (button) explore(button.dataset.page);
+    };
+    try {
+      const groups = await call("ytExplore", page, category?.params || "");
+      if (request !== exploreGeneration || MODE !== "yt") return;
+      if (!groups?.length) { body.textContent = "Bu sayfada içerik bulunamadı."; return; }
+      const items = [];
+      body.innerHTML = (category ? '<h2>' + esc(category.title) + '</h2>' : "") + groups.map(group =>
+        (group.title ? '<h3>' + esc(group.title) + '</h3>' : "") + '<div class="explore-grid">' +
+        group.items.map((it, i) => {
+          const k = items.push(it) - 1;
+          const mood = it.kind === "mood";
+          return '<button class="explore-card" data-entry="' + k + '">' + (mood ? "" : itemArt(it)) +
+            '<strong>' + (page === "charts" && it.kind === "song" ? (i + 1) + ". " : "") + esc(it.title) +
+            '</strong><small>' + esc(it.sub || (it.kind === "artist" ? "" : it.artist) || "") + '</small></button>';
+        }).join("") + '</div>').join("");
+      body.onclick = e => {
+        const button = e.target.closest("[data-entry]");
+        if (!button) return;
+        const it = items[button.dataset.entry];
+        if (it.kind === "mood") explore("category", it);
+        else if (it.kind === "artist") openArtist(it.artist || it.id, it.title, it.thumb);
+        else if (it.kind === "song") enqueue([it], "now");
+        else openYtList(it.list, it.title, it.thumb);
+      };
+      bindContext(body, "[data-entry]", row => {
+        const it = items[row.dataset.entry];
+        if (it.kind === "song") openSongMenu(it, { kind: "search" });
+        else menu({ title: it.title, items: [{ g: "→", t: "Aç", fn: () => row.click() }] });
+      });
+    } catch {
+      if (request === exploreGeneration) body.textContent = "Yüklenemedi. Yeniden denemek için sayfayı tekrar seçin.";
+    }
+  }
+
   function resetDeskSearch() {
     clearTimeout(sTimer);
     searchGeneration++;
@@ -3694,6 +3858,14 @@
   }
   function renderSearch() {
     const el = $("#s-list");
+    if (DESKTOP) {
+      const browse = MODE === "yt" && !sLastQ && !$("#s-q").value.trim();
+      $("#s-filter").hidden = browse;
+      $("#explore").hidden = !browse;
+      if (!browse) { exploreGeneration++; $("#explore").replaceChildren(); }
+      else if (tab === "search" && !$("#explore").childElementCount) explore("charts");
+      if (browse) { el.replaceChildren(); $("#s-sec").replaceChildren(); return; }
+    }
     if (DESKTOP && !sLastQ) {
       $("#s-sec").replaceChildren();
       el.innerHTML = '<div class="empty-box">Şarkı, sanatçı veya albüm aramak için yukarıdaki kutuya yazın.</div>';
@@ -3719,13 +3891,14 @@
       return songRow(known ? Object.assign({}, r, { dl: known.dl, liked: known.liked }) : r, k, { remote: true });
     }).join("");
   }
-  function doSearch(auto) {
+  function doSearch(auto, remember = false) {
     const q = $("#s-q").value.trim();
     if (!q) { if (DESKTOP) resetDeskSearch(); return; }
     if (auto && q === sLastQ && sFilter === sLastF) return;
     if (!auto) $("#s-q").blur();
     if (/^(https?:\/\/)?([\w-]+\.)?(youtube\.com|youtu\.be)\//i.test(q)) { importLink(q); return; }
     if (DESKTOP) {
+      if (remember) hints.remember(q);
       // Liste / sanatçı / çalar / ayarlar açıkken aranınca onları kapatıp sonuçlara geç.
       closePlayer(true); closeSettings(); closeSheetAll();
       if (tab !== "search") go("search");
@@ -3766,12 +3939,12 @@
       renderSearch();
     });
   }
-  $("#s-form").addEventListener("submit", (e) => { e.preventDefault(); clearTimeout(sTimer); doSearch(); });
+  $("#s-form").addEventListener("submit", (e) => { e.preventDefault(); clearTimeout(sTimer); doSearch(false, true); });
   let sTimer = 0, sLastF = "";
   $("#s-q").addEventListener("input", () => {
     clearTimeout(sTimer);
     const q = $("#s-q").value.trim();
-    if (DESKTOP && q !== sLastQ && (sLastQ || !q)) resetDeskSearch();
+    if (DESKTOP && (q !== sLastQ || !q)) resetDeskSearch();
     // Link yapıştırılınca beklemeden aç; yazarken 0,6 sn durunca ara.
     if (/^(https?:\/\/)?([\w-]+\.)?(youtube\.com|youtu\.be)\//i.test(q)) return;
     if (q.length < 2) return;
@@ -3786,6 +3959,55 @@
   bindSongList($("#s-list"), () => sResults, () => ({ kind: "search" }), ".row, .scs-tr, .scs-user");
 
   // --- şarkı menüsü --------------------------------------------------------------------------------
+
+  function menuPosition(x, y, width, height, vw, vh) {
+    const fit = (pos, size, limit) => Math.max(6, Math.min(pos, limit - size - 6));
+    return [fit(x, width, vw), fit(y, height, vh)];
+  }
+
+  function bindContext(host, selector, show) {
+    function open(e) {
+      const row = e.target.closest(selector);
+      if (!row || e.target.closest("input,textarea,select,[contenteditable=true]")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      show(row);
+      const sc = $(".scrim:not(.a-out)");
+      if (!sc) return;
+      const box = sc.firstElementChild;
+      sc.classList.add("at-pointer");
+      box.setAttribute("role", "menu");
+      const buttons = [...box.querySelectorAll("button.it")];
+      buttons.forEach(b => b.setAttribute("role", "menuitem"));
+      const rect = row.getBoundingClientRect();
+      const mouse = e.type === "contextmenu" && e.button === 2;
+      const [x, y] = menuPosition(mouse ? e.clientX : rect.left, mouse ? e.clientY : rect.bottom,
+        box.offsetWidth, box.offsetHeight, innerWidth, innerHeight);
+      box.style.left = x + "px";
+      box.style.top = y + "px";
+      const origin = document.activeElement;
+      sc.addEventListener("keydown", event => {
+        const i = buttons.indexOf(document.activeElement);
+        const key = event.key;
+        event.stopPropagation();
+        if (key === "Escape" || key === "Tab") {
+          event.preventDefault();
+          closeMenu();
+          origin?.focus({ preventScroll: true });
+        } else if (["ArrowUp", "ArrowDown", "Home", "End"].includes(key)) {
+          event.preventDefault();
+          const next = key === "Home" ? 0 : key === "End" ? buttons.length - 1 :
+            (i + (key === "ArrowUp" ? -1 : 1) + buttons.length) % buttons.length;
+          buttons[next].focus();
+        }
+      });
+      buttons[0]?.focus({ preventScroll: true });
+    }
+    host.addEventListener("contextmenu", open);
+    host.addEventListener("keydown", e => {
+      if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) open(e);
+    });
+  }
 
   function closeMenu() {
     $$(".scrim:not(.a-out)").forEach((m) => {
@@ -3875,6 +4097,13 @@
       { g: "↳", t: "Sıradaki", fn: () => enqueue([song], "next") },
       { g: "＋", t: "Sıranın sonuna ekle", fn: () => enqueue([song], "end") },
     ];
+    if (ctx?.kind === "queue") {
+      const current = () => ctx.rev === qrev && queue[ctx.k] === s;
+      items[0].fn = () => { if (current()) FM.jump(ctx.k); };
+      items.push({ g: "−", t: "Sıradan çıkar", danger: true, fn: () => {
+        if (current()) FM.remove(ctx.k);
+      } });
+    }
     if (ctx && ctx.items && ctx.items.length > 1 && ctx.kind !== "search") {
       items.push({ g: "⏵", t: "Buradan itibaren çal", fn: () => enqueue(ctx.items, "replace", ctx.k) });
     }
@@ -5019,6 +5248,12 @@
       markQueue();
     }
     if (s.arev !== arev) {
+      if (DESKTOP && arev >= 0) {
+        hints?.hide();
+        $("#s-q").value = "";
+        $("#explore").replaceChildren();
+        resetDeskSearch();
+      }
       const was = acct.loggedIn;
       arev = s.arev;
       acct = DESKTOP ? data.account : J(FM.account(), acct);
@@ -5121,7 +5356,7 @@
     closePlayer(true); closeSettings(); closeSheetAll();
     if (m === "yt" && tab === "feed") go("home");
     // Aramayı yeni moda göre tekrarla.
-    if (DESKTOP) resetDeskSearch();
+    if (DESKTOP) { hints.hide(); resetDeskSearch(); }
     else { sResults = []; sAll = null; sLastQ = ""; renderSearch(); }
     if (tab === "search" && $("#s-q").value.trim()) doSearch();
     loadHome(false);
@@ -5270,6 +5505,14 @@
     const total = MODE === "sc" && sAll ? sAll.total : 0;
     $("#s-sec").innerHTML = sLastQ ? "<b>&gt;</b> “" + esc(sLastQ) + "” · " + (total ? fmtK(total) + " sonuç" : sResults.length + " sonuç") : "";
 
+    if (DESKTOP && MODE === "yt" && sAll?.correction && sAll.correction !== sLastQ) {
+      const corrected = sAll.correction;
+      const button = document.createElement("button");
+      button.className = "btn btn-ghost";
+      button.textContent = "Bunu mu demek istediniz? " + corrected;
+      button.onclick = () => submitQuery(corrected);
+      $("#s-sec").append(button);
+    }
     if (!sResults.length) { el.innerHTML = sLastQ ? '<div class="empty-box">sonuç yok</div>' : ""; return; }
     let html = "";
     if (MODE === "sc") {
@@ -6014,11 +6257,33 @@
 
   if (DESKTOP) {
     setupDesktopNav();
+    bindContext($("#s-list"), "[data-top]", row => {
+      const top = sAll?.top;
+      if (top?.song) openSongMenu(top.song, { kind: "search" });
+      else if (top) menu({ title: top.title, items: [{ g: "→", t: "Aç", fn: () => row.click() }] });
+    });
+    bindContext(document, "[data-account-likes]", row => menu({
+      title: "Beğenilen müzikler", items: [{ g: "→", t: "Aç", fn: () => row.click() }]
+    }));
+    bindContext(document, "[data-pl]", row => openListMenu(row.dataset.pl));
+    bindContext($("#queue"), ".row[data-i]", row => {
+      const k = Number(row.dataset.i);
+      if (queue[k]) openSongMenu(queue[k], { kind: "queue", k, rev: qrev });
+    });
+    bindContext($("#queue-sugg"), "[data-qk]", row => openSongMenu(qSuggEl._items[row.dataset.qk], { kind: "qsugg" }));
+    bindContext($("#qs-list-side"), "[data-k]", row => openSongMenu(qs.items[row.dataset.k], { kind: "qsugg" }));
+    bindContext(document, "#sheet-hero, #sheet-title, #sheet-more", () => $("#sheet-more").click());
+    bindContext(document, "#mini, #np, #player-more", () => {
+      if (S.cur) openSongMenu(S.cur, { kind: "now" });
+    });
+    window.addEventListener("resize", () => { if ($(".scrim.at-pointer")) closeMenu(); });
     // Arama kutusu üst çubukta (geniş ekranda ortada).
     $(".topbar").insertBefore($("#s-form"), $("#gear"));
     $("#s-q").setAttribute("aria-label", "Müzik ara");
     $("#s-q").setAttribute("aria-keyshortcuts", "Control+k");
     setupQuickSearch();
+    hints = setupHints();
+    $("#s-filter").insertAdjacentHTML("beforebegin", '<section id="explore" hidden></section>');
     $("#s-q").title = "Ara (Ctrl+K) · Hızlı arama (Ctrl+P)";
     $("#s-q").addEventListener("focus", () => { if (tab !== "search" && $("#s-q").value.trim()) go("search"); });
     // Üst çubuktan arama yapınca açık sayfayı kapatıp sonuçları göster.
