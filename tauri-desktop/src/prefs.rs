@@ -45,6 +45,7 @@ impl Prefs {
         defaults.insert("smartShuffle", "true");
         defaults.insert("normalize", "off");
         defaults.insert("crossfadeSecs", "0");
+        defaults.insert("hiddenRecommendations", "{}");
         defaults.insert("gapless", "true");
         #[cfg(not(target_os = "android"))]
         defaults.insert("discordSharing", "off");

@@ -569,6 +569,9 @@ impl Bridge {
                 let k = s(0);
                 let v = s(1);
                 app.prefs.set(&k, &v);
+                if k == "hiddenRecommendations" {
+                    player.suggestions.filter_pending(&v);
+                }
                 if k == "normalize" || k == "gapless" || k == "crossfadeSecs" {
                     player.apply_audio_prefs();
                 }

@@ -10,6 +10,21 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
+// Match provider-qualified track IDs and complete artist credits. Labels are
+// only used by the settings UI. Never write these exclusions to the library.
+struct Hidden(Value);
+
+impl Hidden {
+    fn parse(raw: &str) -> Self {
+        Self(serde_json::from_str(raw).unwrap_or(Value::Null))
+    }
+
+    fn allows(&self, song: &Song) -> bool {
+        self.0["songs"].get(&song.id).is_none()
+            && self.0["artists"].get(song.artist.trim().to_lowercase()).is_none()
+    }
+}
+
 pub struct Suggestions {
     player: Mutex<Weak<MpvPlayer>>,
     json: Mutex<String>,
@@ -78,6 +93,12 @@ impl Suggestions {
 
     fn on(&self, player: &MpvPlayer) -> bool {
         player.app().prefs.get("radio") == "true"
+    }
+
+    pub fn filter_pending(&self, raw: &str) {
+        let hidden = Hidden::parse(raw);
+        self.inner.lock().unwrap().pending.retain(|s| hidden.allows(s));
+        self.publish();
     }
 
     fn publish(&self) {
@@ -393,6 +414,10 @@ impl Suggestions {
                 );
             }
 
+            let hidden = Hidden::parse(&app.prefs.get("hiddenRecommendations"));
+            for pool in [&mut same, &mut similar, &mut discover] {
+                pool.retain(|s| hidden.allows(s));
+            }
             let mut queue: Vec<String> = player.ids();
             queue.extend(exclude.iter().cloned());
             let recent = app.taste.recent(crate::taste::HISTORY);
@@ -435,7 +460,9 @@ impl Suggestions {
             for s in &inner.pending {
                 keys.insert(song_key(&s.title, &s.artist));
             }
-            for sg in merged {
+            // The preference can change while the radio request is in flight.
+            let hidden = Hidden::parse(&player.app().prefs.get("hiddenRecommendations"));
+            for sg in merged.into_iter().filter(|s| hidden.allows(s)) {
                 if inner.pending.len() >= 10 {
                     break;
                 }
@@ -463,7 +490,8 @@ impl Suggestions {
         let have: HashSet<String> = player.ids().into_iter().collect();
         let next = {
             let mut inner = self.inner.lock().unwrap();
-            inner.pending.retain(|s| !have.contains(&s.id));
+            let hidden = Hidden::parse(&player.app().prefs.get("hiddenRecommendations"));
+            inner.pending.retain(|s| !have.contains(&s.id) && hidden.allows(s));
             if inner.pending.is_empty() {
                 None
             } else {
@@ -559,4 +587,18 @@ pub fn song_key(title: &str, artist: &str) -> String {
     }
     let a = &a[..cut];
     format!("{}|{}", norm(title), norm(a))
+}
+
+#[test]
+fn hidden_recommendations_prune_pending_without_changing_the_source() {
+    let engine = Suggestions::new();
+    let song = |id: &str, artist: &str| Song::new(id.into(), id.into(), artist.into(), 60, String::new());
+    let source = vec![song("yt:1", "A"), song("sc:1", "A"), song("yt:2", "  ŞARKICI ")];
+    engine.inner.lock().unwrap().pending = source.clone();
+    engine.filter_pending(r#"{"songs":{"yt:1":"Title"},"artists":{"şarkici":"Şarkici"}}"#);
+    assert_eq!(engine.rev(), 1);
+    assert_eq!(engine.inner.lock().unwrap().pending.len(), 1);
+    assert_eq!(engine.inner.lock().unwrap().pending[0].id, "sc:1");
+    let restored = Hidden::parse("{}");
+    assert_eq!(source.iter().filter(|s| restored.allows(s)).count(), 3);
 }

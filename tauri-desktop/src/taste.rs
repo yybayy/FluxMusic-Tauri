@@ -419,9 +419,9 @@ mod tests {
 
     fn taste() -> Taste {
         Taste::open(PathBuf::from(format!(
-            "{}/flux-taste-test-{}.json",
+            "{}/flux-taste-test-{}-{:?}.json",
             std::env::temp_dir().display(),
-            std::process::id()
+            std::process::id(), std::thread::current().id()
         )))
     }
 
