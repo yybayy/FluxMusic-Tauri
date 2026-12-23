@@ -594,7 +594,10 @@ html.desktop[data-mode="yt"] #sheet.is-artist-desk:not(.is-sc-artist) {
   & .art-btns .art-menu { min-width: 36px; padding: 0; background: transparent; color: white; border: none; }
   & .art-btns .art-menu:hover { background: #ffffff26; }
   & .art-menu .ico { transform: rotate(90deg); }
-  & .art-subs { color: #ccc; font-weight: 400; }
+  & .art-btns .art-subs { background: transparent; color: white; min-width: 0; }
+  & .art-btns .art-subs.is-subscribed { color: #ccc; }
+  & .art-btns .art-subs:hover { background: #ffffff20; }
+  & .art-btns .art-subs:disabled { opacity: .65; cursor: wait; }
   & #sheet-list {
     display: flex; flex-direction: column; gap: clamp(36px, 5cqw, 64px);
     padding: 38px 0 64px !important;

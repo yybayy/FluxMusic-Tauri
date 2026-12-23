@@ -2971,7 +2971,10 @@
     if (!open) showOver($("#sheet")); else replay($("#sheet-body"), "a-sw");
     $("#sheet-body").scrollTop = 0;
     renderSheet();
-    if (DESKTOP && fromFwd) $("#sheet-body").scrollTop = sh._scroll || 0;
+    if (DESKTOP && fromFwd) {
+      $("#sheet-body").scrollTop = sh._scroll || 0;
+      syncSubscription(sh);
+    }
   }
   /** Geri: önceki sayfa varsa ona dön, yoksa kapat. */
   function closeSheet() {
@@ -2983,6 +2986,7 @@
       replay($("#sheet-body"), "a-sw");
       renderSheet();
       $("#sheet-body").scrollTop = sh._scroll || 0;
+      syncSubscription(sh);
       return;
     }
     if (sh && !(DESKTOP && sh.loading)) fwdStack.push(sh);
@@ -3164,10 +3168,11 @@
       // Masaüstü (SoundCloud): profil sayfası; tıklanabilir öğeleri çizim sırasında sh.lists'e dizer.
       if (HAS_SC && d.sc) Object.assign(sh, { sca: d.sc, scaTab: "all", songs: [], lists: [] });
       else if (DESKTOP && Array.isArray(d.shelves)) {
-        Object.assign(sh, { shelves: d.shelves, banner: d.banner || "", monthly: d.monthly || "", subs: d.subs || "", radio: d.radio || "", shuffle: d.shuffle || "" });
+        Object.assign(sh, { subscription: d.subscription, shelves: d.shelves, banner: d.banner || "", monthly: d.monthly || "", subs: d.subs || "", radio: d.radio || "", shuffle: d.shuffle || "" });
         sh.lists = [].concat(...d.shelves.map((x) => x.items));
       }
       renderSheet();
+      if (sh.shelves && acct.loggedIn && sh.subscription?.revision !== arev) syncSubscription(sh);
     }).catch((e) => {
       if (DESKTOP && pendingSheet !== sh) return;
       spinner($("#sheet-spin"), false);
@@ -3242,6 +3247,7 @@
   $("#sheet-hero").addEventListener("click", (e) => {
     const b = e.target.closest("[data-hero]");
     if (!b || !sh) return;
+    if (b.dataset.hero === "subscription") return toggleSubscription(sh);
     if (b.dataset.hero === "artist-menu") $("#sheet-more").click();
     if (b.dataset.hero === "cover") coverMenu(sh.id);
     if (b.dataset.hero === "all") openYtList(sh.allId, sh.name + " · tüm şarkılar");
@@ -3763,11 +3769,11 @@
     setTimeout(() => { inp.focus(); inp.select(); }, 30);
   }
 
-  function confirmDo(text, fn) {
+  function confirmDo(text, fn, action = "SİL") {
     const m = document.createElement("div");
     m.className = "modal";
     m.innerHTML = '<div class="modal-box"><h3>EMİN MİSİN?</h3><p class="panel-desc" style="margin:0">' + esc(text) + '</p>' +
-      '<div class="row-btns"><button class="btn btn-ghost" type="button" data-x>VAZGEÇ</button><button class="btn btn-danger" type="button" data-ok>SİL</button></div></div>';
+      '<div class="row-btns"><button class="btn btn-ghost" type="button" data-x>VAZGEÇ</button><button class="btn btn-danger" type="button" data-ok>' + esc(action) + '</button></div></div>';
     m.addEventListener("click", (e) => {
       if (e.target.closest("[data-ok]")) { closeModal(m); fn(); setTimeout(poll, 120); return; }
       if (e.target === m || e.target.closest("[data-x]")) closeModal(m);
@@ -4833,6 +4839,7 @@
       const was = acct.loggedIn;
       arev = s.arev;
       acct = DESKTOP ? data.account : J(FM.account(), acct);
+      if (DESKTOP && sh?.shelves) syncSubscription(sh);
       renderAccount();
       if (tab === "lib") renderLib();
       if (!was && acct.loggedIn) {
@@ -5238,6 +5245,81 @@
   }, true);
 
   // --- masaüstü YT sanatçı sayfası: geniş kapak, en çok dinlenenler tablosu, raflar ---
+  function paintSubscription(page) {
+    if (page !== sh) return;
+    const button = $("#sheet-hero [data-hero=subscription]");
+    if (!button) return;
+    const status = acct.loggedIn && page.subscription?.revision === arev ? page.subscription : null;
+    const count = status?.subs || page.subs;
+    const pending = page.subRequest != null;
+    const label = pending ? "Kontrol ediliyor…" : !acct.loggedIn ? "Abone ol" :
+      !status ? "Aboneliği kontrol et" : status.subscribed ? "Abone olundu" : "Abone ol";
+    button.disabled = pending;
+    button.classList.toggle("is-subscribed", !!status?.subscribed);
+    button.textContent = label + (count && !pending ? " " + count : "");
+    button.title = !acct.loggedIn ? "YouTube Music hesabına giriş yap" :
+      status?.subscribed ? "Abonelikten çık" : label;
+    button.setAttribute("aria-label", button.title);
+  }
+
+  async function syncSubscription(page, desired) {
+    if (!DESKTOP || !page?.shelves || page.sca || page !== sh) return;
+    const revision = arev;
+    if (!acct.loggedIn) {
+      page.subscription = page.subRequest = null;
+      paintSubscription(page);
+      return;
+    }
+    if (page.subRequest?.revision === revision) return;
+    const writing = typeof desired === "boolean";
+    const args = [page.artistId, revision];
+    if (writing) {
+      if (page.subscription?.revision !== revision) return;
+      args.push(page.subscription.channel, desired);
+    }
+    const request = page.subRequest = { revision };
+    paintSubscription(page);
+    try {
+      const state = await call("ytSubscription", ...args);
+      if (page.subRequest !== request || revision !== arev || !acct.loggedIn) return;
+      if (state?.revision !== revision || typeof state.subscribed !== "boolean" || !state.channel ||
+          (writing && (state.channel !== args[2] || state.subscribed !== desired))) {
+        throw new Error("Abonelik doğrulanamadı.");
+      }
+      page.subscription = state;
+      page.subs = state.subs || page.subs;
+      if (writing && page === sh) toast(desired ? "Abone olundu" : "Abonelikten çıkıldı");
+    } catch (error) {
+      if (page.subRequest !== request || revision !== arev) return;
+      page.subscription = null;
+      if (page === sh && (writing || desired === null)) toast(error.message, true);
+    } finally {
+      if (page.subRequest === request) {
+        page.subRequest = null;
+        paintSubscription(page);
+      }
+    }
+  }
+
+  function toggleSubscription(page) {
+    if (!page || page.subRequest) return;
+    if (!acct.loggedIn) { openSettings(); openSub("acct"); return; }
+    if (!S.online) { toast("İnternet bağlantısı yok", true); return; }
+    const state = page.subscription;
+    if (!state || state.revision !== arev) return syncSubscription(page, null);
+    if (!state.subscribed) return syncSubscription(page, true);
+    confirmDo(page.name + " aboneliğinden YouTube Music hesabında çıkılsın mı?", () => {
+      if (page === sh && page.subscription?.revision === state.revision &&
+          page.subscription.channel === state.channel && page.subscription.subscribed) {
+        syncSubscription(page, false);
+      }
+    }, "Abonelikten çık");
+  }
+
+  if (DESKTOP) window.addEventListener("focus", () => {
+    if (!document.hidden && S.online && sh?.shelves) syncSubscription(sh);
+  });
+
   function renderArtistDesk() {
     const hero = $("#sheet-hero");
     const songs = sh.songs || [];
@@ -5247,8 +5329,9 @@
       (sh.monthly ? '<div class="art-sub">' + esc(sh.monthly) + "</div>" : "") +
       '<div class="art-btns">' + (sh.shuffle || songs.length ? '<button type="button" data-hero="shuffle">' + ico("shuffle") + 'Karıştır</button>' : "") +
       (sh.radio ? '<button type="button" data-hero="radio">' + ico("mix") + 'Mix</button>' : "") +
-      (sh.subs ? '<span class="art-subs">' + esc(sh.subs) + " abone</span>" : "") +
+      '<button type="button" class="art-subs" data-hero="subscription" aria-live="polite"></button>' +
       (songs.length ? '<button class="art-menu" type="button" data-hero="artist-menu" aria-label="Şarkı seçenekleri">' + ico("more") + '</button>' : "") + "</div></div>";
+    paintSubscription(sh);
     if (img) {
       const photo = new Image();
       const fallback = sh.thumb;
