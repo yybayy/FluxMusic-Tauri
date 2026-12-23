@@ -3836,6 +3836,18 @@
     </div>`);
   }
 
+  if (DESKTOP && window.FM_WINDOWS) {
+    $('[data-sp="play"] .panel-head').insertAdjacentHTML("afterend", `
+      <div class="opt col">
+        <div class="n">Pencereyi kapatınca</div>
+        <div class="d">Arka planda çalışırken müzik devam eder. Uygulamayı kapatmak için sistem tepsisindeki Flux Music simgesine sağ tıklayıp “Tamamen çık”ı seç.</div>
+        <div class="seg" data-pref="closeToTray" role="group" aria-label="Pencereyi kapatınca">
+          <button type="button" data-v="false">Uygulamadan çık</button>
+          <button type="button" data-v="true">Arka planda çalış</button>
+        </div>
+      </div>`);
+  }
+
   function renderPrefs() {
     if (!DESKTOP) $('[data-pref="videoQuality"]').closest(".opt").hidden = prefs.playMusicVideos !== "true";
     document.documentElement.dataset.theme = prefs.theme || "midnight";
@@ -3850,7 +3862,7 @@
     const b = e.target.closest("button");
     if (!b) return;
     prefs[seg.dataset.pref] = b.dataset.v;
-    if (!seg.closest('[data-sp="privacy"]')) savePlayerPref(seg.dataset.pref, b.dataset.v);
+    if (seg.dataset.pref !== "closeToTray" && !seg.closest('[data-sp="privacy"]')) savePlayerPref(seg.dataset.pref, b.dataset.v);
     if (seg.dataset.pref === "playerAccent") savePlayerPref("playerAccent", b.dataset.v);
     else FM.setPref(seg.dataset.pref, b.dataset.v);
     if (seg.dataset.pref === "normalize" || seg.dataset.pref === "crossfadeSecs") {
