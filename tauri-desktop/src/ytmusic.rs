@@ -1605,12 +1605,18 @@ fn artist_banner_preserves_widest_landscape() {
     assert!(artist_banner(None).is_empty());
 }
 
+pub mod subscription;
+
 /// Sanatçı sayfası. (Kotlin artist)
 pub async fn artist(app: &App, id: &str) -> Result<Value, String> {
+    let revision = app.account.rev();
     let r = post(app, "browse", json!({"browseId": id}), "", false).await?;
-    let head = first(&r, "musicImmersiveHeaderRenderer")
-        .or_else(|| first(&r, "musicVisualHeaderRenderer"))
-        .or_else(|| first(&r, "musicResponsiveHeaderRenderer"));
+    let head = subscription::header(&r);
+    let subscription = if app.account.logged_in() && app.account.rev() == revision && !logged_out(&r) {
+        head.as_ref().and_then(|h| subscription::state(h, revision))
+    } else {
+        None
+    };
     let name = {
         let n = text(head.as_ref().and_then(|h| h.get("title")));
         if n.is_empty() {
@@ -1800,6 +1806,7 @@ pub async fn artist(app: &App, id: &str) -> Result<Value, String> {
         "lists": lists,
         "all": all_id,
         "banner": artist_banner(head.as_ref()),
+        "subscription": subscription,
         "subs": subs,
         "monthly": monthly,
         "radio": radio_id,

@@ -133,6 +133,7 @@ impl Bridge {
                 | "home"
                 | "similar"
                 | "artist"
+                | "ytSubscription"
                 | "syncAccount"
                 | "syncList"
                 | "scanLocal"
@@ -743,6 +744,15 @@ impl Bridge {
                     crate::sc::artist(app, id.trim_start_matches("sc:")).await
                 } else {
                     crate::ytmusic::artist(app, &id).await
+                }
+            }
+            "ytSubscription" => {
+                match tokio::time::timeout(
+                    std::time::Duration::from_secs(35),
+                    crate::ytmusic::subscription::request(app, a),
+                ).await {
+                    Ok(result) => result,
+                    Err(_) => Err("Abonelik işlemi zaman aşımına uğradı. Durumu yeniden kontrol et.".into()),
                 }
             }
             "syncAccount" => crate::ytmusic::sync_all(app).await,
