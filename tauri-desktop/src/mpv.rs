@@ -2728,6 +2728,63 @@ mod recovery_tests {
 
     #[cfg(windows)]
     #[test]
+    #[ignore = "requires bundled mpv, null output and isolated profile"]
+    fn real_mpv_crossfade() {
+        use std::time::{Duration, Instant};
+        fn until(check: impl Fn() -> bool) {
+            let deadline = Instant::now() + Duration::from_secs(6);
+            while !check() {
+                assert!(Instant::now() < deadline, "crossfade timed out");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        let data = PathBuf::from(std::env::var("FLUX_TEST_DATA").unwrap());
+        assert!(data.read_dir().unwrap().next().is_none());
+        assert!(std::env::var("FLUX_MPV_ARGS").unwrap().contains("--ao=null"));
+        let app = Arc::new(App::new(data));
+        assert!(!app.account.logged_in() && !app.sc.logged_in());
+        assert_eq!(app.prefs.get("crossfadeSecs"), "0");
+        let p = Arc::new(MpvPlayer::new(app, format!(r"\\.\pipe\flux-e15-{}", std::process::id())));
+        let rt = crate::RT.get_or_init(|| tokio::runtime::Runtime::new().unwrap());
+        rt.block_on(p.start()).unwrap();
+        silent_wav(&p);
+        let ids = ["local:a", "local:b", "local:c"].map(String::from);
+        for id in &ids {
+            let mut s = Song::new(id.clone(), id.clone(), String::new(), 10, String::new());
+            s.file = Some(p.app.data_dir.join("silent.wav").to_string_lossy().into_owned());
+            p.app.library.upsert(s);
+        }
+        p.enqueue(ids.to_vec(), "replace", 0);
+        until(|| p.is_playing() && p.build_snapshot()["audio"]["hz"] == 8000);
+        let pid = || p.mpv_pid.load(Ordering::SeqCst);
+        let first = pid();
+        p.seek(6800);
+        until(|| p.position_ms() > 7000);
+        assert!(p.inner.lock().unwrap().fade.is_none());
+        p.app.prefs.set("crossfadeSecs", "4");
+        p.apply_audio_prefs();
+        until(|| p.inner.lock().unwrap().fade.is_some());
+        p.seek(500);
+        until(|| p.position_ms() < 2000 && p.inner.lock().unwrap().fade.is_none());
+        p.set_volume(55);
+        for next in &ids[1..] {
+            let previous = pid();
+            p.seek(7900);
+            until(|| p.current_id().as_ref() == Some(next));
+            assert_ne!(pid(), previous);
+            assert_ne!(pid(), first);
+            assert!((1000..3000).contains(&p.position_ms()));
+            until(|| p.build_snapshot()["audio"]["hz"] == 8000);
+            assert_eq!(p.build_snapshot()["volume"], 55);
+            assert!(p.is_playing());
+        }
+        p.stop();
+        assert_eq!(pid(), 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
     #[ignore = "requires bundled mpv and isolated profile"]
     fn real_mpv_next() {
         use axum::{routing::get, Router};
