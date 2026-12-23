@@ -2946,9 +2946,8 @@ body {
   .desktop .mini #pb-vol::-moz-range-thumb { width: 11px; height: 11px; border: 2px solid var(--bg-0); border-radius: 50%; background: var(--accent); }
 
   /* Seek Tooltip */
-  .desktop .mini .pb-bubble {
-    position: absolute; z-index: 25;
-    top: var(--seek-y, -1.8rem); left: var(--seek-x, 50%); transform: translateX(-50%);
+  .desktop #pb-bubble {
+    position: fixed; z-index: 10000; transform: translateX(-50%);
     padding: 0.26rem 0.55rem; border: 1px solid var(--line-strong); border-radius: 6px;
     background: #101218; color: var(--text);
     font: 600 0.72rem/1 var(--mono); font-variant-numeric: tabular-nums;
@@ -4680,3 +4679,4 @@ html.desktop :is(#player, .over, .sheet).a-out {
 #quick-options :is(span, small) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #quick-options small { max-width: 45%; color: var(--text-2); }
 #quick-search footer { font-size: .78rem; color: var(--text-2); border-top: 1px solid var(--line); }
+.desktop #sc-wave .sc-t { pointer-events: none; }

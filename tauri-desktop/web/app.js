@@ -3341,6 +3341,10 @@
   let sAll = null; // masaüstü "TÜMÜ" araması: {top, items} (YT) ya da {users, items} (SC)
   let sLastQ = "";
   let searchGeneration = 0;
+  function seekFraction(clientX, rect) {
+    return rect.width > 0 ? Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)) : 0;
+  }
+
   function quickResults(data) {
     const top = data.top;
     const items = [top?.song || top, ...(top?.songs || []), ...(data.users || []), ...(data.items || [])];
@@ -5760,30 +5764,30 @@
       });
       $("#pb-speed-reset").addEventListener("click", () => applyRate(1));
     const seekBubble = $("#pb-bubble");
-    const showSeekBubble = (value) => {
-      const fraction = Math.max(0, Math.min(1, Number(value) / PB_MAX));
-      seekBubble.textContent = fmt(fraction * (S.dur || 0) / 1000);
-      const miniEl = $("#mini");
-      const mr = miniEl.getBoundingClientRect();
-      const sr = seekBar.getBoundingClientRect();
-      if (mr.width > 0 && sr.width > 0) {
-        const px = (sr.left - mr.left) + fraction * sr.width;
-        const clamped = Math.max(26, Math.min(mr.width - 26, px));
-        const topPx = (sr.top - mr.top) - 26;
-        seekBubble.style.setProperty("--seek-x", clamped.toFixed(1) + "px");
-        seekBubble.style.setProperty("--seek-y", topPx.toFixed(1) + "px");
-      } else {
-        seekBubble.style.setProperty("--seek-x", (fraction * 100) + "%");
-      }
+    // Keep the preview outside clipped player containers. Only change/click seeks.
+    document.body.append(seekBubble);
+    const hidePreview = () => { seekBubble.hidden = true; };
+    function preview(rect, fraction) {
+      if (!(S.dur > 0) || !rect.width) return hidePreview();
+      const x = rect.left + fraction * rect.width;
+      seekBubble.textContent = fmt(fraction * S.dur / 1000);
+      seekBubble.style.left = Math.max(44, Math.min(innerWidth - 44, x)) + "px";
+      seekBubble.style.top = Math.max(2, rect.top - 28) + "px";
       seekBubble.hidden = false;
-    };
-    seekBar.addEventListener("pointermove", (e) => {
-      if (pbSeekDrag) return;
-      const r = seekBar.getBoundingClientRect();
-      if (r.width > 0) showSeekBubble(Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * PB_MAX));
-    });
-    seekBar.addEventListener("pointerleave", () => { if (!pbSeekDrag && document.activeElement !== seekBar) seekBubble.hidden = true; });
-    seekBar.addEventListener("focus", () => showSeekBubble(seekBar.value));
+    }
+    for (const bar of [seekBar, $("#np-seek"), $("#sc-canvas")]) {
+      bar.addEventListener("pointermove", e => {
+        if (e.pointerType === "touch" || (bar === seekBar && pbSeekDrag)) return;
+        const rect = bar.getBoundingClientRect();
+        preview(rect, seekFraction(e.clientX, rect));
+      });
+      bar.addEventListener("pointerleave", hidePreview);
+      bar.addEventListener("pointercancel", hidePreview);
+    }
+    window.addEventListener("blur", hidePreview);
+    window.addEventListener("resize", hidePreview);
+    document.addEventListener("keydown", hidePreview, true);
+    seekBar.addEventListener("focus", () => preview(seekBar.getBoundingClientRect(), seekBar.value / PB_MAX));
     seekBar.addEventListener("blur", () => { pbSeekDrag = false; seekBubble.hidden = true; });
     seekBar.addEventListener("pointercancel", () => { pbSeekDrag = false; seekBubble.hidden = true; });
     seekBar.addEventListener("input", () => {
@@ -5791,7 +5795,7 @@
       stopPbRaf();
       seekBar.style.setProperty("--p", (seekBar.value / PB_MAX * 100) + "%");
       $("#pb-time").textContent = fmt((seekBar.value / PB_MAX) * (S.dur || 0) / 1000) + " / " + fmt((S.dur || 0) / 1000);
-      showSeekBubble(seekBar.value);
+      preview(seekBar.getBoundingClientRect(), seekBar.value / PB_MAX);
     });
     seekBar.addEventListener("change", () => {
       const targetPos = S.dur > 0 ? Math.round((seekBar.value / PB_MAX) * S.dur) : 0;
@@ -5910,7 +5914,7 @@
     $("#sc-more").addEventListener("click", () => { if (S.cur) openSongMenu(S.cur, { kind: "now" }); });
     const seekWave = (e) => {
       const r = $("#sc-canvas").getBoundingClientRect();
-      const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+      const f = seekFraction(e.clientX, r);
       if (S.dur) { FM.seek(Math.round(f * S.dur)); setTimeout(poll, 100); }
     };
     $("#sc-canvas").addEventListener("click", seekWave);

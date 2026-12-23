@@ -135,3 +135,13 @@ test("mini window waits for fullscreen exit and keeps the dialog on restore fail
   assert.equal(context.floatingPlayer.open, false);
   assert.deepEqual(calls, [true, true, false, false]);
 });
+
+test("seek preview clamps to the bar and follows its viewport offset", () => {
+  const fraction = vm.runInNewContext(app.slice(app.indexOf("  function seekFraction"),
+    app.indexOf("  function quickResults")) + "seekFraction");
+  const rect = { left: 125, width: 400 };
+  assert.equal(fraction(100, rect), 0);
+  assert.equal(fraction(225, rect), 0.25);
+  assert.equal(fraction(550, rect), 1);
+  assert.equal(fraction(150, { left: 125, width: 0 }), 0);
+});
