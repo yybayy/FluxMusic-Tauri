@@ -190,3 +190,37 @@ test("karaoke follows real intervals, gaps, backward seeks and line fallback on 
     assert.equal(first.flags.size, 0);
   }
 });
+
+test("shuffle controls stay in sync and allow restoring at the end of the queue", () => {
+  const S = { index: 0, shuffled: false };
+  const queue = ["a", "b"];
+  const buttons = {};
+  let calls = 0;
+  const $ = id => buttons[id] ||= { setAttribute(k, value) { this[k] = value; } };
+  const { renderShuffle, toggleShuffle } = vm.runInNewContext(
+    app.slice(app.indexOf("  function renderShuffle"), app.indexOf('  $("#c-shuf").addEventListener')) +
+    "({ renderShuffle, toggleShuffle })", {
+      S, queue, $, FM: { shuffleUpcoming() { calls++; } }, toast() {}, poll() {}, setTimeout() {},
+    });
+  for (const id of ["#pb-shuf", "#c-shuf"]) {
+    assert.ok(app.includes('$("' + id + '").addEventListener("click", toggleShuffle)'));
+  }
+  toggleShuffle();
+  assert.equal(calls, 0);
+  queue.push("c");
+  toggleShuffle();
+  assert.equal(calls, 1);
+  S.shuffled = true;
+  S.index = 2;
+  renderShuffle();
+  toggleShuffle();
+  assert.equal(calls, 2);
+  for (const button of Object.values(buttons)) {
+    assert.equal(button["aria-pressed"], "true");
+    assert.match(button.title, /kapat/);
+  }
+  S.shuffled = false;
+  renderShuffle();
+  assert.equal($("#c-shuf")["aria-pressed"], "false");
+  assert.equal($("#pb-shuf")["aria-pressed"], "false");
+});

@@ -4659,3 +4659,9 @@ html.desktop :is(#player, .over, .sheet).a-out {
 #quick-options small { max-width: 45%; color: var(--text-2); }
 #quick-search footer { font-size: .78rem; color: var(--text-2); border-top: 1px solid var(--line); }
 .desktop #sc-wave .sc-t { pointer-events: none; }
+
+/* Keep shuffle visible even in monochrome player themes. */
+#c-shuf[aria-pressed="true"] svg,
+#pb-shuf[aria-pressed="true"] svg {
+  border-bottom: 2px solid currentColor;
+}

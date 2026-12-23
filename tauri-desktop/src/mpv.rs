@@ -150,6 +150,8 @@ struct Inner {
     audio_watch: i64,
     preparation: Option<Preparation>,
     items: Vec<String>,
+    // Original rank per visible occurrence. Duplicate song IDs are independent.
+    original: Option<Vec<usize>>,
     index: i64,
     want: bool,
     state: i32,
@@ -175,6 +177,50 @@ struct Inner {
 }
 
 impl Inner {
+    fn insert_items(&mut self, at: usize, ids: Vec<String>, append: bool) {
+        if let Some(order) = &mut self.original {
+            let rank = if append {
+                order.iter().max().map_or(0, |r| r + 1)
+            } else if at == 0 {
+                0
+            } else {
+                order[at - 1] + 1
+            };
+            for r in order.iter_mut().filter(|r| **r >= rank) {
+                *r += ids.len();
+            }
+            order.splice(at..at, rank..rank + ids.len());
+        }
+        self.items.splice(at..at, ids);
+    }
+
+    fn append_items(&mut self, ids: Vec<String>) {
+        self.insert_items(self.items.len(), ids, true);
+    }
+
+    fn remove_item(&mut self, at: usize) -> String {
+        if let Some(order) = &mut self.original {
+            order.remove(at);
+        }
+        if at as i64 > self.index && at as i64 <= self.index + self.next_adds {
+            self.next_adds -= 1;
+        }
+        self.items.remove(at)
+    }
+
+    fn restore_order(&mut self) -> bool {
+        let Some(order) = self.original.take() else { return false };
+        let current = order.get(self.index as usize).copied();
+        let mut rows: Vec<_> = order.into_iter().zip(self.items.drain(..)).collect();
+        rows.sort_unstable_by_key(|row| row.0);
+        if let Some(rank) = current {
+            self.index = rows.partition_point(|row| row.0 < rank) as i64;
+        }
+        self.items.extend(rows.into_iter().map(|(_, id)| id));
+        self.next_adds = 0;
+        true
+    }
+
     fn upcoming(&self) -> Option<usize> {
         if self.index < 0 || self.repeat == 1 || self.items.is_empty() { return None; }
         let i = self.index as usize + 1;
@@ -290,6 +336,7 @@ impl MpvPlayer {
                 audio_watch: 0,
                 preparation: None,
                 items: Vec::new(),
+                original: None,
                 index: -1,
                 want: false,
                 state: 1,
@@ -441,7 +488,7 @@ impl MpvPlayer {
     pub fn append(self: &Arc<Self>, song: Song, start_now: bool) {
         let idx = {
             let mut g = self.inner.lock().unwrap();
-            g.items.push(song.id);
+            g.append_items(vec![song.id]);
             g.items.len() - 1
         };
         self.changed();
@@ -483,7 +530,7 @@ impl MpvPlayer {
 
     pub fn build_snapshot(&self) -> Value {
         // Read queue identity and transport state from the same revision.
-        let (id, want, state, index, count, repeat, volume, ab_a, ab_b, issue, audio) = {
+        let (id, want, state, index, count, repeat, shuffled, volume, ab_a, ab_b, issue, audio) = {
             let g = self.inner.lock().unwrap();
             (
                 g.items.get(g.index as usize).cloned(),
@@ -492,6 +539,7 @@ impl MpvPlayer {
                 g.index,
                 g.items.len() as i64,
                 g.repeat,
+                g.original.is_some(),
                 g.volume,
                 g.ab_a,
                 g.ab_b,
@@ -530,6 +578,7 @@ impl MpvPlayer {
             "pos": self.pos_ms.load(Ordering::SeqCst).max(0),
             "dur": dur_val,
             "repeat": repeat,
+            "shuffled": shuffled,
             "volume": volume,
             "audio": audio.map(|a| json!({"codec": a.codec, "hz": a.hz, "bps": a.bps})),
             "abA": ab_a,
@@ -2026,16 +2075,11 @@ impl MpvPlayer {
         }
         match mode {
             "replace" | "shuffle" => {
-                let smart = self.app.prefs.get("smartShuffle") != "false";
-                let list = if mode == "shuffle" && smart {
-                    self.smart_shuffle(ids.clone())
-                } else if mode == "shuffle" {
-                    use rand::seq::SliceRandom;
-                    let mut v = ids.clone();
-                    v.shuffle(&mut rand::thread_rng());
-                    v
-                } else {
-                    ids.clone()
+                let order = (mode == "shuffle" && ids.len() > 1)
+                    .then(|| self.shuffle_order(&ids));
+                let list = match &order {
+                    Some(rows) => rows.iter().map(|&i| ids[i].clone()).collect(),
+                    None => ids,
                 };
                 {
                     let mut g = self.inner.lock().unwrap();
@@ -2044,6 +2088,8 @@ impl MpvPlayer {
                     g.state = 1;
                     g.entry = None;
                     g.items = list;
+                    g.original = order;
+                    g.next_adds = 0;
                     g.want = true;
                 }
                 self.changed();
@@ -2060,7 +2106,7 @@ impl MpvPlayer {
                 if count == 0 {
                     {
                         let mut g = self.inner.lock().unwrap();
-                        g.items.extend(ids.clone());
+                        g.append_items(ids);
                         g.want = true;
                     }
                     self.changed();
@@ -2074,7 +2120,7 @@ impl MpvPlayer {
                         }
                         let cur = g.index.max(0) as usize;
                         let at = (cur + 1).min(g.items.len());
-                        g.items.splice(at..at, ids.clone());
+                        g.insert_items(at, ids, false);
                         g.want = true;
                         at
                     };
@@ -2087,9 +2133,9 @@ impl MpvPlayer {
                 if count == 0 {
                     {
                         let mut g = self.inner.lock().unwrap();
-                        g.items.extend(ids.clone());
-                        g.index = 0;
                         g.next_adds = ids.len() as i64 - 1;
+                        g.append_items(ids);
+                        g.index = 0;
                     }
                     self.changed();
                 } else {
@@ -2097,8 +2143,8 @@ impl MpvPlayer {
                         let mut g = self.inner.lock().unwrap();
                         let cur = g.index.max(0) as i64;
                         let at = (cur + 1 + g.next_adds).min(count as i64) as usize;
-                        g.items.splice(at..at, ids.clone());
                         g.next_adds += ids.len() as i64;
+                        g.insert_items(at, ids, false);
                     }
                     self.changed();
                 }
@@ -2107,7 +2153,7 @@ impl MpvPlayer {
                 // end, suggest
                 {
                     let mut g = self.inner.lock().unwrap();
-                    g.items.extend(ids.clone());
+                    g.append_items(ids);
                     if count_zero(&g) {
                         g.index = 0;
                     }
@@ -2124,8 +2170,10 @@ impl MpvPlayer {
             if from < 0 || to < 0 || from >= n || to >= n {
                 return;
             }
-            let it = g.items.remove(from as usize);
-            g.items.insert(to as usize, it);
+            if from == to { return; }
+            let it = g.remove_item(from as usize);
+            g.insert_items(to as usize, vec![it], to == n - 1);
+            g.next_adds = 0;
             let index = g.index;
             g.index = if from == index {
                 to
@@ -2152,7 +2200,7 @@ impl MpvPlayer {
                 return;
             }
             let iu = i as usize;
-            g.items.remove(iu);
+            g.remove_item(iu);
             if i < g.index {
                 g.index -= 1;
                 Act::Changed
@@ -2185,6 +2233,8 @@ impl MpvPlayer {
             if g.index + 1 < g.items.len() as i64 {
                 let from = (g.index + 1) as usize;
                 g.items.truncate(from);
+                if let Some(order) = &mut g.original { order.truncate(from); }
+                g.next_adds = 0;
                 true
             } else {
                 false
@@ -2202,6 +2252,8 @@ impl MpvPlayer {
             g.advance_load();
             self.send_cmd(json!(["stop"]));
             g.items.clear();
+            g.original = None;
+            g.next_adds = 0;
             g.entry = None;
             g.index = -1;
             g.state = 1;
@@ -2215,10 +2267,10 @@ impl MpvPlayer {
     /// Akıllı karıştırma: yakın zamanda çalınanları (oynatma geçmişi + son
     /// çalınanlar) arkaya at, aynı sanatçıyı art arda koyma. Kütüphane ve
     /// çalma listesi dışına çıkılmaz; yalnız verilen sıra karıştırılır.
-    fn smart_shuffle(&self, ids: Vec<String>) -> Vec<String> {
+    fn shuffle_order(&self, ids: &[String]) -> Vec<usize> {
         use rand::seq::SliceRandom;
-        if ids.len() < 3 {
-            let mut v = ids;
+        if ids.len() < 3 || self.app.prefs.get("smartShuffle") == "false" {
+            let mut v: Vec<_> = (0..ids.len()).collect();
             v.shuffle(&mut rand::thread_rng());
             return v;
         }
@@ -2240,23 +2292,23 @@ impl MpvPlayer {
                 }
             })
             .collect();
-        let mut fresh: Vec<String> = Vec::new();
-        let mut stale: Vec<String> = Vec::new();
-        for id in &ids {
+        let mut fresh: Vec<usize> = Vec::new();
+        let mut stale: Vec<usize> = Vec::new();
+        for (i, id) in ids.iter().enumerate() {
             if recent.iter().any(|r| r == id) {
-                stale.push(id.clone());
+                stale.push(i);
             } else {
-                fresh.push(id.clone());
+                fresh.push(i);
             }
         }
         let mut rng = rand::thread_rng();
         fresh.shuffle(&mut rng);
         stale.shuffle(&mut rng);
         // Aynı sanatçı art arda gelmesin: ardışık eşleşmeleri bir sonrakilerle değiştir.
-        let artist_of = |id: &str| -> String {
-            self.app.library.get(id).map(|s| s.artist.to_lowercase()).unwrap_or_default()
+        let artist_of = |i: &usize| -> String {
+            self.app.library.get(&ids[*i]).map(|s| s.artist.to_lowercase()).unwrap_or_default()
         };
-        let mut out: Vec<String> = Vec::with_capacity(ids.len());
+        let mut out: Vec<usize> = Vec::with_capacity(ids.len());
         for id in fresh.into_iter().chain(stale) {
             if let Some(last) = out.last() {
                 if !artist_of(&id).is_empty() && artist_of(&id) == artist_of(last) {
@@ -2275,36 +2327,32 @@ impl MpvPlayer {
     }
 
     pub fn shuffle_upcoming(self: &Arc<Self>) {
-        let (from, ids_now) = {
-            let g = self.inner.lock().unwrap();
-            let from = (g.index + 1).max(0) as usize;
-            if g.items.len().saturating_sub(from) < 2 {
+        let (index, items) = {
+            let mut g = self.inner.lock().unwrap();
+            if g.restore_order() {
+                drop(g);
+                self.changed();
                 return;
             }
-            (from, g.items[from..].to_vec())
-        };
-        let smart = self.app.prefs.get("smartShuffle") != "false";
-        let rest = if smart {
-            self.smart_shuffle(ids_now)
-        } else {
-            use rand::seq::SliceRandom;
-            let mut v = ids_now;
-            v.shuffle(&mut rand::thread_rng());
-            v
-        };
-        let changed = {
-            let mut g = self.inner.lock().unwrap();
-            if g.items.len().saturating_sub(from) < 2 {
-                false
-            } else {
-                g.items.truncate(from);
-                g.items.extend(rest);
-                true
+            if g.items.len().saturating_sub((g.index + 1).max(0) as usize) < 2 {
+                return;
             }
+            (g.index, g.items.clone())
         };
-        if changed {
-            self.changed();
+        // History and library lookups must stay outside the player lock.
+        let from = (index + 1).max(0) as usize;
+        let tail = self.shuffle_order(&items[from..]);
+        {
+            let mut g = self.inner.lock().unwrap();
+            if g.index != index || g.items != items || g.original.is_some() {
+                return;
+            }
+            let order: Vec<_> = (0..from).chain(tail.into_iter().map(|i| from + i)).collect();
+            g.items = order.iter().map(|&i| items[i].clone()).collect();
+            g.original = Some(order);
+            g.next_adds = 0;
         }
+        self.changed();
     }
 
     // --- durum, kayıt ---
@@ -2372,13 +2420,13 @@ impl MpvPlayer {
     }
 
     fn save(&self) {
-        let (ids, index, repeat, volume) = {
+        let (ids, index, repeat, volume, original) = {
             let g = self.inner.lock().unwrap();
-            (g.items.clone(), g.index, g.repeat, g.volume)
+            (g.items.clone(), g.index, g.repeat, g.volume, g.original.clone())
         };
         let pos = self.pos_ms.load(Ordering::SeqCst).max(0);
         let o = json!({
-            "ids": ids, "index": index, "pos": pos, "repeat": repeat, "volume": volume,
+            "ids": ids, "original": original, "index": index, "pos": pos, "repeat": repeat, "volume": volume,
         });
         write_atomic(&self.queue_file, o.to_string().as_bytes());
     }
@@ -2396,7 +2444,13 @@ impl MpvPlayer {
             Some(a) => a.clone(),
             None => return,
         };
+        let mut original = o.get("original")
+            .and_then(|v| serde_json::from_value::<Vec<usize>>(v.clone()).ok())
+            .filter(|rows| rows.len() == ids.len()
+                && rows.iter().all(|&r| r < usize::MAX / 2)
+                && rows.iter().collect::<HashSet<_>>().len() == rows.len());
         let mut idx = o.get("index").and_then(|x| x.as_i64()).unwrap_or(0);
+        let saved_index = idx;
         let mut items: Vec<String> = Vec::new();
         for (i, it) in ids.iter().enumerate() {
             let id = match it.as_str() {
@@ -2404,11 +2458,12 @@ impl MpvPlayer {
                 None => continue,
             };
             if self.app.library.get(id).is_none() {
-                if (i as i64) < idx {
+                if (i as i64) < saved_index {
                     idx -= 1;
                 }
                 continue;
             }
+            if let Some(rows) = &mut original { rows[items.len()] = rows[i]; }
             items.push(id.to_string());
         }
         if items.is_empty() {
@@ -2420,6 +2475,8 @@ impl MpvPlayer {
         let volume = o.get("volume").and_then(|x| x.as_i64()).unwrap_or(100) as i32;
         {
             let mut g = self.inner.lock().unwrap();
+            if let Some(rows) = &mut original { rows.truncate(items.len()); }
+            g.original = original;
             g.items = items;
             g.index = idx.clamp(0, n - 1);
             g.started = false;
@@ -2572,6 +2629,83 @@ mod win {
 #[cfg(test)]
 mod recovery_tests {
     use super::*;
+
+    fn queue_fixture(name: &str) -> Arc<MpvPlayer> {
+        crate::RT.get_or_init(|| tokio::runtime::Runtime::new().unwrap());
+        let data = std::env::temp_dir().join(format!("flux-{name}-{}-{}", std::process::id(), crate::util::now_ms()));
+        std::fs::create_dir(&data).unwrap();
+        Arc::new(MpvPlayer::new(Arc::new(App::new(data)), String::new()))
+    }
+
+    #[test]
+    fn shuffle_round_trip_keeps_current_occurrence_and_edits_across_restore() {
+        let p = queue_fixture("shuffle");
+        for id in ["a", "b", "c", "x", "y", "z"] {
+            p.app.library.upsert(Song::from_json(&json!({"id": id})).unwrap());
+        }
+        {
+            let mut g = p.inner.lock().unwrap();
+            g.items = ["a", "c", "a", "b"].map(String::from).to_vec();
+            g.original = Some(vec![0, 3, 2, 1]);
+            g.index = 2;
+        }
+        p.pos_ms.store(4312, Ordering::SeqCst);
+        p.enqueue(vec!["x".into()], "next", 0);
+        p.enqueue(vec!["y".into()], "next", 0);
+        p.enqueue(vec!["z".into()], "end", 0);
+        p.remove(1);
+        let restored = Arc::new(MpvPlayer::new(p.app.clone(), String::new()));
+        restored.restore();
+        assert_eq!(restored.build_snapshot()["shuffled"], true);
+        restored.shuffle_upcoming();
+        assert_eq!(restored.ids(), ["a", "b", "a", "x", "y", "z"]);
+        let state = restored.build_snapshot();
+        assert_eq!(state["index"], 2);
+        assert_eq!(state["pos"], 4312);
+        assert_eq!(state["shuffled"], false);
+    }
+
+    #[test]
+    fn shuffle_moves_and_removes_occurrences_without_reloading_the_last_track() {
+        let p = queue_fixture("moves");
+        {
+            let mut g = p.inner.lock().unwrap();
+            g.items = ["a", "c", "b", "a"].map(String::from).to_vec();
+            g.original = Some(vec![0, 3, 1, 2]);
+            g.index = 3;
+            g.load_token = 42;
+            g.want = true;
+        }
+        p.move_item(1, 0);
+        p.remove(1);
+        p.shuffle_upcoming();
+        let g = p.inner.lock().unwrap();
+        assert_eq!(g.items, ["c", "b", "a"]);
+        assert_eq!(g.index, 2);
+        assert_eq!(g.load_token, 42);
+        assert!(g.want);
+    }
+
+    #[test]
+    fn shuffle_preserves_prefix_and_can_be_disabled_after_clearing_tail() {
+        let p = queue_fixture("tail");
+        let ids = ["a", "b", "b", "c", "d"].map(String::from).to_vec();
+        p.enqueue(ids.clone(), "end", 0);
+        p.inner.lock().unwrap().index = 1;
+        for smart in ["true", "false"] {
+            p.app.prefs.set("smartShuffle", smart);
+            p.shuffle_upcoming();
+            assert_eq!(&p.ids()[..2], &ids[..2]);
+            assert!(p.inner.lock().unwrap().original.is_some());
+            p.shuffle_upcoming();
+            assert_eq!(p.ids(), ids);
+        }
+        p.shuffle_upcoming();
+        p.clear_upcoming();
+        p.shuffle_upcoming();
+        assert_eq!(p.ids(), ["a", "b"]);
+        assert!(p.inner.lock().unwrap().original.is_none());
+    }
 
     #[test]
     fn mpv_status_is_not_guessed_from_urls_or_unrelated_numbers() {

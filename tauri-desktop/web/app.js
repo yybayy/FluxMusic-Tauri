@@ -1076,7 +1076,7 @@
     sub: queue.length + " şarkı",
     items: [
       { g: "＋", t: "Playlist'e ekle", fn: () => { if (S.cur) pickList([S.cur]); else toast("çalan şarkı yok", true); } },
-      { g: "⤮", t: "Sıradakileri karıştır", fn: () => $("#c-shuf").click() },
+      { g: "⤮", t: S.shuffled ? "Karıştırmayı kapat" : "Sıradakileri karıştır", fn: () => $("#c-shuf").click() },
       { g: "◷", t: "Uyku zamanlayıcısı" + (sleepTimer ? " · " + fmt(Math.ceil((sleepTimer.deadline - Date.now()) / 1000)) : ""), fn: openSleepTimerMenu },
       { g: "≡", t: "Sırayı liste olarak kaydet", fn: () => $("#q-save").click() },
       { g: "✕", t: "Sırayı temizle", danger: true, fn: () => $("#q-clear").click() },
@@ -1621,6 +1621,7 @@
     }
     if (DESKTOP || (playerOpen && !document.hidden)) $("#np-dur").textContent = fmt(dur || (c && c.dur) || 0);
 
+    renderShuffle();
     const rep = $("#c-rep");
     rep.setAttribute("aria-pressed", String(S.repeat > 0));
     setIco(rep, S.repeat === 1 ? "repeat1" : "repeat");
@@ -2158,12 +2159,25 @@
     toast(nxt);
     setTimeout(poll, 100);
   });
-  $("#c-shuf").addEventListener("click", () => {
-    if (queue.length - (S.index + 1) < 2) { toast("karıştıracak kadar şarkı yok"); return; }
+  function renderShuffle() {
+    for (const id of ["#c-shuf", "#pb-shuf"]) {
+      const button = $(id);
+      button.setAttribute("aria-pressed", String(!!S.shuffled));
+      button.setAttribute("aria-label", "Karıştır");
+      button.title = S.shuffled ? "Karıştırmayı kapat ve özgün sıraya dön" : "Sıradakileri karıştır";
+    }
+  }
+
+  function toggleShuffle() {
+    if (!S.shuffled && queue.length - (S.index + 1) < 2) {
+      toast("karıştıracak kadar şarkı yok");
+      return;
+    }
     FM.shuffleUpcoming();
-    toast("⤮ sıradakiler karıştırıldı");
-    setTimeout(poll, 150);
-  });
+    toast(S.shuffled ? "özgün sıraya dönüldü" : "⤮ sıradakiler karıştırıldı");
+    setTimeout(poll, 100);
+  }
+  $("#c-shuf").addEventListener("click", toggleShuffle);
 
   // --- SIRA ------------------------------------------------------------------------------------
 
@@ -5213,7 +5227,7 @@
     // tüm arayüzü yeniden çizmek kaydırmayı ağırlaştırıyordu.
     const sig = [
       s.cur ? s.cur.id + (s.cur.liked ? "1" : "0") : "", s.playing, s.want, s.state,
-      s.count, s.index, s.online, s.dlActive, s.repeat, s.dur, s.volume,
+      s.count, s.index, s.online, s.dlActive, s.repeat, s.shuffled, s.dur, s.volume,
       s.qrev, s.lrev, s.arev, s.screv, s.drev, s.ytReady,
     ].join("|");
     const viewSig = !DESKTOP ? sig + "|" + !!s.cur?.wide + "|" + s.cur?.artist : sig;
@@ -6343,7 +6357,7 @@
     $("#pb-play").addEventListener("click", () => { FM.toggle(); setTimeout(poll, 100); });
     $("#pb-next").addEventListener("click", () => { FM.next(); setTimeout(poll, 100); });
     $("#pb-rep").addEventListener("click", () => { FM.repeat(); setTimeout(poll, 100); });
-    $("#pb-shuf").addEventListener("click", () => { FM.shuffleUpcoming(); toast("⤮ sıradakiler karıştırıldı"); setTimeout(poll, 100); });
+    $("#pb-shuf").addEventListener("click", toggleShuffle);
     $("#pb-open").addEventListener("click", () => { if (playerOpen) closePlayer(); else openPlayer(); });
     $("#pb-size").addEventListener("click", () => {
       const current = PLAYER_SIZES.indexOf(prefs.playerSize || "compact");
