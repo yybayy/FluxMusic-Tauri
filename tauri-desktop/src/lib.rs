@@ -35,6 +35,8 @@ pub mod util;
 mod webview_power;
 #[cfg(windows)]
 mod mini_window;
+#[cfg(windows)]
+mod tray;
 pub mod ytmusic;
 
 use std::future::Future;
@@ -593,25 +595,41 @@ fn app() {
             let event_win = win.clone();
             let backgrounded = std::sync::atomic::AtomicBool::new(false);
             #[cfg(windows)]
-            let power = webview_power::Power::new(log_app.clone(), media_player);
+            let power = webview_power::Power::new(log_app.clone(), media_player.clone());
+            let transition = Arc::new(move |_win: &tauri::WebviewWindow, hidden: bool| {
+                if backgrounded.swap(hidden, std::sync::atomic::Ordering::SeqCst) == hidden {
+                    return;
+                }
+                net::set_ui_visible(!hidden);
+                #[cfg(windows)]
+                power.transition(_win, hidden);
+                if !hidden {
+                    crate::spawn(async { net::probe_once().await });
+                }
+            });
+            #[cfg(windows)]
+            let tray_ready = tray::install(&app_handle, media_player, transition.clone())
+                .inspect_err(|_| log_app.log.add("WARN", "Sistem tepsisi kullanılamıyor"))
+                .is_ok();
             win.on_window_event(move |event| {
                 match event {
-                    tauri::WindowEvent::CloseRequested { .. } => {
+                    tauri::WindowEvent::CloseRequested { api: _api, .. } => {
+                        #[cfg(windows)]
+                        if tray_ready && log_app.prefs.get("closeToTray") == "true"
+                            && event_win.hide().is_ok()
+                        {
+                            _api.prevent_close();
+                            transition(&event_win, true);
+                            return;
+                        }
                         exit_handle.exit(0);
                         return;
                     }
                     tauri::WindowEvent::Resized(_) | tauri::WindowEvent::Focused(true) => {}
                     _ => return,
                 }
-                let Ok(hidden) = event_win.is_minimized() else { return };
-                if backgrounded.swap(hidden, std::sync::atomic::Ordering::SeqCst) == hidden {
-                    return;
-                }
-                net::set_ui_visible(!hidden);
-                #[cfg(windows)]
-                power.transition(&event_win, hidden);
-                if !hidden {
-                    crate::spawn(async { net::probe_once().await });
+                if let (Ok(minimized), Ok(visible)) = (event_win.is_minimized(), event_win.is_visible()) {
+                    transition(&event_win, minimized || !visible);
                 }
             });
             // Windows başlık çubuğunu uygulamanın koyu paletine uydur (aksan rengini ezer).

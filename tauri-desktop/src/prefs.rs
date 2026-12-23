@@ -15,6 +15,8 @@ impl Prefs {
         let mut defaults = BTreeMap::new();
         #[cfg(not(target_os = "android"))]
         defaults.insert("browserAutoLogin", "false");
+        #[cfg(windows)]
+        defaults.insert("closeToTray", "false");
         defaults.insert("quality", "high");
         defaults.insert("videoQuality", "720");
         #[cfg(target_os = "android")]

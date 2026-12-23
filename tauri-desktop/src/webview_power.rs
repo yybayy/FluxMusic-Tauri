@@ -44,7 +44,9 @@ impl Power {
         // Restore can happen between the timer firing and the UI callback running.
         let result = window.with_webview(move |webview| {
             if power.generation.load(Ordering::SeqCst) != ticket
-                || (hidden && !win.is_minimized().unwrap_or(false))
+                || (hidden
+                    && win.is_visible().unwrap_or(true)
+                    && !win.is_minimized().unwrap_or(false))
             {
                 return;
             }
