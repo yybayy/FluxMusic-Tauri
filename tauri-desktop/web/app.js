@@ -696,7 +696,7 @@
     const np = $("#np");
     const pl = $("#player");
     let show = false, r = null;
-    if (!floatingPlayer?.open && playerOpen && S.cur && S.cur.wide && el && np && pl && !pl.hidden && !np.classList.contains("lyric-mode")) {
+    if (!quickSearch?.open && !floatingPlayer?.open && playerOpen && S.cur && S.cur.wide && el && np && pl && !pl.hidden && !np.classList.contains("lyric-mode")) {
       r = el.getBoundingClientRect();
       show = r.width >= 2 && r.height >= 2 && r.bottom > 0 && r.right > 0 && r.top < window.innerHeight && r.left < window.innerWidth;
     }
@@ -770,7 +770,7 @@
     $("#now-page").scrollTop = 0;
     scheduleVideoRect();
   }
-  let floatingPlayer;
+  let floatingPlayer, quickSearch;
   function renderFloatingPlayer() {
     if (!floatingPlayer?.open) return;
     const cur = S.cur;
@@ -889,7 +889,7 @@
     $("#player-more").before(fullscreenButton);
     fullscreenButton.addEventListener("click", () => setPlayerFullscreen(!playerFullscreen));
     window.addEventListener("keydown", e => {
-      if (e.key !== "Escape" || !playerFullscreen) return;
+      if (quickSearch?.open || e.key !== "Escape" || !playerFullscreen) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       setPlayerFullscreen(false);
@@ -3341,6 +3341,164 @@
   let sAll = null; // masaüstü "TÜMÜ" araması: {top, items} (YT) ya da {users, items} (SC)
   let sLastQ = "";
   let searchGeneration = 0;
+  function quickResults(data) {
+    const top = data.top;
+    const items = [top?.song || top, ...(top?.songs || []), ...(data.users || []), ...(data.items || [])];
+    return items.filter(Boolean);
+  }
+
+  function setupQuickSearch() {
+    const dialog = document.createElement("dialog");
+    quickSearch = dialog;
+    dialog.id = "quick-search";
+    dialog.setAttribute("aria-label", "Hızlı arama");
+    dialog.innerHTML = `
+      <header><input type="text" role="combobox" aria-label="Şarkı, sanatçı, liste veya komut ara"
+        aria-expanded="true" aria-controls="quick-options" aria-autocomplete="list"
+        autocomplete="off" spellcheck="false" placeholder="Şarkı, sanatçı, liste veya komut ara" autofocus>
+        <button type="button" aria-label="Kapat">Esc</button></header>
+      <div id="quick-options" role="listbox" aria-label="Sonuçlar"></div>
+      <footer><span role="status"></span><span>↑ ↓ Seç · Enter Aç · &gt; Komutlar</span></footer>`;
+    document.body.append(dialog);
+    const input = dialog.querySelector("input");
+    const list = dialog.querySelector("#quick-options");
+    const status = dialog.querySelector("[role=status]");
+    let rows = [], index = -1, timer, generation = 0;
+    const fold = value => String(value || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replaceAll("ı", "i");
+    function select(i) {
+      list.children[index]?.setAttribute("aria-selected", "false");
+      index = i;
+      const el = list.children[i];
+      if (!el) return input.removeAttribute("aria-activedescendant");
+      el.setAttribute("aria-selected", "true");
+      input.setAttribute("aria-activedescendant", el.id);
+      el.scrollIntoView({ block: "nearest" });
+    }
+    function render(message) {
+      list.innerHTML = rows.map(({ title, label }, i) =>
+        `<div role="option" id="quick-${i}" data-index="${i}"><span>${esc(title)}</span><small>${esc(label)}</small></div>`).join("");
+      select(rows.length ? Math.max(0, index) : -1);
+      status.textContent = message || (rows.length ? rows.length + " sonuç" : "Sonuç yok");
+    }
+    function dismiss() {
+      clearTimeout(timer);
+      generation++;
+      dialog.close();
+      rows = [];
+      list.replaceChildren();
+      input.value = "";
+      scheduleVideoRect();
+    }
+    function activate(i) {
+      const row = rows[i];
+      if (!row) return;
+      dismiss();
+      if (row.navigate) { closePlayer(true); closeSettings(); closeSheetAll(); }
+      row.run();
+    }
+    function search() {
+      clearTimeout(timer);
+      const request = ++generation;
+      const mode = MODE;
+      const raw = input.value.trim();
+      const commandsOnly = raw.startsWith(">");
+      const q = fold(commandsOnly ? raw.slice(1).trim() : raw);
+      const matches = title => fold(title).includes(q);
+      rows = [];
+      index = -1;
+      function command(title, run, navigate = false) {
+        if (matches(title)) rows.push({ title, label: "Komut", run, navigate });
+      }
+      if (S.cur) {
+        command("Oynat / duraklat", () => $("#pb-play").click());
+        command("Sonraki şarkı", () => $("#pb-next").click());
+        command("Önceki şarkı", () => $("#pb-prev").click());
+      }
+      command("Ana sayfa", () => go("home"), true);
+      command("Kitaplık", () => go("lib"), true);
+      command("Ayarlar", openSettings, true);
+      if (!q || commandsOnly) return render();
+      const seen = new Set();
+      function add(item) {
+        const { kind, title, thumb, id, artist } = item;
+        if (!title) return;
+        let key, label, run, navigate = true;
+        if (kind === "artist" && (artist || id)) {
+          key = "artist:" + (artist || id);
+          label = "Sanatçı";
+          run = () => openArtist(artist || id, title, thumb);
+        } else if (kind === "pl") {
+          key = "pl:" + id;
+          label = "Listen";
+          run = () => openPlaylist(id);
+        } else if ((kind === "list" || kind === "album") && (item.list || item.url)) {
+          const ref = item.list || item.url;
+          key = "list:" + ref;
+          label = kind === "album" ? "Albüm" : "Liste";
+          run = () => openYtList(ref, title, thumb);
+        } else if ((!kind || kind === "song" || kind === "video") && id) {
+          key = "song:" + id;
+          label = artist || "Şarkı";
+          navigate = false;
+          run = () => enqueue([item], "now");
+        } else return;
+        if (seen.has(key)) return;
+        seen.add(key);
+        rows.push({ title, label, run, navigate });
+      }
+      for (const p of desktopLists) {
+        if ((!HAS_SC || !!p.sc === (mode === "sc")) && matches(p.name)) add({ kind: "pl", title: p.name, id: p.id });
+        if (rows.length >= 10) break;
+      }
+      for (const song of lib) {
+        if ((!srcOf(song) || srcOf(song) === mode) && (matches(song.title) || matches(song.artist))) add(song);
+        if (rows.length >= 20) break;
+      }
+      if (!S.online || raw.length < 2) return render(!rows.length && S.online ? "En az iki karakter yazın" : "");
+      render("Aranıyor…");
+      const current = () => dialog.open && request === generation && mode === MODE;
+      timer = setTimeout(async () => {
+        try {
+          const data = await call("searchAll", raw, mode);
+          if (!current()) return;
+          quickResults(data || {}).forEach(add);
+          render();
+        } catch {
+          if (current()) render("Çevrimiçi arama başarısız");
+        }
+      }, 300);
+    }
+    dialog.querySelector("button").onclick = dismiss;
+    dialog.oncancel = e => { e.preventDefault(); dismiss(); };
+    input.oninput = search;
+    list.onclick = e => {
+      const option = e.target.closest("[role=option]");
+      if (option) activate(Number(option.dataset.index));
+    };
+    window.addEventListener("keydown", e => {
+      if (e.isComposing) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "p") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (!dialog.open) {
+          dialog.showModal();
+          scheduleVideoRect();
+          search();
+        }
+        input.select();
+      } else if (dialog.open) {
+        e.stopImmediatePropagation();
+        if (e.key === "Escape") { e.preventDefault(); dismiss(); }
+        else if (e.target === input && e.key === "Enter") { e.preventDefault(); activate(index); }
+        else if (e.target === input && ["ArrowUp", "ArrowDown"].includes(e.key)) {
+          e.preventDefault();
+          if (rows.length) select((index + (e.key === "ArrowUp" ? -1 : 1) + rows.length) % rows.length);
+        }
+      }
+    }, true);
+  }
+
+
   function resetDeskSearch() {
     clearTimeout(sTimer);
     searchGeneration++;
@@ -5501,7 +5659,8 @@
     $(".topbar").insertBefore($("#s-form"), $("#gear"));
     $("#s-q").setAttribute("aria-label", "Müzik ara");
     $("#s-q").setAttribute("aria-keyshortcuts", "Control+k");
-    $("#s-q").title = "Ara (Ctrl+K)";
+    setupQuickSearch();
+    $("#s-q").title = "Ara (Ctrl+K) · Hızlı arama (Ctrl+P)";
     $("#s-q").addEventListener("focus", () => { if (tab !== "search" && $("#s-q").value.trim()) go("search"); });
     // Üst çubuktan arama yapınca açık sayfayı kapatıp sonuçları göster.
     $("#s-form").addEventListener("submit", () => { closePlayer(true); closeSettings(); closeSheetAll(); if (tab !== "search") go("search"); });

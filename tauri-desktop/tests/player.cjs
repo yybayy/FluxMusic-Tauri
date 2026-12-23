@@ -70,8 +70,9 @@ test("Windows fullscreen exits before closing the player and preserves an exit o
     setAttribute(name, value) { this[name] = value; },
   };
   const source = app.slice(app.indexOf("  let playerFullscreen"), app.indexOf("  let setPage"));
+  const quickSearch = { open: true };
   const close = vm.runInNewContext(source + "closePlayer", {
-    DESKTOP: true, playerOpen: true,
+    DESKTOP: true, playerOpen: true, quickSearch,
     window: {
       FM_WINDOWS: true,
       FM: { playerFullscreen(on) { calls.push(on); return accepted; } },
@@ -84,6 +85,9 @@ test("Windows fullscreen exits before closing the player and preserves an exit o
   });
   click();
   assert.match(button["aria-label"], /Esc/);
+  escape({ key: "Escape" });
+  assert.deepEqual(calls, [true]);
+  quickSearch.open = false;
   let stopped = false;
   escape({ key: "Escape", preventDefault() {}, stopImmediatePropagation() { stopped = true; } });
   assert.ok(stopped);
