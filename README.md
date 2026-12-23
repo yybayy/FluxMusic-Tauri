@@ -1,160 +1,112 @@
 # FluxMusic (Tauri)
 
-Unofficial desktop and mobile player for YouTube Music and SoundCloud.
+[Türkçe](README.tr.md) · [Windows and Android downloads](https://github.com/yybayy/FluxMusic-Tauri/releases/tag/v0.1.2)
 
-**Based on [FluxTheDew/FluxMusic](https://github.com/FluxTheDew/FluxMusic).**
-This repository is a Tauri 2 + Rust rewrite of that project. The original
-project used Kotlin (Android) and a Java desktop app with NewPipeExtractor.
-This version keeps the same web interface idea, but uses a Rust core,
-mpv on desktop, and Media3 (ExoPlayer) on Android.
+FluxMusic is an unofficial YouTube Music and SoundCloud player based on
+[FluxTheDew/FluxMusic](https://github.com/FluxTheDew/FluxMusic). This rewrite uses
+Tauri 2 and Rust, with mpv on desktop and Media3 (ExoPlayer) on Android.
 
-![Desktop](docs/screenshots/desktop-player.png)
+## Install v0.1.2
 
-## Features
+**Windows x64** requires Microsoft Edge WebView2. Run the
+[installer](https://github.com/yybayy/FluxMusic-Tauri/releases/download/v0.1.2/FluxMusic_0.1.2_windows_x64-setup.exe)
+or extract the **entire** [portable ZIP](https://github.com/yybayy/FluxMusic-Tauri/releases/download/v0.1.2/FluxMusic_0.1.2_windows_x64-portable.zip)
+and start `FluxMusic.exe`. Keep mpv and yt-dlp alongside the app as packaged.
+Compare the download's SHA-256 with [checksums.txt](https://github.com/yybayy/FluxMusic-Tauri/releases/download/v0.1.2/checksums.txt).
 
-Verified in the code in this repository:
+**Android 7.0+ (ARM64)** · Download the [APK](https://github.com/yybayy/FluxMusic-Tauri/releases/download/v0.1.2/FluxMusic-android-v0.1.2.apk)
+and compare its [SHA-256](https://github.com/yybayy/FluxMusic-Tauri/releases/download/v0.1.2/FluxMusic-android-v0.1.2.apk.sha256).
+Open the APK and, if prompted, allow installation from that browser or file manager.
+You can revoke the permission afterwards.
 
-- Tauri 2 + Rust core (`tauri-desktop/src/`), web UI in `tauri-desktop/web/`
-- Windows desktop (NSIS setup) and Android (arm64 APK, Media3 playback)
-- YouTube Music and SoundCloud in one UI, with a source switch
-- Queue: play, pause, next/previous, seek, jump, repeat (off / one / all),
-  shuffle upcoming, clear queue, save/restore queue on restart
-- Autoplay / suggestions: automatic next tracks and suggestion chips
-- Playback speed (0.5x to 2.0x), volume, sleep timer
-- Library, likes, downloads, playlists (create, rename, delete, reorder)
-- Account login for YouTube Music and SoundCloud (browser-based login flow,
-  cookies kept on the device; on Windows the protected store uses DPAPI)
-- Lyrics view, artist pages, search with filters, home feed
-- Dynamic accent colour from the cover art (player accent mode)
-- Last.fm scrobbling (optional, off unless connected)
-- Local files scan, download folder selection
-- Low-resource optimisations: hidden/minimized UI polling pauses,
-  Windows WebView2 suspend + low-memory mode and process power throttling
-  in the background, shared HTTP client, sparse network probing,
-  mobile rendering without heavy blur effects
-- Update check (manual install from GitHub Releases assets)
-- Diagnostics logbook in the settings
+The APK (1002) uses the same debug signing certificate as v0.1.1.
+The v0.1.0 signature differs. Back up local data before uninstalling v0.1.0
+because removal clears app data. Installation on a device was untested for v0.1.2.
 
-Not claimed: ad blocking, DRM bypass, or premium features. Playback uses
-public streams resolved by yt-dlp (desktop) / NewPipeExtractor (Android).
+**Updates are manual.** Check [GitHub Releases](https://github.com/yybayy/FluxMusic-Tauri/releases) and install the
+desired package. The in-app check reports “güncel” without querying GitHub.
+Linux is experimental and has no v0.1.2 package. The Linux headless CI test failed.
 
-## Screenshots
+## Listening
 
-| Home | Player |
-| --- | --- |
-| ![Home](docs/screenshots/desktop-home.png) | ![Player](docs/screenshots/desktop-player.png) |
+Switch sources to search for tracks, artists and albums. Manage playlists,
+likes and downloads, reorder the queue, shuffle upcoming tracks or set a sleep
+timer. Desktop also supports scanning local music folders. Android uses a
+mini player and a full player with light and dark themes.
 
-| Video player | Playlist |
-| --- | --- |
-| ![Video player](docs/screenshots/desktop-video-player.png) | ![Playlist](docs/screenshots/desktop-playlist.png) |
+Availability varies by provider, region and account. Streams can expire or
+return HTTP 403. Transitions may have gaps. Android video playback was untested on v0.1.2.
+SoundCloud search returned no results in an earlier Android test.
+FluxMusic has no Last.fm scrobbling integration.
 
-| Lyrics | Discover |
-| --- | --- |
-| ![Lyrics](docs/screenshots/desktop-lyrics.png) | ![Discover](docs/screenshots/desktop-discover.png) |
+[Desktop player](docs/screenshots/desktop-player.png) · [Android player](docs/screenshots/06-oynatici.jpg)
+(earlier builds)
 
-## Android
+## Development branch
 
-[Download FluxMusic-android-v0.1.1.apk](../../releases/download/v0.1.1/FluxMusic-android-v0.1.1.apk)
-for ARM64 devices running Android 7 or later. The [release page](../../releases/tag/v0.1.1)
-includes the SHA-256 checksum.
+The following changes are in `masaustu-iyilestirme` and are absent from the
+published v0.1.2 packages, even where the version label matches.
 
-**Upgrading from the GitHub v0.1.0 APK?** This build uses a debug signing key.
-Android cannot install it over the previous release signed with a different key.
-Back up your local data before uninstalling that version. Uninstalling clears app data.
+- **Windows** · Toggle full screen or the always-on-top mini player. Esc returns
+  to the previous view. Closing exits by default. Enable background playback in
+  Settings → Playback and use “Tamamen çık” in the tray to quit.
+- **Desktop** · Resize or collapse the sidebar. Ctrl+K focuses search. Ctrl+P
+  finds tracks, artists, playlists and commands. Type `>` for commands only.
+  Hover over the seek bar to preview a time. Playback settings show available
+  codec, bitrate and sample rate data. Audio crossfade defaults to off and
+  offers 4, 8 or 12 seconds when the next track is ready.
+- **Lyrics and history** · Word highlighting requires source timestamps.
+  Otherwise synced lines remain available where supplied. Daily, weekly,
+  monthly and yearly rankings use up to 2,000 local history records.
+  Hide a track or artist from recommendations and undo it in Playback settings
+  without changing the library or provider account.
 
-Open the APK. If Android prompts you, allow your browser or file manager to
-install unknown apps. You can revoke that permission after installation.
+## Privacy
 
-### Mobile features
+**Windows v0.1.2** can detect a browser session automatically in the default
+profile and share track details with a running Discord client. A custom
+`--data` directory disables automatic browser detection only.
 
-- Switch between YouTube Music and SoundCloud. Search by song, artist or album.
-- Browse an artist's top tracks and open albums without leaving the mini player.
-- Follow synced lyrics when available or tap the cover to return to the full player.
-- Choose a light or dark theme. The player gradient follows the cover colours.
+**Desktop development builds** default to both options off under Settings →
+Privacy. If allowed, browser detection can read YouTube session cookies on
+later launches, validate them with Google and save the session. Revoking
+permission leaves an existing login active. Discord can show a generic
+listening status or share track, artist, artwork, timing and a link.
 
-| Home | Home in light mode |
-| --- | --- |
-| ![Home](docs/screenshots/01-ana-sayfa.jpg) | ![Home in light mode](docs/screenshots/10-ana-sayfa-acik.jpg) |
-
-| Search | Artist | Album |
-| --- | --- | --- |
-| ![Search](docs/screenshots/02-kesfet.jpg) | ![Artist](docs/screenshots/04-sanatci.jpg) | ![Album](docs/screenshots/05-album.jpg) |
-
-| Player | Synced lyrics | Player in light mode |
-| --- | --- | --- |
-| ![Player](docs/screenshots/06-oynatici.jpg) | ![Synced lyrics](docs/screenshots/07-sozler.jpg) | ![Player in light mode](docs/screenshots/11-oynatici-acik.jpg) |
-
-| Settings | SoundCloud search |
-| --- | --- |
-| ![Settings](docs/screenshots/08-ayarlar.jpg) | ![SoundCloud search](docs/screenshots/09-soundcloud.jpg) |
-
-### Known limitations
-
-- Playback is not fully gapless. A track may show an HTTP error before playback starts.
-- Settings may show v0.1.0 even though Android reports v0.1.1 (1001).
-- Some player controls and lyrics have low contrast in light mode.
-- SoundCloud search returned no results in our device test. SoundCloud playback
-  and music video playback were not tested in this build.
-
-## Install
-
-### Windows
-
-Download `FluxMusic_0.1.2_windows_x64-setup.exe` from the
-[Windows v0.1.2 release](../../releases/tag/v0.1.2) and run the installer.
-It bundles mpv and yt-dlp. WebView2 is required (already present on
-most Windows 10/11 machines; the installer can fetch it).
-
-### Android
-
-See [Android](#android) for the APK, signing information and installation steps.
-
-### Linux
-
-Experimental. CI checks passed on 2026-12-13 (build, `cargo test`,
-xvfb smoke start without crash), but audio playback and account
-login were **not** tested on a real Linux desktop. Use at your own risk.
-
-When published, Linux needs the system packages `mpv` and `yt-dlp`:
-
-```sh
-sudo apt install mpv yt-dlp
-```
-
-mpv is **not** embedded in the Linux bundles on purpose.
+History, preferences and saved sessions use local storage. Searches and
+playback contact external services. With Ctrl+P, queries of two or more
+characters can reach the selected provider. Use `>` for local commands.
+Keep account data, logs and unredacted screenshots private.
 
 ## Build from source
 
-Requirements:
-
-- Rust (stable) and Node.js 20+
-- Windows: WebView2 runtime
-- Android: JDK 17, Android SDK + NDK (`ANDROID_HOME`, `NDK_HOME`)
-- Linux (Ubuntu 22.04): `libwebkit2gtk-4.1-dev libgtk-3-dev
-  libayatana-appindicator3-dev librsvg2-dev libsoup-3.0-dev libssl-dev
-  pkg-config mpv yt-dlp`
+Use stable Rust and Node.js 20+. On Windows install the MSVC C++ build tools
+and WebView2. Supply `mpv/mpv.exe`, `mpv/vulkan-1.dll` and `yt-dlp.exe` under
+`tauri-desktop/` as listed in [the Windows configuration](tauri-desktop/tauri.windows.conf.json).
+These binaries are outside Git.
 
 ```sh
 cd tauri-desktop
-npm install
-npm run tauri dev        # development
-npm run tauri build      # Windows NSIS installer
+npm ci
+npm run dev
+# Windows NSIS
+npm run build
 ```
 
-Android (signed release, keystore via environment — never commit it):
+For Android, use JDK 21, Android SDK 37, the NDK, `ANDROID_HOME` and `NDK_HOME`.
+From `tauri-desktop/` run the following commands.
 
 ```sh
-cd tauri-desktop
-# FLUX_KEYSTORE, FLUX_KEYSTORE_PASS, FLUX_KEY_PASS, FLUX_KEY_ALIAS must be set
-npx tauri android build --apk --target aarch64
+rustup target add aarch64-linux-android
+npm run tauri -- android build --debug --target aarch64
 ```
 
-Linux:
+The Android config defaults to 0.1.1. The published build used a separate
+version override. Configure release signing explicitly before distribution.
+Gradle falls back to debug signing if the release keystore is missing.
 
-```sh
-cd tauri-desktop
-npx tauri build --bundles appimage,deb
-```
+For Linux, see the [CI dependencies and build steps](.github/workflows/build-linux.yml).
+Install system mpv and yt-dlp.
 
 ## Legal notice
 
