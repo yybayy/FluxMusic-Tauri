@@ -1,6 +1,8 @@
 """Windows release smoke test. Run python tests/mini_displays.py with psutil
 and playwright installed. Exit 2 means mixed-DPI coverage is still missing.
+Use --require-mixed-dpi to skip launching Flux Music on unsuitable desktops.
 """
+import argparse
 import ctypes as c
 from ctypes.wintypes import HWND, RECT
 import json
@@ -40,6 +42,29 @@ def work_areas():
     assert user.EnumDisplayMonitors(None, None, collect, 0)
     assert areas and len(areas) == user.GetSystemMetrics(80)
     return areas
+
+
+def probe_dpi(area):
+    # A hidden per-monitor-aware window uses the same DPI query as the player.
+    left, top, right, bottom = area
+    user.CreateWindowExW.restype = HWND
+    h = HWND(user.CreateWindowExW(0, "STATIC", "", 0x80000000,
+                                  (left + right) // 2, (top + bottom) // 2,
+                                  1, 1, None, None, None, None))
+    if not h:
+        raise c.WinError()
+    try:
+        dpi = user.GetDpiForWindow(h)
+        assert dpi
+        return dpi
+    finally:
+        assert user.DestroyWindow(h)
+
+
+def require_mixed(readings):
+    if len(set(readings)) < 2:
+        print("Incomplete: two extended displays with different DPI required")
+        raise SystemExit(2)
 
 
 def window_for(pid):
@@ -147,8 +172,6 @@ def listening():
 
 
 def run(folder):
-    user.SetThreadDpiAwarenessContext.restype = c.c_void_p
-    assert user.SetThreadDpiAwarenessContext(c.c_void_p(-4))
     assert not (release / "web/index.html").exists(), "External web override"
     for name in ("data", "a", "l"):
         (folder / name).mkdir()
@@ -188,9 +211,16 @@ def run(folder):
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run without -O to enable checks")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--require-mixed-dpi", action="store_true")
+    args = parser.parse_args()
+    user.SetThreadDpiAwarenessContext.restype = c.c_void_p
+    assert user.SetThreadDpiAwarenessContext(c.c_void_p(-4))
+    if args.require_mixed_dpi:
+        probes = [probe_dpi(area) for area in work_areas()]
+        print("preflight displays", len(probes), "DPI", probes)
+        require_mixed(probes)
     with tempfile.TemporaryDirectory(prefix="E12-") as tmp:
         readings = run(Path(tmp))
     print("checked displays", len(readings), "DPI", readings)
-    if len(set(readings)) < 2:
-        print("Incomplete: two extended displays with different DPI required")
-        raise SystemExit(2)
+    require_mixed(readings)
