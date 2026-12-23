@@ -563,7 +563,7 @@ textarea.field:focus { border-color: var(--accent); }
 .np-ab i { position: absolute; top: 0; width: 2px; height: 8px; background: var(--red); border-radius: 1px; transform: translateX(-1px); }
 .np-ab i::after { content: attr(data-l); position: absolute; top: -14px; left: 50%; transform: translateX(-50%); font: 700 0.6rem/1 var(--mono); color: var(--red); }
 .np-abctl { display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center; margin-top: 0.35rem; }
-.ls-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.55rem; margin: 0.7rem 0 0.9rem; }
+.ls-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr)); gap: 0.55rem; margin: 0.7rem 0 0.9rem; }
 .ls-cell { border: 1px solid var(--line); border-radius: 16px; padding: 0.85rem 0.5rem; text-align: center; background: var(--panel); display: flex; flex-direction: column; gap: 0.2rem; align-items: center; justify-content: center; }
 .ls-cell b { display: block; font: 700 1.25rem/1.15 var(--mono); color: var(--text); letter-spacing: -0.01em; }
 .ls-cell span { font: 600 0.62rem/1.2 var(--mono); color: var(--text-3); text-transform: uppercase; letter-spacing: 0.09em; }

@@ -818,7 +818,9 @@ impl Bridge {
                 let u = ostr(a, 1);
                 crate::sc::resolve_track(app, &u).await
             }
-            "listenStats" => Ok(app.history.stats()),
+            "listenStats" => serde_json::from_str(&ostr(a, 1))
+                .map(|bounds| app.history.stats(bounds, &ostr(a, 2)))
+                .map_err(|_| "Geçersiz tarih aralığı".to_string()),
             "playHistory" => Ok(app.history.recent(100)),
             "clearHistory" => {
                 app.history.clear();

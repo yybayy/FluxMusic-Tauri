@@ -6065,7 +6065,15 @@
     if (sec < 86400) return (sec / 3600).toFixed(1).replace(".", ",") + " sa";
     return (sec / 86400).toFixed(1).replace(".", ",") + " gun";
   }
+  function calendarBounds(now) {
+    const y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+    const midnight = offset => new Date(y, m, d + offset).getTime();
+    return [...Array.from({ length: 8 }, (_, i) => midnight(i - 6)),
+      +new Date(y, m, 1), +new Date(y, 0, 1), midnight(-((now.getDay() + 6) % 7))];
+  }
+  let listenPeriod = "all", statsRequest = 0;
   function renderListenStats() {
+    const request = ++statsRequest;
     const host = $("#listen-stats");
     const hist = $("#play-history");
     if (!host) return;
@@ -6109,7 +6117,8 @@
         el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); play(recs.find((x) => x.id === el.dataset.histId)); } });
       });
     };
-    call("listenStats").then((st) => {
+    call("listenStats", JSON.stringify(calendarBounds(new Date())), listenPeriod).then((st) => {
+      if (request !== statsRequest) return;
       if (!st || !st.count) {
         host.innerHTML = '<div class="ls-empty"><div class="ls-empty-ico">♪</div><p>Henüz dinleme kaydı yok.<br><span>Bir şarkı çalınca burada görünecek.</span></p></div>';
         renderHist([]);
@@ -6140,14 +6149,21 @@
           '<span class="badge">' + fmtDur(a.secs) + "</span></div>";
       }).join("");
       host.innerHTML =
-        '<div class="ls-grid">' +
-        '<div class="ls-cell is-accent"><b>' + fmtDur(st.todaySecs) + "</b><span>bugün</span></div>" +
-        '<div class="ls-cell"><b>' + fmtDur(st.weekSecs) + "</b><span>bu hafta</span></div>" +
-        '<div class="ls-cell"><b>' + fmtDur(st.totalSecs) + "</b><span>toplam</span></div>" +
-        "</div>" +
-        '<div class="ls-days-wrap"><div class="ls-days">' + dayBars + "</div></div>" +
-        (songsHtml ? '<div class="panel-head ls-head"><h2>EN ÇOK DİNLENENLER</h2><span class="ls-sub">son 7 gün ağırlıklı</span></div><div class="list ls-list">' + songsHtml + "</div>" : "") +
+        '<div class="ls-grid" role="group" aria-label="Dinleme dönemi">' +
+        [["day", "Bugün", st.todaySecs], ["week", "Bu hafta", st.weekSecs],
+         ["month", "Bu ay", st.monthSecs], ["year", "Bu yıl", st.yearSecs], ["all", "Toplam", st.totalSecs]]
+          .map(([key, label, secs]) => '<button type="button" class="ls-cell' + (key === listenPeriod ? " is-accent" : "") +
+            '" data-period="' + key + '" aria-pressed="' + (key === listenPeriod) + '"><b>' + fmtDur(secs) + '</b><span>' + label + '</span></button>').join("") +
+        '</div><div class="ls-days-wrap"><span class="ls-sub">Son 7 gün</span><div class="ls-days">' + dayBars + "</div></div>" +
+        (st.periodCount === 0 ? '<p class="muted">Bu dönemde dinleme kaydı yok.</p>' : "") +
+        (songsHtml ? '<div class="panel-head ls-head"><h2>EN ÇOK DİNLENENLER</h2></div><div class="list ls-list">' + songsHtml + "</div>" : "") +
         (artistsHtml ? '<div class="panel-head ls-head"><h2>EN ÇOK DİNLENEN SANATÇILAR</h2></div>' + artistsHtml : "");
+      host.querySelectorAll("[data-period]").forEach(button => {
+        button.onclick = () => {
+          listenPeriod = button.dataset.period;
+          renderListenStats();
+        };
+      });
       host.querySelectorAll("[data-lstats-song]").forEach((el) => {
         const go = () => {
           const song = (st.topSongs || []).find((x) => x.id === el.dataset.lstatsSong);
@@ -6157,6 +6173,7 @@
         el.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } });
       });
     }).catch(() => {
+      if (request !== statsRequest) return;
       host.innerHTML = '<p class="muted mono" style="font-size:.78rem">istatistik okunamadı</p>';
     });
     if (hist) {

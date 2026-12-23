@@ -4,8 +4,7 @@
 // en fazla 2000 kayıt tutulur. Yazma yalnızca dinlenen süre biriktiğinde ya da
 // flush çağrıldığında olur; normal çalma sırasında her saniye diske yazılmaz.
 //
-// Zaman: `at` UTC epoch ms. Günlük/haftalık sınırlar yerel saate göre
-// hesaplanır (bkz. local_day_start).
+// Zaman: `at` UTC epoch ms. WebView yerel takvim sınırlarını epoch ms olarak gönderir.
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -131,32 +130,34 @@ impl History {
         Value::Array(arr)
     }
 
-    /// İstatistik: toplam süre, bugün ve bu haftanın süresi, en çok dinlenen
-    /// şarkılar ve sanatçılar, son 7 günün günlük süreleri.
-    pub fn stats(&self) -> Value {
-        let now = crate::util::now_ms();
-        let day_ms = 86_400_000_i64;
-        let today_start = local_day_start(now);
-        let week_start = today_start - 6 * day_ms;
+    // Seven local midnights ending today, tomorrow, month start year and Monday starts.
+    pub fn stats(&self, bounds: [i64; 11], period: &str) -> Value {
+        let [.., today, tomorrow, month, year, monday] = bounds;
+        let starts = [today, monday, month, year, i64::MIN];
+        let selected = ["day", "week", "month", "year", "all"]
+            .iter().position(|&key| key == period).unwrap_or(4);
         let v = self.recs.lock().unwrap();
-        let mut total = 0_i64;
-        let mut today = 0_i64;
-        let mut week = 0_i64;
+        let mut totals = [0_i64; 5];
+        let mut count = 0;
         let mut by_song: HashMap<String, (i64, i64, String, String, String)> = HashMap::new();
         let mut by_artist: HashMap<String, i64> = HashMap::new();
         let mut days = vec![0_i64; 7];
         for r in v.iter() {
-            total += r.secs;
-            if r.at >= today_start {
-                today += r.secs;
+            if r.at >= tomorrow {
+                continue;
             }
-            if r.at >= week_start {
-                week += r.secs;
-                let idx = ((r.at - week_start) / day_ms) as usize;
-                if idx < 7 {
-                    days[idx] += r.secs;
+            for (total, start) in totals.iter_mut().zip(starts) {
+                if r.at >= start {
+                    *total += r.secs;
                 }
             }
+            if let Some(i) = bounds[..7].iter().rposition(|&start| r.at >= start) {
+                days[i] += r.secs;
+            }
+            if r.at < starts[selected] {
+                continue;
+            }
+            count += 1;
             let e = by_song.entry(r.id.clone()).or_insert((0, 0, r.title.clone(), r.artist.clone(), r.album.clone()));
             e.0 += r.secs;
             e.1 += 1;
@@ -164,7 +165,6 @@ impl History {
                 *by_artist.entry(r.artist.clone()).or_insert(0) += r.secs;
             }
         }
-        let day_starts: Vec<i64> = (0..7).map(|i| week_start + i as i64 * day_ms).collect();
         let mut songs: Vec<Value> = by_song
             .into_iter()
             .map(|(id, (secs, plays, title, artist, album))| {
@@ -184,11 +184,10 @@ impl History {
         });
         artists.truncate(10);
         json!({
-            "totalSecs": total,
-            "todaySecs": today,
-            "weekSecs": week,
+            "totalSecs": totals[4], "todaySecs": totals[0], "weekSecs": totals[1],
+            "monthSecs": totals[2], "yearSecs": totals[3], "periodCount": count,
             "days": days,
-            "dayStarts": day_starts,
+            "dayStarts": &bounds[..7],
             "topSongs": songs,
             "topArtists": artists,
             "count": v.len(),
@@ -210,40 +209,6 @@ impl History {
 
 fn rec_json(r: &Rec) -> Value {
     json!({"id": r.id, "title": r.title, "artist": r.artist, "album": r.album, "at": r.at, "secs": r.secs})
-}
-
-/// Verilen epoch ms'in ait olduğu yerel günün başlangıcı (epoch ms).
-/// Windows: GetLocalTime. Diğerlerinde UTC gün başı (yerel saat yalnızca
-/// Windows masaüstünde kritik; Android/Linux'ta UTC kabul edilebilir).
-fn local_day_start(now_ms: i64) -> i64 {
-    #[cfg(windows)]
-    {
-        use windows_sys::Win32::Foundation::SYSTEMTIME;
-        use windows_sys::Win32::System::SystemInformation::GetLocalTime;
-        let mut st: SYSTEMTIME = unsafe { std::mem::zeroed() };
-        unsafe { GetLocalTime(&mut st) };
-        // Subtract elapsed local time once. Adding the UTC day difference
-        // again shifted the result by a day around local midnight.
-        return local_midnight(now_ms, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
-    }
-    #[cfg(not(windows))]
-    {
-        (now_ms / 86_400_000) * 86_400_000
-    }
-}
-
-#[cfg(any(windows, test))]
-fn local_midnight(now: i64, h: u16, m: u16, s: u16, ms: u16) -> i64 {
-    now - (i64::from(h) * 3600 + i64::from(m) * 60 + i64::from(s)) * 1000 - i64::from(ms)
-}
-
-#[test]
-fn local_day_can_differ_from_utc_day() {
-    const HOUR: i64 = 3_600_000;
-    // UTC 22:00, local 01:00 in UTC+3.
-    assert_eq!(local_midnight(22 * HOUR, 1, 0, 0, 0), 21 * HOUR);
-    // UTC 02:00, local 21:00 on the previous day in UTC-5.
-    assert_eq!(local_midnight(26 * HOUR, 21, 0, 0, 0), 5 * HOUR);
 }
 
 fn load(path: &PathBuf) -> Vec<Rec> {
@@ -284,9 +249,28 @@ mod tests {
     use super::*;
 
     fn tmp() -> (PathBuf, History) {
-        let p = std::env::temp_dir().join(format!("flux-history-test-{}.json", std::process::id()));
+        let p = std::env::temp_dir().join(format!("flux-history-test-{}-{:?}.json", std::process::id(), std::thread::current().id()));
         let _ = std::fs::remove_file(&p);
         (p.clone(), History::open(p))
+    }
+
+    #[test]
+    fn calendar_totals_and_rankings_use_half_open_intervals() {
+        let (_, h) = tmp();
+        let bounds = [100, 124, 147, 171, 195, 219, 243, 268, 171, 10, 219];
+        for at in [9, 10, 146, 147, 170, 171, 218, 219, 242, 243, 267, 268] {
+            h.recs.lock().unwrap().push(Rec {
+                at, secs: 10, id: at.to_string(), artist: "X".into(),
+                title: String::new(), album: String::new(),
+            });
+        }
+        for (key, n) in [("day", 2), ("week", 4), ("month", 6), ("year", 10), ("all", 11)] {
+            let st = h.stats(bounds, key);
+            assert_eq!(st["periodCount"], n);
+            assert_eq!(st["topSongs"].as_array().unwrap().len(), n);
+            assert_eq!(st["topArtists"][0]["secs"], n * 10);
+            assert_eq!(st["days"], json!([0, 10, 20, 10, 10, 20, 20]));
+        }
     }
 
     #[test]
