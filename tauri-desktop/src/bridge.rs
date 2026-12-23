@@ -127,6 +127,8 @@ impl Bridge {
             name,
             "search"
                 | "searchAll"
+                | "ytSuggest"
+                | "ytExplore"
                 | "importLink"
                 | "openList"
                 | "openYt"
@@ -692,6 +694,10 @@ impl Bridge {
                     let m = ostr(a, 2);
                     crate::ytmusic::search(app, &q, &m).await
                 }
+            }
+            "ytSuggest" => crate::ytmusic::discovery::suggest(app, &ostr(a, 1)).await,
+            "ytExplore" => {
+                crate::ytmusic::discovery::explore(app, &ostr(a, 1), &ostr(a, 2)).await
             }
             "searchAll" => {
                 let q = ostr(a, 1);

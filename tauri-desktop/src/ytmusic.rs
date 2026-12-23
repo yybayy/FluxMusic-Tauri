@@ -1655,6 +1655,7 @@ fn artist_banner_preserves_widest_landscape() {
 
 pub mod subscription;
 pub mod collection;
+pub mod discovery;
 
 /// Sanatçı sayfası. (Kotlin artist)
 pub async fn artist(app: &App, id: &str) -> Result<Value, String> {
@@ -2050,6 +2051,9 @@ pub async fn search_all(app: &App, q: &str) -> Result<Value, String> {
         if !key.is_empty() && seen.insert(key.to_owned()) {
             items.push(row);
         }
+    }
+    if let Some(query) = discovery::correction(&r) {
+        out.insert("correction".into(), json!(query));
     }
     out.insert("items".into(), Value::Array(items));
     Ok(Value::Object(out))
