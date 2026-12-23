@@ -901,7 +901,9 @@ impl Bridge {
                 let title = ostr(a, 2);
                 let artist = ostr(a, 3);
                 let ms = af64(a, 4) as i64;
-                Ok(crate::lyrics::fetch(app, &id, &title, &artist, ms).await)
+                let source = ostr(a, 5);
+                let refresh = a.get(6).and_then(Value::as_bool).unwrap_or(false);
+                Ok(crate::lyrics::fetch(app, &id, &title, &artist, ms, &source, refresh).await)
             }
             _ => Err(format!("bilinmeyen: {name}")),
         };

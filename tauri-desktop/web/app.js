@@ -1978,9 +1978,43 @@
 
   // Söz görünümleri: #np-lyrics (mobil / SC / ana alan) ve #side-lyrics (masaüstü YT sağ panel).
   // İkisi de aynı veriyi ve satır vurgusunu paylaşır.
+  const LYRIC_PROVIDERS = [
+    { id: "better", name: "Better Lyrics", site: "https://betterlyrics.org" },
+    { id: "unison", name: "Unison", site: "https://unison.betterlyrics.org" },
+    { id: "lrclib", name: "LRCLIB", site: "https://lrclib.net" },
+    { id: "youtube", name: "YouTube captions", site: "https://music.youtube.com" },
+    { id: "lrcred", name: "lrc.red", site: "https://lrc.red", optIn: true },
+    { id: "kugou", name: "KuGou", site: "https://www.kugou.com", optIn: true },
+  ];
+  function songSource(id) {
+    const source = J(prefs.songLyricSources || "{}", {})?.[id];
+    return LYRIC_PROVIDERS.some(p => p.id === source && (source !== "youtube" || id.startsWith("yt:"))) ? source : "";
+  }
+  function saveSongSource(id, source) {
+    const choices = Object.assign(Object.create(null), J(prefs.songLyricSources || "{}", {}));
+    if (source) choices[id] = source;
+    else delete choices[id];
+    prefs.songLyricSources = JSON.stringify(choices);
+    FM.setPref("songLyricSources", prefs.songLyricSources);
+  }
+  $$(".lyrics-source").forEach(select => {
+    select.innerHTML = '<option value="">Otomatik</option>' + LYRIC_PROVIDERS.map(p =>
+      '<option value="' + p.id + '">' + esc(p.name) + '</option>').join("");
+    select.addEventListener("change", () => {
+      if (!S.cur || prefs.lyricsEnabled === "false") return;
+      saveSongSource(S.cur.id, select.value);
+      fetchLyrics(S.cur, true);
+    });
+  });
   function showLyricsMessage(message) {
+    $$(".lyrics-source").forEach(select => {
+      select.disabled = !S.cur || prefs.lyricsEnabled === "false";
+      select.querySelector('[value="youtube"]').disabled = !S.cur?.id?.startsWith("yt:");
+      select.value = S.cur ? songSource(S.cur.id) : "";
+    });
     $$(".lyrics-view").forEach((view) => {
       const pv = view.querySelector(".lyrics-provider");
+      view._lastActive = -1;
       if (pv) pv.textContent = message;
       const ls = view.querySelector(".lyrics-lines");
       if (ls) ls.innerHTML = '<div class="lyric-empty">' + esc(message) + "</div>";
@@ -1995,7 +2029,7 @@
     const rid = ++lyricsRequest;
     lyricsData = null;
     showLyricsMessage("Sözler aranıyor…");
-    call("lyrics", song.id, song.title || "", song.artist || "", Number(S.dur || (song.dur || 0) * 1000)).then((data) => {
+    call("lyrics", song.id, song.title || "", song.artist || "", Number(S.dur || (song.dur || 0) * 1000), songSource(song.id), !!force).then((data) => {
       if (rid !== lyricsRequest || !S.cur || S.cur.id !== song.id) return;
       lyricsData = data || null;
       const lines = data && Array.isArray(data.lines) ? data.lines : [];
@@ -2009,7 +2043,8 @@
           const gap = /\s$/.test(wt) ? "" : " ";
           return '<span class="lyric-word" data-start="' + Number(w.start) + '" data-end="' + Number(w.end) + '">' + esc(wt) + "</span>" + gap;
         }).join("") : esc(line.text || "");
-        return '<div class="lyric-line" data-start="' + Number(line.start == null ? -1 : line.start) + '" data-end="' + Number(line.end == null ? -1 : line.end) + '">' + text + "</div>";
+        const reading = line.reading ? '<span class="lyric-reading">' + esc(line.reading) + '</span>' : "";
+        return '<div class="lyric-line" data-start="' + Number(line.start == null ? -1 : line.start) + '" data-end="' + Number(line.end == null ? -1 : line.end) + '">' + text + reading + "</div>";
       }).join("");
       let credit = "";
       if (data.provider === "unison") {
@@ -4570,16 +4605,10 @@
     }
   }));
 
-  const LYRIC_PROVIDERS = [
-    { id: "better", name: "Better Lyrics", site: "https://betterlyrics.org" },
-    { id: "unison", name: "Unison", site: "https://unison.betterlyrics.org" },
-    { id: "lrclib", name: "LRCLIB", site: "https://lrclib.net" },
-    { id: "youtube", name: "YouTube captions", site: "https://music.youtube.com" },
-  ];
   function lyricProviderPrefs() {
     const stored = J(prefs.lyricsProviders || "[]", []);
     const map = new Map((Array.isArray(stored) ? stored : []).map((x) => [x.id, x]));
-    return LYRIC_PROVIDERS.map((x) => Object.assign({}, x, { enabled: map.has(x.id) ? map.get(x.id).enabled !== false : true }))
+    return LYRIC_PROVIDERS.map((x) => Object.assign({}, x, { enabled: map.has(x.id) ? map.get(x.id).enabled !== false : !x.optIn }))
       .sort((a, b) => {
         const aa = Array.isArray(stored) ? stored.findIndex((x) => x.id === a.id) : -1;
         const bb = Array.isArray(stored) ? stored.findIndex((x) => x.id === b.id) : -1;
@@ -4590,6 +4619,7 @@
     const value = JSON.stringify(items.map((x) => ({ id: x.id, enabled: !!x.enabled })));
     prefs.lyricsProviders = value;
     FM.setPref("lyricsProviders", value);
+    if (S.cur && !songSource(S.cur.id) && prefs.lyricsEnabled !== "false") fetchLyrics(S.cur, true);
     renderLyricProviders();
   }
   function renderLyricProviders() {

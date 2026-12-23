@@ -8,7 +8,7 @@ struct Provider {
     name: &'static str,
 }
 
-const PROVIDERS: [Provider; 4] = [
+const PROVIDERS: [Provider; 6] = [
     Provider {
         id: "better",
         name: "Better Lyrics",
@@ -25,11 +25,20 @@ const PROVIDERS: [Provider; 4] = [
         id: "youtube",
         name: "YouTube captions",
     },
+    Provider {
+        id: "lrcred",
+        name: "lrc.red",
+    },
+    Provider {
+        id: "kugou",
+        name: "KuGou",
+    },
 ];
 
 async fn get(url: &str) -> Option<String> {
     let r = net::client()
         .get(url)
+        .timeout(std::time::Duration::from_secs(8))
         .header("User-Agent", "FluxTube/1.0 (lyrics lookup)")
         .send()
         .await
@@ -146,42 +155,191 @@ fn lyrics_cache() -> &'static Mutex<HashMap<String, Value>> {
     LYRICS_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-pub async fn fetch(app: &App, id: &str, title: &str, artist: &str, duration_ms: i64) -> Value {
-    if app.prefs.get("lyricsEnabled") != "true" {
-        return empty("Lyrics are disabled");
-    }
-    // Önbellek: aynı şarkı için tekrar istek yapma.
-    {
-        let c = lyrics_cache().lock().unwrap();
-        if let Some(v) = c.get(id) {
-            return v.clone();
-        }
-    }
-    let result = fetch_uncached(app, id, title, artist, duration_ms).await;
-    {
-        let mut c = lyrics_cache().lock().unwrap();
-        if c.len() >= 256 {
-            c.clear();
-        }
-        c.insert(id.to_string(), result.clone());
-    }
-    result
+fn normalized(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .collect()
 }
 
-async fn fetch_uncached(app: &App, id: &str, title: &str, artist: &str, duration_ms: i64) -> Value {
-    if app.prefs.get("lyricsEnabled") != "true" {
-        return empty("Lyrics are disabled");
+fn recording<'a>(
+    hits: &'a [Value],
+    title: &str,
+    artist: &str,
+    ms: i64,
+    kugou: bool,
+) -> Option<&'a Value> {
+    let title = normalized(title);
+    let artist = normalized(artist);
+    let (song, singer, scale) = if kugou {
+        ("song", "singer", 1.0)
+    } else {
+        ("title", "artist", 1000.0)
+    };
+    hits.iter()
+        .filter_map(|hit| {
+            let name = normalized(hit[song].as_str()?);
+            let who = normalized(hit[singer].as_str().unwrap_or_default());
+            if title.is_empty()
+                || name != title
+                || (!artist.is_empty()
+                    && (who.is_empty() || !(artist.contains(&who) || who.contains(&artist))))
+            {
+                return None;
+            }
+            let length = hit["duration"]
+                .as_f64()
+                .or_else(|| hit["duration"].as_str()?.parse().ok())
+                .unwrap_or(0.0)
+                * scale;
+            let diff = if ms > 0 && length > 0.0 {
+                (length - ms as f64).abs()
+            } else {
+                3000.0
+            };
+            (diff <= 3000.0).then_some((diff as u64, hit))
+        })
+        .min_by_key(|x| x.0)
+        .map(|x| x.1)
+}
+
+async fn lrc_red(title: &str, artist: &str, ms: i64) -> Option<Value> {
+    let query = q(format!("{title} {artist}").trim());
+    let response: Value =
+        serde_json::from_str(&get(&format!("https://lrc.red/search.json?q={query}")).await?)
+            .ok()?;
+    let hit = recording(response["hits"].as_array()?, title, artist, ms, false)?;
+    let code = hit["isrc"].as_str()?;
+    if code.len() != 12 || !code.bytes().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
     }
-    let configured: Option<Value> = serde_json::from_str(&app.prefs.get("lyricsProviders")).ok();
-    let tried: Vec<String> = match &configured {
+    Some(parse_ttml(
+        &get(&format!("https://lrc.red/s/{code}.ttml")).await?,
+    ))
+}
+
+async fn kugou(title: &str, artist: &str, ms: i64) -> Option<Value> {
+    let query = q(format!("{artist} {title}").trim());
+    let search = "https://lyrics.kugou.com/search?ver=1&man=yes&client=pc";
+    let songs=format!("https://mobileservice.kugou.com/api/v3/search/song?version=9108&plat=0&pagesize=8&showtype=0&keyword={query}");
+    let catalog = get(&songs)
+        .await
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok());
+    let hash = catalog
+        .as_ref()
+        .and_then(|v| v["data"]["info"].as_array())
+        .and_then(|songs| {
+            songs.iter().find(|song| {
+                ms <= 0
+                    || song["duration"]
+                        .as_f64()
+                        .is_some_and(|d| (d * 1000.0 - ms as f64).abs() <= 3000.0)
+            })
+        })
+        .and_then(|song| song["hash"].as_str());
+    let mut url = format!("{search}&keyword={query}");
+    if ms > 0 {
+        url.push_str(&format!("&duration={ms}"));
+    }
+    let mut hit = None;
+    for request in hash
+        .map(|h| format!("{search}&hash={}", q(h)))
+        .into_iter()
+        .chain([url])
+    {
+        if let Some(response) = get(&request)
+            .await
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        {
+            hit = response["candidates"]
+                .as_array()
+                .and_then(|a| recording(a, title, artist, ms, true))
+                .cloned();
+            if hit.is_some() {
+                break;
+            }
+        }
+    }
+    let hit = hit?;
+    let id = q(hit["id"].as_str()?);
+    let key = q(hit["accesskey"].as_str()?);
+    let url=format!("https://lyrics.kugou.com/download?fmt=lrc&charset=utf8&client=pc&ver=1&id={id}&accesskey={key}");
+    let data: Value = serde_json::from_str(&get(&url).await?).ok()?;
+    decode_kugou(data["content"].as_str()?)
+}
+
+fn decode_kugou(content: &str) -> Option<Value> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(content.trim())
+        .ok()?;
+    let raw = String::from_utf8(bytes).ok()?;
+    if raw.contains("纯音乐，请欣赏") {
+        return None;
+    }
+    Some(parse_lrc(&raw))
+}
+
+fn source_order(config: &str, source: &str) -> Vec<String> {
+    if !source.is_empty() {
+        return PROVIDERS
+            .iter()
+            .filter(|p| p.id == source)
+            .map(|p| p.id.to_owned())
+            .collect();
+    }
+    let configured: Option<Value> = serde_json::from_str(config).ok();
+    match &configured {
         Some(Value::Array(a)) => a
             .iter()
             .filter(|it| it.get("enabled").and_then(|x| x.as_bool()).unwrap_or(true))
             .filter_map(|it| it.get("id").and_then(|x| x.as_str()).map(|s| s.to_string()))
             .filter(|key| PROVIDERS.iter().any(|p| p.id == key))
             .collect(),
-        _ => PROVIDERS.iter().map(|p| p.id.to_string()).collect(),
-    };
+        _ => PROVIDERS[..4].iter().map(|p| p.id.to_string()).collect(),
+    }
+}
+
+pub async fn fetch(
+    app: &App,
+    id: &str,
+    title: &str,
+    artist: &str,
+    duration_ms: i64,
+    source: &str,
+    refresh: bool,
+) -> Value {
+    if app.prefs.get("lyricsEnabled") != "true" {
+        return empty("Lyrics are disabled");
+    }
+    let tried = source_order(&app.prefs.get("lyricsProviders"), source);
+    let cache_key = json!([id, tried]).to_string();
+    if !refresh {
+        if let Some(v) = lyrics_cache().lock().unwrap().get(&cache_key) {
+            return v.clone();
+        }
+    }
+    let result = fetch_uncached(app, id, title, artist, duration_ms, tried).await;
+    let mut cache = lyrics_cache().lock().unwrap();
+    if result["lines"].as_array().is_some_and(|a| !a.is_empty()) {
+        if cache.len() >= 256 {
+            cache.clear();
+        }
+        cache.insert(cache_key, result.clone());
+    } else {
+        cache.remove(&cache_key);
+    }
+    result
+}
+
+async fn fetch_uncached(
+    app: &App,
+    id: &str,
+    title: &str,
+    artist: &str,
+    duration_ms: i64,
+    tried: Vec<String>,
+) -> Value {
     for key in tried {
         let provider = match PROVIDERS.iter().find(|p| p.id == key) {
             Some(p) => p,
@@ -191,6 +349,8 @@ async fn fetch_uncached(app: &App, id: &str, title: &str, artist: &str, duration
             "better" => better(title, artist, duration_ms).await,
             "unison" => unison(id, title, artist).await,
             "lrclib" => lrclib(title, artist, duration_ms).await,
+            "lrcred" => lrc_red(title, artist, duration_ms).await,
+            "kugou" => kugou(title, artist, duration_ms).await,
             "youtube" => {
                 if let Some(v) = id.strip_prefix("yt:") {
                     crate::ytmusic::caption_lyrics(app, v).await
@@ -344,7 +504,38 @@ fn timed_words(
         .then_some(words)
 }
 
+// Apple TTML stores Latin readings separately from timed text. Match by key, never by index.
+fn readings(raw: &str) -> HashMap<String, String> {
+    let mut result = HashMap::new();
+    if !raw.contains("transliteration") {
+        return result;
+    }
+    let groups =
+        regex_lite::Regex::new(r"(?s)<transliteration\b([^>]*)>(.*?)</transliteration>").unwrap();
+    let entries = regex_lite::Regex::new(r"(?s)<text\b([^>]*)>(.*?)</text>").unwrap();
+    for group in groups.captures_iter(raw) {
+        if !attrs(&group[1]).iter().any(|(k, v)| {
+            k.ends_with("lang") && v.to_ascii_lowercase().split('-').any(|s| s == "latn")
+        }) {
+            continue;
+        }
+        for entry in entries.captures_iter(&group[2]) {
+            if let Some((_, key)) = attrs(&entry[1]).into_iter().find(|(k, _)| k == "for") {
+                let value = strip_tags(&entry[2])
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if !value.is_empty() {
+                    result.entry(key).or_insert(value);
+                }
+            }
+        }
+    }
+    result
+}
+
 pub fn parse_ttml(raw: &str) -> Value {
+    let latin = readings(raw);
     let p_re = regex_lite::Regex::new(r"(?s)<p\b([^>]*)>(.*?)</p>").unwrap();
     let span_re = regex_lite::Regex::new(r"(?s)<span\b([^>]*)>(.*?)</span>").unwrap();
     let ws_re = regex_lite::Regex::new(r"\s+").unwrap();
@@ -372,7 +563,13 @@ pub fn parse_ttml(raw: &str) -> Value {
         let end = explicit_end
             .or_else(|| words.last()?.get("end")?.as_i64())
             .unwrap_or_else(|| begin.saturating_add(5000));
-        rows.push(json!({"start": begin, "end": end, "text": text, "words": words}));
+        let mut row = json!({"start": begin, "end": end, "text": text, "words": words});
+        if text.chars().any(|c|matches!(c,'\u{3040}'..='\u{30ff}'|'\u{3400}'..='\u{9fff}'|'\u{ac00}'..='\u{d7af}'|'\u{1100}'..='\u{11ff}')){
+            if let Some(value)=pattrs.iter().filter(|(k,_)|k=="key" || k.ends_with(":key")).find_map(|(_,v)|latin.get(v)){
+                if value!=&text {row["reading"]=json!(value);}
+            }
+        }
+        rows.push(row);
     }
     rows.sort_by_key(|r| r.get("start").and_then(|x| x.as_i64()).unwrap_or(i64::MAX));
     for i in 0..rows.len() {
@@ -433,6 +630,8 @@ fn site_of(id: &str) -> &'static str {
         "better" => "https://betterlyrics.org",
         "unison" => "https://unison.betterlyrics.org",
         "lrclib" => "https://lrclib.net",
+        "lrcred" => "https://lrc.red",
+        "kugou" => "https://www.kugou.com",
         _ => "https://music.youtube.com",
     }
 }
@@ -440,6 +639,71 @@ fn site_of(id: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn per_song_overrides_leave_automatic_order_intact() {
+        let config = r#"[{"id":"lrcred","enabled":false},{"id":"youtube"},{"id":"better"}]"#;
+        assert_eq!(source_order(config, "lrcred"), ["lrcred"]);
+        assert_eq!(source_order(config, ""), ["youtube", "better"]);
+        assert!(source_order(config, "other").is_empty());
+        assert_eq!(
+            source_order("", ""),
+            ["better", "unison", "lrclib", "youtube"]
+        );
+    }
+
+    #[test]
+    fn latin_by_key_preserves_words_and_skips_translations() {
+        for (lang, text, latin) in [
+            ("ja", "空", "sora"),
+            ("ko", "하늘", "haneul"),
+            ("zh", "天", "tiān"),
+        ] {
+            let data = parse_ttml(&format!(
+                r#"<transliteration xml:lang="en"><text for="a">sky</text></transliteration><transliteration xml:lang="{lang}-Latn"><text for="b">hello</text><text for="a"><span>{latin}</span></text></transliteration><p lrc:key="a" begin="1s"><span begin="1s" end="2s">{text}</span></p><p begin="3s" itunes:key="b">hello</p><p begin="5s">{text}</p>"#
+            ));
+            let lines = &data["lines"];
+            assert_eq!(lines[0]["reading"], latin);
+            assert_eq!(lines[0]["words"][0]["text"], text);
+            assert!(lines[1]["reading"].is_null() && lines[2]["reading"].is_null());
+        }
+    }
+
+    #[test]
+    fn match_recording_units_and_decode_lrc() {
+        use base64::Engine;
+        let hits = [
+            json!({"artist":"Another","title":"Song","duration":31}),
+            json!({"artist":"Band","title":"Song","duration":31.2}),
+        ];
+        assert_eq!(
+            recording(&hits, "song", "band", 31000, false),
+            Some(&hits[1])
+        );
+        let candidates = [json!({"singer":"Band","song":"Song","duration":31000})];
+        assert!(recording(&candidates, "Song", "Band", 38000, true).is_none());
+        assert!(recording(&candidates, "Song", "Band", 31000, true).is_some());
+        let encoded = base64::engine::general_purpose::STANDARD.encode("[00:01.20]歌");
+        assert_eq!(decode_kugou(&encoded).unwrap()["lines"][0]["start"], 1200);
+        assert!(decode_kugou("???").is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "external public lyrics providers"]
+    async fn live_sources() {
+        let (red, kg) = tokio::join!(
+            lrc_red("Hello", "Adele", 295000),
+            kugou("Hello", "Adele", 295000)
+        );
+        for (name, result) in [("lrc.red", red), ("KuGou", kg)] {
+            let count = result
+                .as_ref()
+                .and_then(|v| v["lines"].as_array())
+                .map_or(0, Vec::len);
+            println!("{name}: {count} lines");
+            assert!(count > 0, "{name}");
+        }
+    }
 
     #[test]
     fn word_intervals_use_only_source_times() {

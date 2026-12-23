@@ -35,6 +35,7 @@ impl Prefs {
         defaults.insert("volume", "100");
         defaults.insert("mode", "yt");
         defaults.insert("startMode", "last");
+        defaults.insert("songLyricSources", "{}");
         defaults.insert("lyricsEnabled", "true");
         defaults.insert("lyricsAutoOpen", "false");
         defaults.insert("lyricsHighlight", "progress");
