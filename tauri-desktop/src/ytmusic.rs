@@ -1573,6 +1573,38 @@ pub async fn home(app: &App, params: Option<&str>) -> Result<Value, String> {
     Ok(Value::Array(out))
 }
 
+// Keep the original landscape crop. last_thumb normalizes album art to a square.
+fn artist_banner(header: Option<&Value>) -> String {
+    let Some(header) = header else { return String::new() };
+    ["background", "banner", "foregroundThumbnail", "thumbnail"]
+        .iter()
+        .filter_map(|key| header.get(*key).and_then(first_thumbs))
+        .flatten()
+        .filter_map(|image| {
+            let width = image.get("width")?.as_u64()?;
+            let height = image.get("height")?.as_u64()?;
+            let url = image.get("url")?.as_str()?;
+            (height > 0 && width > height && !url.is_empty()).then(|| (width, url.to_owned()))
+        })
+        .max_by_key(|(width, _)| *width)
+        .map(|(_, url)| url)
+        .unwrap_or_default()
+}
+
+#[test]
+fn artist_banner_preserves_widest_landscape() {
+    let header = json!({
+        "thumbnail": {"thumbnails": [{"width": 2048, "height": 2048, "url": "avatar"}]},
+        "background": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [
+            {"width": 1920, "height": 720, "url": "https://lh3.googleusercontent.com/a=w1920-h720"},
+            {"width": 640, "height": 240, "url": "small"}
+        ]}}}
+    });
+    assert_eq!(artist_banner(Some(&header)), "https://lh3.googleusercontent.com/a=w1920-h720");
+    assert!(artist_banner(Some(&json!({"thumbnail": header["thumbnail"]}))).is_empty());
+    assert!(artist_banner(None).is_empty());
+}
+
 /// Sanatçı sayfası. (Kotlin artist)
 pub async fn artist(app: &App, id: &str) -> Result<Value, String> {
     let r = post(app, "browse", json!({"browseId": id}), "", false).await?;
@@ -1767,7 +1799,7 @@ pub async fn artist(app: &App, id: &str) -> Result<Value, String> {
         "listsTitle": lists_title,
         "lists": lists,
         "all": all_id,
-        "banner": "",
+        "banner": artist_banner(head.as_ref()),
         "subs": subs,
         "monthly": monthly,
         "radio": radio_id,
