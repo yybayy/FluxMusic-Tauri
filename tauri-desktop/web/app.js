@@ -415,6 +415,14 @@
   let qrev = -1, lrev = -1, drev = -1, lastIndex = -2;
   let lib = [];
   let prefs = J(safe(() => FM.prefs(), "{}"), {});
+  const hiddenRecs = J(prefs.hiddenRecommendations, {}) || {};
+  const hiddenSongs = new Map(Object.entries(hiddenRecs.songs || {}));
+  const hiddenArtists = new Map(Object.entries(hiddenRecs.artists || {}));
+  const artistKey = name => (name || "").trim().toLowerCase().replace(/i\u0307|ı/g, "i");
+  function recommendable(song) {
+    return !hiddenSongs.has(song.id) && !hiddenArtists.has(artistKey(song.artist));
+  }
+
   // Yeni ayarlar eski prefs.json'da olmayabilir; varsayılanları frontend'de de koru.
   if (prefs.smartShuffle === undefined) prefs.smartShuffle = "true";
   if (prefs.normalize === undefined) prefs.normalize = "off";
@@ -933,6 +941,7 @@
     if (k === "anim") renderAnim();
     if (k === "lyrics") renderLyricProviders();
     if (k === "stats") renderListenStats();
+    if (k === "play") renderHiddenRecommendations();
   }
   function showSetMenu(animate) {
     setPage = null;
@@ -1680,7 +1689,7 @@
       const songs = ((d && d.songs) || [])
         .map((x) => Object.assign({ kind: "song" }, x))
         .filter((x) => x && x.id && x.id !== key);
-      if (!songs.length) {
+      if (!songs.some(recommendable)) {
         const e2 = $("#qs-list-side");
         if (e2) e2.innerHTML = '<div class="empty-box">öneri yok</div>';
         return;
@@ -1711,7 +1720,7 @@
     if (!listEl) return;
     if (!c) {
       sideSim.key = null;
-      sideSim.items = [];
+      sideSim.source = sideSim.items = [];
       if (note) note.textContent = "";
       renderSideSimilar();
       return;
@@ -1723,7 +1732,7 @@
     const key = c.id;
     const rid = ++sideSim.req;
     sideSim.key = key;
-    sideSim.items = [];
+    sideSim.source = sideSim.items = [];
     sideSim.loading = true;
     if (!String(c.id).startsWith("yt:")) {
       sideSim.loading = false;
@@ -1744,7 +1753,8 @@
       if (rid !== sideSim.req || sideSim.key !== key) return;
       if (!S.cur || S.cur.id !== key) return;
       sideSim.loading = false;
-      sideSim.items = (items || []).filter((x) => x && x.id && x.id !== key);
+      sideSim.source = (items || []).filter((x) => x && x.id && x.id !== key);
+      sideSim.items = sideSim.source.filter(recommendable);
       if (note) note.textContent = sideSim.items.length ? "şarkıya benzer parçalar" : "";
       renderSideSimilar();
     }).catch(() => {
@@ -2219,7 +2229,7 @@
       return;
     }
     const have = new Set(queue.map((x) => x.id));
-    const list = qSugg.items.filter((x) => !have.has(x.id)).slice(0, 20);
+    const list = qSugg.items.filter((x) => recommendable(x) && !have.has(x.id)).slice(0, 20);
     el._items = list;
     if (!list.length) {
       el.innerHTML = '<div class="qs-head">Otomatik oynat</div><div class="empty-box">' + (qSugg.loading ? "öneriler aranıyor…" : "öneri yok") + "</div>";
@@ -2228,6 +2238,7 @@
     el.innerHTML = '<div class="qs-head">Otomatik oynat</div>' + list.map((s, k) =>
       '<div class="row qs-row" data-qk="' + k + '" data-sid="' + esc(s.id || "") + '">' + artHtml(s, !s.dl) +
       '<div class="t"><div class="nm">' + esc(s.title) + '</div><div class="ar">' + esc(cleanArt(s.artist) || "—") + "</div></div>" +
+      '<button class="more" type="button" data-act="more" aria-label="Şarkı menüsü">⋯</button>' +
       '<button class="add" type="button" data-act="add" aria-label="sıraya ekle">＋</button></div>').join("");
   }
   const qSuggEl = $("#queue-sugg");
@@ -2236,6 +2247,7 @@
     if (!row) return;
     const it = (qSuggEl._items || [])[Number(row.dataset.qk)];
     if (!it) return;
+    if (e.target.closest('[data-act="more"]')) { openSongMenu(it, { kind: "qsugg" }); return; }
     enqueue([it], "end");
     qSugg.items = qSugg.items.filter((x) => x.id !== it.id);
     renderQueueSugg();
@@ -2517,8 +2529,8 @@
     const mlib = HAS_SC ? lib.filter(inMode) : lib;
     const played = mlib.filter((x) => x.playedAt > 0);
     const recent = played.slice().sort((a, b) => b.playedAt - a.playedAt).slice(0, 20);
-    const top = played.slice().sort((a, b) => (b.plays || 0) - (a.plays || 0) || b.playedAt - a.playedAt).slice(0, 27);
-    const forgotten = mlib.filter((x) => (x.liked || (x.plays || 0) >= 3) && (!x.playedAt || now - x.playedAt > 14 * 864e5))
+    const top = played.filter(recommendable).sort((a, b) => (b.plays || 0) - (a.plays || 0) || b.playedAt - a.playedAt).slice(0, 27);
+    const forgotten = mlib.filter((x) => recommendable(x) && (x.liked || (x.plays || 0) >= 3) && (!x.playedAt || now - x.playedAt > 14 * 864e5))
       .sort((a, b) => (b.plays || 0) - (a.plays || 0)).slice(0, 20);
     const fresh = mlib.slice().sort((a, b) => b.addedAt - a.addedAt).slice(0, 20);
     const pls = (DESKTOP ? desktopLists : J(FM.playlists(), [])).filter((p) => !HAS_SC || (MODE === "sc" ? p.sc : !p.sc));
@@ -2526,7 +2538,10 @@
     // YT: ruh hali düğmesi seçiliyse onun süzdüğü ana sayfa; ilk öğe düğmelerin kendisi.
     const raw = (S.online && (MODE === "yt" && homeChip && homeChip.data ? homeChip.data : hm && hm.data)) || [];
     const moods = (((hm && hm.data) || []).find((x) => x.chips) || {}).chips || [];
-    const yt = raw.filter((x) => !x.chips);
+    const yt = raw.filter(x => !x.chips).map(sec => ({
+      ...sec, items: sec.items.map(x => x.kind === "song" ? known(x) : x).filter(x =>
+        x.kind === "song" ? recommendable(x) : x.kind !== "artist" || !hiddenArtists.has(artistKey(x.title)))
+    })).filter(sec => sec.items.length);
     const SRC = MODE === "sc" ? "SC" : "YT";
     const mine = (arr) => arr.map((x) => Object.assign({}, x, { kind: "song", known: true }));
 
@@ -2535,7 +2550,7 @@
     yt.forEach((sec, i) => secs.push({
       title: sec.title, strap: sec.strap, avatar: sec.avatar, all: sec.all,
       style: sec.rows ? "rows" : (i === 0 && sec.items.length >= 6 && !DESKTOP && MODE !== "sc" ? "grid" : "cards"),
-      items: sec.items.map((x) => (x.kind === "song" ? known(x) : x)), src: SRC,
+      items: sec.items, src: SRC,
     }));
     if (recent.length) secs.push({ title: "Son dinlenenler", strap: "bu " + DEV + "da", style: "cards", items: mine(recent), src: DEV_UP });
     if (forgotten.length) secs.push({ title: "Unutulan favoriler", strap: "bir süredir çalmadın", style: "cards", items: mine(forgotten), src: DEV_UP });
@@ -2980,6 +2995,7 @@
   }
   function renderSheet() {
     if (!sh) return;
+    if (sh.suggSource) sh.sugg = sh.suggSource.filter(recommendable);
     clearWindows($("#sheet-list"));
     $("#sheet-title").textContent = sh.kind === "artist" ? "SANATÇI"
       : (!DESKTOP ? (sh.kind === "yt" && /^MPRE/.test(String(sh.id || sh.url || "")) ? "ALBÜM" : "ÇALMA LİSTESİ") : "LİSTE");
@@ -3088,7 +3104,8 @@
     const pool = cur.songs.slice();
     for (let i = pool.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; [pool[i], pool[j]] = [pool[j], pool[i]]; }
     suggest(pool, cur.songs.map((s) => s.id).concat((cur.sugg || []).map((s) => s.id)), 20, cur.songs.concat(cur.sugg || [])).then((items) => {
-      cur.sugg = items;
+      cur.suggSource = items;
+      cur.sugg = items.filter(recommendable);
       if (sh === cur) renderSheet();
     }).catch(() => {
       if (sh === cur) toast("Öneriler alınamadı", true);
@@ -3108,7 +3125,7 @@
     }
     if (!e.target.closest("[data-sugg]") || !sh) return;
     if (!S.online) { toast("internet yok", true); return; }
-    sh.sugg = null;
+    sh.suggSource = sh.sugg = null;
     renderSheet();
   });
   function openPlaylist(id) {
@@ -3214,7 +3231,8 @@
       // Öneriden ＋ → bu listeye ekle; listedeki şarkıda ＋ → sıraya.
       if (sh.kind === "pl" && sh.sugg && sh.sugg.includes(it)) {
         FM.addToPlaylist(sh.id, JSON.stringify([it]));
-        sh.sugg = sh.sugg.filter((x) => x !== it);
+        sh.suggSource = sh.sugg.filter((x) => x !== it);
+        sh.sugg = sh.suggSource;
         toast("≡ listeye eklendi");
         reloadSheet();
       } else enqueue([it], "end");
@@ -3624,6 +3642,51 @@
     document.body.appendChild(sc);
   }
 
+  function renderHiddenRecommendations() {
+    const host = $("#hidden-list");
+    const rows = [];
+    for (const map of [hiddenSongs, hiddenArtists]) {
+      for (const [key, label] of map) {
+        const row = document.createElement("div");
+        row.className = "opt";
+        row.innerHTML = '<div class="txt"><div class="n">' + esc(label) + '</div></div>' +
+          '<button type="button" class="btn btn-ghost">Geri al</button>';
+        const button = row.querySelector("button");
+        button.setAttribute("aria-label", (map === hiddenSongs ? "Şarkı" : "Sanatçı") + " · " + label + " · Geri al");
+        button.onclick = () => toggleRecommendation(map, key, label);
+        rows.push(row);
+      }
+    }
+    host.replaceChildren(...rows);
+    $("#hidden-recommendations").hidden = !rows.length;
+  }
+
+  function toggleRecommendation(map, key, label) {
+    const restore = map.has(key);
+    const old = map.get(key);
+    if (restore) map.delete(key);
+    else map.set(key, label);
+    const value = JSON.stringify({ songs: Object.fromEntries(hiddenSongs), artists: Object.fromEntries(hiddenArtists) });
+    try {
+      FM.setPref("hiddenRecommendations", value);
+      prefs.hiddenRecommendations = value;
+    } catch (_) {
+      if (restore) map.set(key, old);
+      else map.delete(key);
+      toast("Tercih kaydedilemedi", true);
+      return;
+    }
+    renderHiddenRecommendations();
+    renderHome();
+    if (sh && (sh.sugg || sh.sca || sh.shelves)) renderSheet();
+    sideSim.items = (sideSim.source || []).filter(recommendable);
+    renderSideSimilar();
+    qSugg.items = qSugg.items.slice();
+    renderQueueSugg();
+    renderQs();
+    toast(restore ? "Önerilerde tekrar gösterilebilir" : "Önerilerden gizlendi · Ayarlar → Çalma’dan geri alabilirsin");
+  }
+
   function openSongMenu(s, ctx) {
     const known = lib.find((x) => x.id === s.id);
     const song = known ? Object.assign({}, s, known) : s;
@@ -3647,6 +3710,11 @@
       toast(want ? "♥ beğenildi" : "beğeni kaldırıldı");
     } });
     items.push({ g: "≡", t: "Listeye ekle", fn: () => pickList([song]) });
+    if (song.id) items.push({ g: "−", t: hiddenSongs.has(song.id) ? "Şarkıyı önerilerde tekrar göster" : "Şarkıyı önerilerden gizle",
+      fn: () => toggleRecommendation(hiddenSongs, song.id, [song.title || song.id, song.artist].filter(Boolean).join(" · ")) });
+    const artist = artistKey(song.artist);
+    if (artist) items.push({ g: "−", t: hiddenArtists.has(artist) ? "Sanatçıyı önerilerde tekrar göster" : "Sanatçıyı önerilerden gizle",
+      fn: () => toggleRecommendation(hiddenArtists, artist, song.artist.trim()) });
     if (ctx && ctx.kind === "pl" && ctx.pid) {
       items.push({ g: "−", t: "Listeden çıkar", danger: true, fn: () => { FM.plRemove(ctx.pid, ctx.k); reloadSheet(); toast("listeden çıkarıldı"); } });
     }
@@ -4403,7 +4471,7 @@
   function renderQs() {
     renderQsChips();
     const have = new Set(queue.map((q) => q.id));
-    qs.items = qs.items.filter((x) => !have.has(x.id));
+    qs.items = qs.items.filter((x) => recommendable(x) && !have.has(x.id));
     $("#qs-list").innerHTML = qs.items.length ? qs.items.map((s, k) => songRow(s, k, { remote: !s.dl })).join("")
       : '<div class="empty-box">' + (S.online ? "öneri yok" : "internet yok") + "</div>";
     if (sideView === "related") syncSideRelated();
@@ -5197,9 +5265,11 @@
     (sh.shelves || []).forEach((sec) => {
       const cells = sec.items.map((it) => {
         const kk = k++;
+        if (it.kind === "artist" && hiddenArtists.has(artistKey(it.title))) return "";
         return '<button type="button" class="card' + (it.kind !== "song" ? " is-list" : "") + (it.kind === "artist" ? " is-artist" : "") +
           '" data-k="' + kk + '">' + itemArt(it) + '<div class="nm">' + esc(it.title) + '</div><div class="ar">' + esc(it.sub || it.artist || "") + "</div></button>";
       }).join("");
+      if (!cells) return;
       html += '<section class="hs art-shelf"><div class="hs-head"><div class="tt"><h2>' + esc(sec.title) + "</h2></div>" +
         '<div class="hs-nav"><button type="button" class="hs-more">Diğer</button><button type="button" class="hs-arrow hs-prev" data-dir="-1">‹</button>' +
         '<button type="button" class="hs-arrow" data-dir="1">›</button></div></div>' +
@@ -5308,7 +5378,7 @@
     if (t !== "all" && a.next && a.next[t]) main += '<div class="sca-loading mono muted">' + (sh.scaBusy ? "yükleniyor…" : "↓ kaydırdıkça devamı gelir") + "</div>";
 
     // Sağ sütun: sayılar, benzer sanatçılar (üçer üçer, YENİLE ile sıradakiler), takipçiler.
-    const rel = a.related || [];
+    const rel = (a.related || []).filter(u => !hiddenArtists.has(artistKey(u.title)));
     const off = rel.length ? (sh.scaRel || 0) % rel.length : 0;
     const relShown = rel.slice(off, off + 3).concat(off + 3 > rel.length ? rel.slice(0, Math.max(0, Math.min(3, rel.length) - (rel.length - off))) : []);
     const side = '<aside class="sca-side">' +
@@ -6120,6 +6190,8 @@
     call("listenStats", JSON.stringify(calendarBounds(new Date())), listenPeriod).then((st) => {
       if (request !== statsRequest) return;
       if (!st || !st.count) {
+        const sm = $("#sm-stats");
+        if (sm) sm.textContent = "Henüz dinleme kaydı yok";
         host.innerHTML = '<div class="ls-empty"><div class="ls-empty-ico">♪</div><p>Henüz dinleme kaydı yok.<br><span>Bir şarkı çalınca burada görünecek.</span></p></div>';
         renderHist([]);
         return;

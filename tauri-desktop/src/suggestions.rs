@@ -20,8 +20,8 @@ impl Hidden {
     }
 
     fn allows(&self, song: &Song) -> bool {
-        self.0["songs"].get(&song.id).is_none()
-            && self.0["artists"].get(song.artist.trim().to_lowercase()).is_none()
+        let artist = song.artist.trim().to_lowercase().replace("i\u{307}", "i").replace('ı', "i");
+        self.0["songs"].get(&song.id).is_none() && self.0["artists"].get(artist).is_none()
     }
 }
 
@@ -593,9 +593,9 @@ pub fn song_key(title: &str, artist: &str) -> String {
 fn hidden_recommendations_prune_pending_without_changing_the_source() {
     let engine = Suggestions::new();
     let song = |id: &str, artist: &str| Song::new(id.into(), id.into(), artist.into(), 60, String::new());
-    let source = vec![song("yt:1", "A"), song("sc:1", "A"), song("yt:2", "  ŞARKICI ")];
+    let source = vec![song("yt:1", "A"), song("sc:1", "A"), song("yt:2", "  ŞARKICI İKİ ")];
     engine.inner.lock().unwrap().pending = source.clone();
-    engine.filter_pending(r#"{"songs":{"yt:1":"Title"},"artists":{"şarkici":"Şarkici"}}"#);
+    engine.filter_pending(r#"{"songs":{"yt:1":"Title"},"artists":{"şarkici iki":"Şarkıcı İki"}}"#);
     assert_eq!(engine.rev(), 1);
     assert_eq!(engine.inner.lock().unwrap().pending.len(), 1);
     assert_eq!(engine.inner.lock().unwrap().pending[0].id, "sc:1");
