@@ -145,3 +145,48 @@ test("seek preview clamps to the bar and follows its viewport offset", () => {
   assert.equal(fraction(550, rect), 1);
   assert.equal(fraction(150, { left: 125, width: 0 }), 0);
 });
+
+test("karaoke follows real intervals, gaps, backward seeks and line fallback on both players", () => {
+  for (const DESKTOP of [true, false]) {
+    function element(start, end, children = []) {
+      const flags = new Set();
+      return {
+        dataset: {start, end}, children, flags,
+        classList: {
+          toggle: (k, on) => on ? flags.add(k) : flags.delete(k),
+          add: k => flags.add(k), remove: k => flags.delete(k),
+        },
+        style: {removeProperty() {}, setProperty() {}}, scrollIntoView() {},
+      };
+    }
+    const first = element(0, 200), second = element(400, 800);
+    const timed = element(0, 1000, [first, second]), plain = element(1000, 2000);
+    const box = {children: [timed, plain], dataset: {}};
+    const view = {offsetParent: {}, querySelector: () => box};
+    const prefs = {lyricsHighlight: "textfill"};
+    const paint = vm.runInNewContext(
+      app.slice(app.indexOf("  function updateLyricWords"), app.indexOf('  $$(".lyrics-refresh")')) +
+      "renderLyricsPlayback", {
+        DESKTOP, playerOpen: true, document: {}, MODE: "yt", sideView: "lyrics",
+        lyricTab: "lyrics", lyricsData: {lines: []}, prefs, $$: () => [view],
+      });
+    paint(0);
+    assert.ok(first.flags.has("is-singing"));
+    paint(200);
+    assert.deepEqual([...first.flags], ["is-sung"]);
+    assert.equal(second.flags.size, 0);
+    paint(400);
+    assert.ok(second.flags.has("is-singing"));
+    view.hidden = true;
+    paint(1200);
+    view.hidden = false;
+    paint(1200);
+    assert.ok(plain.flags.has("is-current"));
+    assert.equal(first.flags.size + second.flags.size, 0);
+    paint(100);
+    assert.deepEqual([...first.flags], ["is-singing"]);
+    prefs.lyricsHighlight = "progress";
+    paint(100);
+    assert.equal(first.flags.size, 0);
+  }
+});

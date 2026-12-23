@@ -1978,7 +1978,7 @@
         const text = words.length ? words.map((w) => {
           const wt = String(w.text || "");
           const gap = /\s$/.test(wt) ? "" : " ";
-          return '<span class="lyric-word" data-start="' + Number(w.start || 0) + '" data-end="' + Number(w.end || 0) + '">' + esc(wt) + "</span>" + gap;
+          return '<span class="lyric-word" data-start="' + Number(w.start) + '" data-end="' + Number(w.end) + '">' + esc(wt) + "</span>" + gap;
         }).join("") : esc(line.text || "");
         return '<div class="lyric-line" data-start="' + Number(line.start == null ? -1 : line.start) + '" data-end="' + Number(line.end == null ? -1 : line.end) + '">' + text + "</div>";
       }).join("");
@@ -2002,6 +2002,14 @@
       showLyricsMessage("Sözler alınamadı");
     });
   }
+  function updateLyricWords(line, pos) {
+    for (const word of line.children) {
+      const start = Number(word.dataset.start), end = Number(word.dataset.end);
+      const timed = pos != null && start >= 0 && end > start;
+      word.classList.toggle("is-singing", timed && start <= pos && pos < end);
+      word.classList.toggle("is-sung", timed && pos >= end);
+    }
+  }
   function renderLyricsPlayback(estPos) {
     if (DESKTOP && (!playerOpen || document.hidden)) return;
     const sideOpen = (!DESKTOP || MODE === "yt") && sideView === "lyrics";
@@ -2014,69 +2022,36 @@
       if (!viewVisible) return;
       const box = view.querySelector(".lyrics-lines");
       if (!box) return;
-      if (DESKTOP) {
-        // Only the current line needs per-frame progress. A seek or a line
-        // change also reconciles word highlighting on the lines crossed.
-        const lines = box.children;
-        let active = -1, end = 0;
-        for (let i = lines.length - 1; i >= 0; --i) {
-          const start = Number(lines[i].dataset.start);
-          if (start < 0 || start > pos) continue;
-          const next = Number(lines[i+1]?.dataset.start);
-          const explicit = Number(lines[i].dataset.end);
-          end = next > start ? next : explicit > start ? explicit : start + 5000;
-          if (pos < end) { active = i; break; }
-        }
-        const prev = view._lastActive ?? -1;
-        if (box.dataset.highlight !== highlight) box.dataset.highlight = highlight;
-        if (active !== prev) {
-          if (lines[prev]) {
-            lines[prev].classList.remove("is-current");
-            lines[prev].style.removeProperty("--line-progress");
-          }
-          view._lastActive = active;
-          if (active >= 0) {
-            lines[active].classList.add("is-current");
-            lines[active].scrollIntoView({ block: "center", behavior: "smooth" });
-          }
-        }
-        const line = lines[active];
-        if (line && highlight === "progress") {
-          const start = Number(line.dataset.start);
-          line.style.setProperty("--line-progress", (pos - start) / (end - start) * 100 + "%");
-        } else if (line) line.style.removeProperty("--line-progress");
-        const scope = prev === active ? line : box;
-        if (scope) for (const word of scope.querySelectorAll(".lyric-word")) {
-          const until = Number(word.dataset.end);
-          word.classList.toggle("is-sung", until > 0 && pos >= until);
-        }
-        return;
+      const lines = box.children;
+      let active = -1, end = 0;
+      for (let i = lines.length - 1; i >= 0; --i) {
+        const start = Number(lines[i].dataset.start);
+        if (start < 0 || start > pos) continue;
+        const next = Number(lines[i+1]?.dataset.start);
+        const explicit = Number(lines[i].dataset.end);
+        end = next > start ? next : explicit > start ? explicit : start + 5000;
+        if (pos < end) { active = i; break; }
       }
-      const lines = $$(".lyric-line", box);
-      let rawActive = -1;
-      lines.forEach((el, i) => {
-        const start = Number(el.dataset.start), explicitEnd = Number(el.dataset.end);
-        const nextStart = lines[i + 1] ? Number(lines[i + 1].dataset.start) : -1;
-        // Satır, sonraki satır başlayana kadar etkin kalır (aradaki enstrümantal
-        // boşlukta vurgu sönmez); üst üste binmede son başlayan kazanır.
-        const effEnd = nextStart >= 0 && nextStart > start ? nextStart
-          : (explicitEnd > start ? explicitEnd : start + 5000);
-        const current = start >= 0 && pos >= start && pos < effEnd;
-        if (current) rawActive = i;
-        el.classList.toggle("is-current", current);
-        if (current && highlight === "progress" && effEnd > start) {
-          el.style.setProperty("--line-progress", Math.max(0, Math.min(100, ((pos - start) / (effEnd - start)) * 100)) + "%");
-        } else el.style.removeProperty("--line-progress");
-        $$(".lyric-word", el).forEach((word) => word.classList.toggle("is-sung", Number(word.dataset.end) > 0 && pos >= Number(word.dataset.end)));
-      });
-      // Tek seferde yalnız bir satır etkin: üst üste binde en ilerideki kazanır.
-      lines.forEach((el, i) => el.classList.toggle('is-current', i === rawActive));
-      let active = rawActive;
-      box.dataset.highlight = highlight;
-      if (active >= 0 && active !== view._lastActive) {
-        lines[active].scrollIntoView({ block: "center", behavior: "smooth" });
+      const prev = view._lastActive ?? -1;
+      if (box.dataset.highlight !== highlight) box.dataset.highlight = highlight;
+      if (active !== prev) {
+        if (lines[prev]) {
+          lines[prev].classList.remove("is-current");
+          updateLyricWords(lines[prev], null);
+          lines[prev].style.removeProperty("--line-progress");
+        }
         view._lastActive = active;
+        if (active >= 0) {
+          lines[active].classList.add("is-current");
+          lines[active].scrollIntoView({ block: "center", behavior: "smooth" });
+        }
       }
+      const line = lines[active];
+      if (line && highlight === "progress") {
+        const start = Number(line.dataset.start);
+        line.style.setProperty("--line-progress", (pos - start) / (end - start) * 100 + "%");
+      } else if (line) line.style.removeProperty("--line-progress");
+      if (line) updateLyricWords(line, highlight === "textfill" ? pos : null);
     });
   }
   $$(".lyrics-refresh").forEach((b) => b.addEventListener("click", () => fetchLyrics(S.cur, true)));
@@ -5816,6 +5791,7 @@
       if (S.dur > 0) FM.seek(targetPos);
       syncPosAnchor(targetPos, true);
       pbSeekDrag = false;
+      paintProgress(targetPos);
       if (S.playing && S.dur > 0) startPbRaf();
       setTimeout(() => { if (document.activeElement !== seekBar) seekBubble.hidden = true; }, 140);
       setTimeout(poll, 100);
