@@ -294,6 +294,56 @@ fn strip_tags(s: &str) -> String {
         .to_string()
 }
 
+// Accept only a complete sequence of timed words. Untimed fragments must
+// remain visible in the original line instead of disappearing from karaoke.
+fn timed_words(
+    inner: &str,
+    spans: &regex_lite::Regex,
+    begin: i64,
+    end: Option<i64>,
+) -> Option<Vec<Value>> {
+    let mut words = Vec::new();
+    let mut cursor = 0;
+    let mut previous = begin;
+    let mut offset = 0;
+    for cap in spans.captures_iter(inner) {
+        let span = cap.get(0)?;
+        if !strip_tags(&inner[cursor..span.start()]).trim().is_empty() {
+            return None;
+        }
+        cursor = span.end();
+        let content = cap.get(2)?.as_str().trim();
+        if content.is_empty() {
+            continue;
+        }
+        if content.contains('<') || content.split_whitespace().count() != 1 {
+            return None;
+        }
+        let attributes = attrs(cap.get(1)?.as_str());
+        let time = |key| time_ms(&attributes.iter().find(|(k, _)| k == key)?.1);
+        let start = time("begin")?;
+        let stop = time("end")?;
+        if start < 0 || stop <= start || begin < 0 {
+            return None;
+        }
+        // Relative TTML timestamps use one origin for the entire line.
+        if words.is_empty() && start < begin {
+            offset = begin;
+        }
+        let start = start.checked_add(offset)?;
+        let stop = stop.checked_add(offset)?;
+        if start < previous || end.is_some_and(|limit| stop > limit) {
+            return None;
+        }
+        previous = stop;
+        words.push(json!({"start": start, "end": stop, "text": content}));
+    }
+    strip_tags(&inner[cursor..])
+        .trim()
+        .is_empty()
+        .then_some(words)
+}
+
 pub fn parse_ttml(raw: &str) -> Value {
     let p_re = regex_lite::Regex::new(r"(?s)<p\b([^>]*)>(.*?)</p>").unwrap();
     let span_re = regex_lite::Regex::new(r"(?s)<span\b([^>]*)>(.*?)</span>").unwrap();
@@ -314,65 +364,31 @@ pub fn parse_ttml(raw: &str) -> Value {
             .find(|(k, _)| k == "begin")
             .and_then(|(_, v)| time_ms(v))
             .unwrap_or(-1);
-        let end = pattrs
+        let explicit_end = pattrs
             .iter()
             .find(|(k, _)| k == "end")
-            .and_then(|(_, v)| time_ms(v))
-            .unwrap_or(begin + 5000);
-        let mut words: Vec<Value> = Vec::new();
-        for scap in span_re.captures_iter(inner) {
-            let sattrs = attrs(scap.get(1).map(|m| m.as_str()).unwrap_or(""));
-            let w = scap
-                .get(2)
-                .map(|m| strip_tags(m.as_str()))
-                .unwrap_or_default()
-                .trim()
-                .to_string();
-            let mut start = match sattrs
-                .iter()
-                .find(|(k, _)| k == "begin")
-                .and_then(|(_, v)| time_ms(v))
-            {
-                Some(x) => x,
-                None => continue,
-            };
-            let mut stop = sattrs
-                .iter()
-                .find(|(k, _)| k == "end")
-                .and_then(|(_, v)| time_ms(v))
-                .unwrap_or(start + 300);
-            if begin > 0 && start < begin {
-                start += begin;
-                stop += begin;
-            }
-            if !w.is_empty() {
-                words.push(json!({"start": start, "end": stop, "text": w}));
-            }
-        }
+            .and_then(|(_, v)| time_ms(v));
+        let words = timed_words(inner, &span_re, begin, explicit_end).unwrap_or_default();
+        let end = explicit_end
+            .or_else(|| words.last()?.get("end")?.as_i64())
+            .unwrap_or_else(|| begin.saturating_add(5000));
         rows.push(json!({"start": begin, "end": end, "text": text, "words": words}));
     }
     rows.sort_by_key(|r| r.get("start").and_then(|x| x.as_i64()).unwrap_or(i64::MAX));
     for i in 0..rows.len() {
         let next_start = if i + 1 < rows.len() {
-            rows[i + 1].get("start").and_then(|x| x.as_i64()).unwrap_or(-1)
-        } else { -1 };
+            rows[i + 1]
+                .get("start")
+                .and_then(|x| x.as_i64())
+                .unwrap_or(-1)
+        } else {
+            -1
+        };
         if next_start >= 0 {
             let cur_end = rows[i].get("end").and_then(|x| x.as_i64()).unwrap_or(-1);
             if cur_end > next_start {
                 if let Some(o) = rows[i].as_object_mut() {
-                    // Kelime sonları da satır sonuna taşmasın.
                     o.insert("end".into(), json!(next_start));
-                }
-                if let Some(words) = rows[i].get_mut("words").and_then(|w| w.as_array_mut()) {
-                    for w in words.iter_mut() {
-                        if let Some(e) = w.get("end").and_then(|x| x.as_i64()) {
-                            if e > next_start {
-                                if let Some(wo) = w.as_object_mut() {
-                                    wo.insert("end".into(), json!(next_start));
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -385,27 +401,19 @@ pub fn parse_ttml(raw: &str) -> Value {
 
 fn time_ms(v: &str) -> Option<i64> {
     let value = v.trim();
+    let number = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite() && *v >= 0.0);
     if let Some(s) = value.strip_suffix("ms") {
-        return s.parse::<f64>().ok().map(|f| f as i64);
+        return Some(number(s)? as i64);
     }
-    let s = value.strip_suffix('s').unwrap_or(value);
-    if s.is_empty() {
-        return None;
+    let mut parts = value.strip_suffix('s').unwrap_or(value).rsplit(':');
+    let seconds = number(parts.next()?)?;
+    let mut ms = (seconds * 1000.0).round() as i64;
+    for unit in [60_000, 3_600_000] {
+        let Some(part) = parts.next() else { break };
+        let count = part.parse::<u32>().ok()?;
+        ms = ms.checked_add(i64::from(count) * unit)?;
     }
-    if s.contains(':') {
-        let parts: Vec<&str> = s.split(':').collect();
-        let sec = parts.last()?.parse::<f64>().ok()?;
-        return match parts.len() {
-            2 => Some(parts[0].parse::<i64>().ok()? * 60_000 + (sec * 1000.0) as i64),
-            3 => Some(
-                parts[0].parse::<i64>().ok()? * 3_600_000
-                    + parts[1].parse::<i64>().ok()? * 60_000
-                    + (sec * 1000.0) as i64,
-            ),
-            _ => None,
-        };
-    }
-    s.parse::<f64>().ok().map(|f| (f * 1000.0) as i64)
+    parts.next().is_none().then_some(ms)
 }
 
 fn empty(reason: &str) -> Value {
@@ -426,5 +434,45 @@ fn site_of(id: &str) -> &'static str {
         "unison" => "https://unison.betterlyrics.org",
         "lrclib" => "https://lrclib.net",
         _ => "https://music.youtube.com",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn word_intervals_use_only_source_times() {
+        let data = parse_ttml(
+            r#"<p begin="1s" end="4s"><span begin="1s" end="1.25s">Bir</span> <span begin="2s" end="3s">iki</span></p>
+            <p begin="4s"><span begin="0s" end="1s">Üç</span> <span begin="5s" end="6s">dört</span></p>"#,
+        );
+        let lines = &data["lines"];
+        assert_eq!(lines[0]["words"][0]["end"], 1250);
+        assert_eq!(lines[0]["words"][1]["start"], 2000);
+        assert_eq!(lines[1]["words"][1]["start"], 9000);
+        assert_eq!(lines[1]["end"], 10000);
+    }
+
+    #[test]
+    fn incomplete_or_invalid_words_keep_the_whole_line() {
+        for part in [
+            r#"<span begin="2s">iki</span>"#,
+            r#"<span begin="2s" end="1s">iki</span>"#,
+            r#"<span begin="1s" end="3s">iki</span>"#,
+            r#"<span begin="2s" end="6s">iki</span>"#,
+            "iki",
+        ] {
+            let data = parse_ttml(&format!(
+                r#"<p begin="1s" end="4s"><span begin="1s" end="2s">Bir</span> {part}</p>"#
+            ));
+            let line = &data["lines"][0];
+            assert_eq!(line["words"], json!([]));
+            assert_eq!(line["text"], "Bir iki");
+            assert_eq!(line["start"], 1000);
+        }
+        assert!(parse_lrc("[00:01.00]Bir iki")["lines"][0]
+            .get("words")
+            .is_none());
     }
 }
