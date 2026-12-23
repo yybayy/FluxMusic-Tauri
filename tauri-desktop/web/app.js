@@ -482,6 +482,7 @@
     pause: '<rect x="6" y="4.5" width="4.2" height="15" rx="1" fill="currentColor"/><rect x="13.8" y="4.5" width="4.2" height="15" rx="1" fill="currentColor"/>',
     prev: '<rect x="5" y="5" width="2.6" height="14" rx="1" fill="currentColor"/><path d="M19 6.1v11.8c0 .8-.9 1.3-1.6.8L9.6 13.1a1.3 1.3 0 0 1 0-2.2l7.8-5.6c.7-.5 1.6 0 1.6.8z" fill="currentColor"/>',
     next: '<rect x="16.4" y="5" width="2.6" height="14" rx="1" fill="currentColor"/><path d="M5 6.1v11.8c0 .8.9 1.3 1.6.8l7.8-5.6a1.3 1.3 0 0 0 0-2.2L6.6 5.3C5.9 4.8 5 5.3 5 6.1z" fill="currentColor"/>',
+    mix: '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4m8.4-8.4a6 6 0 0 1 0 8.4M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/></g>',
     shuffle: '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3.5c2 0 3.2.9 4.3 2.6l2.4 4.8c1.1 1.7 2.3 2.6 4.3 2.6H21"/><path d="M3 17h3.5c1.5 0 2.5-.5 3.4-1.5M14.1 8.5C15 7.5 16 7 17.5 7H21"/><path d="M18 4l3 3-3 3M18 14l3 3-3 3"/></g>',
     repeat: '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2.5l3 3-3 3"/><path d="M4 11.5V10a4.5 4.5 0 0 1 4.5-4.5H20"/><path d="M7 21.5l-3-3 3-3"/><path d="M20 12.5V14a4.5 4.5 0 0 1-4.5 4.5H4"/></g>',
     repeat1: '<g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2.5l3 3-3 3"/><path d="M4 11.5V10a4.5 4.5 0 0 1 4.5-4.5H20"/><path d="M7 21.5l-3-3 3-3"/><path d="M20 12.5V14a4.5 4.5 0 0 1-4.5 4.5H4"/></g><path d="M11 10.2l1.6-1.2h1v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
@@ -3162,7 +3163,7 @@
       // Masaüstü (YouTube): raflar; tıklanabilir öğeler sh.lists'te (şarkılardan sonra) sırayla durur.
       // Masaüstü (SoundCloud): profil sayfası; tıklanabilir öğeleri çizim sırasında sh.lists'e dizer.
       if (HAS_SC && d.sc) Object.assign(sh, { sca: d.sc, scaTab: "all", songs: [], lists: [] });
-      else if (DESKTOP && d.shelves && d.shelves.length) {
+      else if (DESKTOP && Array.isArray(d.shelves)) {
         Object.assign(sh, { shelves: d.shelves, banner: d.banner || "", monthly: d.monthly || "", subs: d.subs || "", radio: d.radio || "", shuffle: d.shuffle || "" });
         sh.lists = [].concat(...d.shelves.map((x) => x.items));
       }
@@ -3241,6 +3242,7 @@
   $("#sheet-hero").addEventListener("click", (e) => {
     const b = e.target.closest("[data-hero]");
     if (!b || !sh) return;
+    if (b.dataset.hero === "artist-menu") $("#sheet-more").click();
     if (b.dataset.hero === "cover") coverMenu(sh.id);
     if (b.dataset.hero === "all") openYtList(sh.allId, sh.name + " · tüm şarkılar");
     if (b.dataset.hero === "play") { if (sh.songs && sh.songs.length) enqueue(sh.songs, "replace"); else toast("şarkı yok", true); }
@@ -5240,26 +5242,39 @@
     const hero = $("#sheet-hero");
     const songs = sh.songs || [];
     const img = sh.banner || sh.thumb;
-    hero.className = "sheet-hero art-hero" + (sh.banner ? " has-banner" : "");
-    hero.innerHTML = (img ? '<div class="art-bg" style="background-image:url(&quot;' + esc(img) + '&quot;)"></div>' : "") +
-      '<div class="art-info"><h1>' + esc(sh.name || "") + "</h1>" +
-      (sh.monthly ? '<div class="art-sub mono">' + esc(sh.monthly) + "</div>" : "") +
-      '<div class="art-btns">' + (sh.shuffle || songs.length ? '<button class="btn btn-solid" type="button" data-hero="shuffle">⤮ KARIŞTIR</button>' : "") +
-      (sh.radio ? '<button class="btn" type="button" data-hero="radio">◉ MIX</button>' : "") +
-      (sh.subs ? '<span class="art-subs mono">' + esc(sh.subs) + " abone</span>" : "") + "</div></div>";
+    hero.className = "sheet-hero art-hero";
+    hero.innerHTML = '<div class="art-info"><h1>' + esc(sh.name || "") + "</h1>" +
+      (sh.monthly ? '<div class="art-sub">' + esc(sh.monthly) + "</div>" : "") +
+      '<div class="art-btns">' + (sh.shuffle || songs.length ? '<button type="button" data-hero="shuffle">' + ico("shuffle") + 'Karıştır</button>' : "") +
+      (sh.radio ? '<button type="button" data-hero="radio">' + ico("mix") + 'Mix</button>' : "") +
+      (sh.subs ? '<span class="art-subs">' + esc(sh.subs) + " abone</span>" : "") +
+      (songs.length ? '<button class="art-menu" type="button" data-hero="artist-menu" aria-label="Şarkı seçenekleri">' + ico("more") + '</button>' : "") + "</div></div>";
+    if (img) {
+      const photo = new Image();
+      const fallback = sh.thumb;
+      photo.className = "art-bg";
+      photo.alt = "";
+      photo.onerror = () => {
+        if (fallback && img !== fallback && photo.getAttribute("src") !== fallback) photo.src = fallback;
+        else photo.remove();
+      };
+      photo.src = img;
+      hero.prepend(photo);
+    }
     $("#sheet-sec").innerHTML = "";
     $("#sheet-bar").hidden = true;
     const el = $("#sheet-list");
     let html = "";
     if (songs.length) {
       html += '<section class="art-sec"><div class="art-h"><h2>' + esc(sh.songsTitle || "En çok dinlenen şarkılar") + "</h2>" +
-        (sh.allId ? '<button class="hs-more" type="button" data-hero-all="1">Tümünü göster</button>' : "") + "</div>" +
+        "</div>" +
         '<div class="art-table">' + songs.map((x, k) =>
           '<div class="row art-tr" data-k="' + k + '">' + artHtml(x, !x.dl) +
           '<div class="nm">' + esc(x.title) + '</div><div class="c mono">' + esc(x.artist || "") + '</div><div class="c mono">' + esc(x.views || "") +
           '</div><div class="c mono">' + esc(x.album || "") + "</div>" +
           '<button class="add" type="button" data-act="add" aria-label="sıraya ekle">＋</button>' +
-          '<button class="more" type="button" data-act="more" aria-label="menü">⋯</button></div>').join("") + "</div></section>";
+          '<button class="more" type="button" data-act="more" aria-label="menü">⋯</button></div>').join("") + "</div>" +
+        (sh.allId ? '<button class="hs-more" type="button" data-hero-all="1">Tümünü göster</button>' : "") + "</section>";
     }
     let k = songs.length;
     (sh.shelves || []).forEach((sec) => {
@@ -5271,8 +5286,8 @@
       }).join("");
       if (!cells) return;
       html += '<section class="hs art-shelf"><div class="hs-head"><div class="tt"><h2>' + esc(sec.title) + "</h2></div>" +
-        '<div class="hs-nav"><button type="button" class="hs-more">Diğer</button><button type="button" class="hs-arrow hs-prev" data-dir="-1">‹</button>' +
-        '<button type="button" class="hs-arrow" data-dir="1">›</button></div></div>' +
+        '<div class="hs-nav"><button type="button" class="hs-more">Diğer</button><button type="button" class="hs-arrow hs-prev" aria-label="Önceki" data-dir="-1">‹</button>' +
+        '<button type="button" class="hs-arrow" aria-label="Sonraki" data-dir="1">›</button></div></div>' +
         '<div class="hscroll hs-cards' + (sec.wide ? " is-wide" : "") + '">' + cells + "</div></section>";
     });
     el.innerHTML = html || '<div class="empty-box">şarkı bulunamadı</div>';

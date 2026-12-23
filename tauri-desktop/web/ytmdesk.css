@@ -544,3 +544,96 @@ html.desktop :is(.bnav button, .ytm-menu):focus-visible {
 @media (min-width: 900px) and (max-width: 1100px) {
   html.desktop[data-mode="yt"]:not(.nav-compact) { --sidew: var(--nav-width, 14rem); }
 }
+
+/* Artist profiles use the full sheet, with a shared inset for the title and shelves. */
+html.desktop[data-mode="yt"] #sheet.is-artist-desk:not(.is-sc-artist) {
+  background: #030303 !important;
+  & .sheet-head {
+    position: absolute; inset: 0 0 auto; z-index: 5; pointer-events: none;
+    background: transparent !important; backdrop-filter: none !important; border: 0;
+  }
+  & .sheet-head :is(h3, #sheet-more) { display: none; }
+  & #sheet-back { pointer-events: auto; background: #0008; border-radius: 50%; }
+  & #sheet-body {
+    container-type: inline-size;
+    max-width: none !important;
+    padding: 0 !important;
+    overflow-x: hidden;
+    --artist-width: min(1478px, 100% - clamp(32px, 8cqw, 128px));
+  }
+  & #sheet-sec { display: none; }
+  & #sheet-hero {
+    position: relative;
+    isolation: isolate;
+    display: flex !important;
+    align-items: end !important;
+    min-height: clamp(300px, min(38cqw, 48vh), 580px);
+    padding: 64px 0 12px !important;
+    background: linear-gradient(#292929, #030303);
+  }
+  & .art-bg, & #sheet-hero::after {
+    position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1;
+    object-fit: cover; object-position: center 35%;
+  }
+  & #sheet-hero::after {
+    content: "";
+    background: linear-gradient(180deg, #0001 15%, #0004 55%, #030303eb 92%, #030303);
+  }
+  & .art-info, & #sheet-list { width: var(--artist-width); margin-inline: auto; }
+  & .art-info h1 { font: 800 27px/1.2 var(--sans); letter-spacing: -.5px; overflow-wrap: anywhere; }
+  & .art-sub { margin-top: 4px; color: #ccc; font: 400 14px/1.4 var(--sans); }
+  & .art-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  & :is(.art-btns button, .art-subs, .hs-more) {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 0 16px; min-height: 36px; border: 1px solid #fff3; border-radius: 24px;
+    color: white; font: 600 14px/1.2 var(--sans);
+  }
+  & .art-btns button { background: #eee; color: #080808; min-width: min(136px, 40cqw); }
+  & .art-btns button:hover { background: white; }
+  & .art-btns .ico { width: 22px; height: 22px; }
+  & .art-btns .art-menu { min-width: 36px; padding: 0; background: transparent; color: white; border: none; }
+  & .art-btns .art-menu:hover { background: #ffffff26; }
+  & .art-menu .ico { transform: rotate(90deg); }
+  & .art-subs { color: #ccc; font-weight: 400; }
+  & #sheet-list {
+    display: flex; flex-direction: column; gap: clamp(36px, 5cqw, 64px);
+    padding: 38px 0 64px !important;
+  }
+  & :is(.art-h, .hs-head) { margin: 0 0 16px; padding: 0; }
+  & :is(.art-h, .hs-head) h2 { font: 800 23px/1.2 var(--sans); letter-spacing: -.5px; }
+  & #sheet-list .art-tr {
+    display: grid; grid-template-columns: 40px minmax(0, 2.1fr) repeat(2, minmax(0, 1fr)) minmax(0, 1.2fr) 36px 36px;
+    padding: 8px !important; min-height: 48px !important; column-gap: 16px !important;
+    align-items: center; border-radius: 0 !important;
+  }
+  & .art-tr + .art-tr { border-top: 1px solid #ffffff1a; }
+  & #sheet-list .art-tr .art { width: 32px !important; height: 32px !important; }
+  & #sheet-list .art-tr :is(.nm, .c) {
+    min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+    font: 500 16px/1.3 var(--sans) !important;
+  }
+  & #sheet-list .art-tr .c { color: #bbb; font-weight: 400 !important; }
+  & .art-tr :is(.add, .more) { width: 32px; height: 32px; min-height: 0; }
+  & .art-shelf { min-width: 0; margin: 0; container-type: inline-size; }
+  & .art-shelf .hscroll { padding: 0; scroll-padding: 0; gap: 24px; }
+  & .art-shelf:not(.is-all) .hs-cards { grid-auto-columns: calc((100% - 120px) / 6); }
+  & .art-shelf:not(.is-all) .is-wide { grid-auto-columns: min(340px, 78%); }
+  & .is-wide .art { aspect-ratio: 16 / 9; }
+  & .art-shelf .card .art { border-radius: 8px; }
+  & .art-shelf .card.is-artist .art { border-radius: 50%; }
+  @container (max-width: 1150px) {
+    & .art-shelf:not(.is-all) .hs-cards:not(.is-wide) { grid-auto-columns: calc((100% - 72px) / 4); }
+  }
+  @container (max-width: 800px) {
+    & .art-shelf:not(.is-all) .hs-cards:not(.is-wide) { grid-auto-columns: calc((100% - 48px) / 3); }
+    & #sheet-list .art-tr { grid-template-columns: 32px minmax(0, 2fr) minmax(0, 1fr) 32px 32px; column-gap: 8px !important; }
+    & .art-tr .c + .c { display: none; }
+  }
+  @container (max-width: 540px) {
+    & .art-shelf:not(.is-all) .hs-cards:not(.is-wide) { grid-auto-columns: calc((100% - 24px) / 2); }
+    & #sheet-list .art-tr { grid-template-columns: 32px minmax(0, 1fr) 32px 32px; }
+    & .art-tr .c { display: none; }
+    & :is(.art-h, .hs-head) h2 { font-size: 19px; }
+    & .hs-nav .hs-arrow { display: none; }
+  }
+}
