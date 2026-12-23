@@ -4011,6 +4011,7 @@
   }
 
   function renderPrefs() {
+    if (!DESKTOP) $("#opt-crossfade").hidden = true;
     if (!DESKTOP) $('[data-pref="videoQuality"]').closest(".opt").hidden = prefs.playMusicVideos !== "true";
     document.documentElement.dataset.theme = prefs.theme || "midnight";
     document.documentElement.dataset.style = prefs.style || "glass";

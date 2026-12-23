@@ -135,7 +135,17 @@ struct AudioInfo {
     nominal: Option<u64>,
 }
 
+type Events = mpsc::Receiver<Value>;
+#[cfg(not(target_os = "android"))]
+mod crossfade;
+
 struct Inner {
+    #[cfg(not(target_os = "android"))]
+    fade: Option<crossfade::Fade>,
+    handoff: Option<Events>,
+    mix_attempted: bool,
+    mix_serial: u64,
+    buffering: bool,
     audio_info: AudioInfo,
     audio_watch: i64,
     preparation: Option<Preparation>,
@@ -157,14 +167,11 @@ struct Inner {
     entry: Option<i64>,
     http_error: Option<StreamIssue>,
     expires: Option<u64>,
-    #[cfg(target_os = "android")]
     video_active: bool,
     speed: f64,
     volume: i32,
     ab_a: i64,
     ab_b: i64,
-    fade_out_at: i64,
-    fade_token: i64,
 }
 
 impl Inner {
@@ -186,6 +193,10 @@ impl Inner {
 
     fn advance_load(&mut self) {
         self.cancel_preparation();
+        #[cfg(not(target_os = "android"))]
+        { self.fade = None; }
+        self.mix_attempted = false;
+        self.buffering = false;
         self.audio_info = AudioInfo::default();
         self.load_token += 1;
     }
@@ -201,6 +212,7 @@ pub struct MpvPlayer {
     tx: Mutex<Option<UnboundedSender<String>>>,
     proc: Mutex<Option<std::process::Child>>,
     inner: Mutex<Inner>,
+    mix_ms: AtomicI64,
     paused: AtomicBool,
     pos_ms: AtomicI64,
     dur_ms: AtomicI64,
@@ -293,15 +305,19 @@ impl MpvPlayer {
                 entry: None,
                 http_error: None,
                 expires: None,
-                #[cfg(target_os = "android")]
                 video_active: false,
                 speed: 1.0,
                 volume,
                 ab_a: -1,
                 ab_b: -1,
-                fade_out_at: -1,
-                fade_token: 0,
+                #[cfg(not(target_os = "android"))]
+                fade: None,
+                handoff: None,
+                mix_attempted: false,
+                mix_serial: 0,
+                buffering: false,
             }),
+            mix_ms: AtomicI64::new(0),
             paused: AtomicBool::new(true),
             pos_ms: AtomicI64::new(0),
             dur_ms: AtomicI64::new(0),
@@ -777,8 +793,6 @@ impl MpvPlayer {
             g.pending_seek_ms = 0;
             g.ab_a = -1;
             g.ab_b = -1;
-            g.fade_out_at = -1;
-            g.fade_token += 1;
             (cur_id, g.items[next_idx].clone(), g.want)
         };
         self.sync_preload_now();
@@ -889,13 +903,10 @@ impl MpvPlayer {
         write_atomic(&self.pid_file, format!("{pid} 0").as_bytes());
         let reader = self.attach(conn);
         self.send_cmd(json!(["set_property", "pause", true]));
-        self.send_cmd(json!(["request_log_messages", "warn"]));
-        self.send_cmd(json!(["observe_property", 1, "pause"]));
-        self.send_cmd(json!(["observe_property", 2, "time-pos"]));
-        self.send_cmd(json!(["observe_property", 3, "duration"]));
+        self.observe_transport();
         self.send_cmd(json!(["set_property", "volume", g.volume]));
         self.send_cmd(json!(["set_property", "speed", g.speed]));
-        self.apply_audio_prefs();
+        self.configure_audio();
         if restart && matches!(g.state, 2 | 3) {
             let token = self.resume_load(&mut g);
             if let Some(id) = g.items.get(g.index as usize).cloned().filter(|_| g.want) {
@@ -928,6 +939,8 @@ impl MpvPlayer {
             self.app.log.add("ERR", "mpv bağlantısı kapandı");
             *self.tx.lock().unwrap() = None;
             self.paused.store(true, Ordering::SeqCst);
+            #[cfg(not(target_os = "android"))]
+            self.cancel_mix(&mut self.inner.lock().unwrap());
             self.reap_engine();
             let now = std::time::Instant::now();
             restarts.retain(|t| now.duration_since(*t).as_secs() < 30);
@@ -955,6 +968,18 @@ impl MpvPlayer {
     /// etiket yoktur, bu yüzden sessizce etkisiz kalır (sahte uygulama yok).
     /// Clipping koruması için --replaygain-clip=no ve preamp -6 dB kullanılır.
     pub fn apply_audio_prefs(&self) {
+        self.configure_audio();
+        #[cfg(not(target_os = "android"))]
+        {
+            let mut g = self.inner.lock().unwrap();
+            self.cancel_mix(&mut g);
+            g.mix_attempted = false;
+        }
+    }
+
+    fn configure_audio(&self) {
+        let secs = self.app.prefs.get("crossfadeSecs").parse::<i64>().unwrap_or(0);
+        self.mix_ms.store(secs.clamp(0, 12) * 1000, Ordering::Relaxed);
         let (norm, gapless) = {
             let p = &self.app.prefs;
             (p.get("normalize"), p.get("gapless") != "false")
@@ -983,71 +1008,12 @@ impl MpvPlayer {
         ]));
     }
 
-    /// Bitişe yakın, sıradaki parça varsa sesi yumuşakça azalt; yükleme
-    /// sırasında mpv sesi aniden kesmesin diye önceden başla. Android'de
-    /// (Media3) ses geçişi desteklenmez; güvenle atlanır.
-    fn tick_crossfade(self: &Arc<Self>) {
-        #[cfg(target_os = "android")]
-        {
-            return;
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            let secs: i64 = self.app.prefs.get("crossfadeSecs").parse().unwrap_or(0);
-            if secs <= 0 || !self.has_next() {
-                return;
-            }
-            let dur = self.dur_ms.load(Ordering::SeqCst);
-            let pos = self.pos_ms.load(Ordering::SeqCst);
-            if dur <= secs * 1000 + 1000 {
-                return;
-            }
-            if dur - pos <= secs * 1000 && dur - pos > 0 {
-                let (already, token) = {
-                    let mut g = self.inner.lock().unwrap();
-                    if g.fade_out_at >= 0 {
-                        (true, g.fade_token)
-                    } else {
-                        g.fade_token += 1;
-                        g.fade_out_at = dur - secs * 1000;
-                        (false, g.fade_token)
-                    }
-                };
-                if already {
-                    return;
-                }
-                let base = self.inner.lock().unwrap().volume;
-                let me = self.clone();
-                crate::spawn(async move {
-                    // Saniyede bir, 1 sn'lik adımlarla sesi azalt.
-                    for step in 1..=secs {
-                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                        let cur_tok = me.inner.lock().unwrap().fade_token;
-                        if cur_tok != token || !me.is_playing() {
-                            return;
-                        }
-                        let v = (base as i64 * (secs - step) / secs).max(0) as i32;
-                        me.send_cmd(json!(["set_property", "volume", v]));
-                    }
-                });
-            }
-        }
-    }
-
-    /// Parça değişince sesi eski seviyesine geri getir.
-    fn restore_volume_after_fade(&self) {
-        let (fade_at, base) = {
-            let mut g = self.inner.lock().unwrap();
-            let was = g.fade_out_at >= 0;
-            if was {
-                g.fade_out_at = -1;
-                g.fade_token += 1;
-            }
-            (was, g.volume)
-        };
-        if fade_at {
-            self.send_cmd(json!(["set_property", "volume", base]));
-        }
+    fn observe_transport(&self) {
+        self.send_cmd(json!(["request_log_messages", "warn"]));
+        self.send_cmd(json!(["observe_property", 1, "pause"]));
+        self.send_cmd(json!(["observe_property", 2, "time-pos"]));
+        self.send_cmd(json!(["observe_property", 3, "duration"]));
+        self.send_cmd(json!(["observe_property", 4, "paused-for-cache"]));
     }
 
     /// A-B aralığı: B noktasından sonra A'ya dön (yalnız aynı parça, çalarken).
@@ -1067,6 +1033,9 @@ impl MpvPlayer {
 
     pub fn set_ab(&self, which: &str, ms: i64) {
         let mut g = self.inner.lock().unwrap();
+        #[cfg(not(target_os = "android"))]
+        self.cancel_mix(&mut g);
+        g.mix_attempted = false;
         match which {
             "a" => g.ab_a = ms.max(0),
             "b" => g.ab_b = ms.max(0),
@@ -1095,7 +1064,6 @@ impl MpvPlayer {
                         me.app.history.add_seconds(&c.id, 1, &c.title, &c.artist, &c.album);
                     }
                     me.tick_ab();
-                    me.tick_crossfade();
                 }
                 me.suggestions.near_end(playing, dur, pos);
                 // Also catch connectivity returning after an offline queue edit.
@@ -1139,6 +1107,21 @@ impl MpvPlayer {
 
     /// IPC bağlantısını tak: yazıcı ve okuyucu görevlerini başlat.
     fn attach(self: &Arc<Self>, conn: Conn) -> tokio::task::JoinHandle<()> {
+        let mut events = self.events(conn);
+        let me = self.clone();
+        tokio::spawn(async move {
+            while let Some(o) = events.recv().await {
+                let ended = o["event"] == "end-file";
+                me.handle_event(o);
+                if ended {
+                    let mut g = me.inner.lock().unwrap();
+                    if let Some(next) = g.handoff.take() { events = next; }
+                }
+            }
+        })
+    }
+
+    fn events(&self, conn: Conn) -> Events {
         let (rd, wr) = tokio::io::split(conn);
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
         *self.tx.lock().unwrap() = Some(tx);
@@ -1152,7 +1135,7 @@ impl MpvPlayer {
                 let _ = wr.flush().await;
             }
         });
-        let me = self.clone();
+        let (out, events) = mpsc::channel(128);
         tokio::spawn(async move {
             use tokio::io::AsyncBufReadExt;
             let mut rd = tokio::io::BufReader::new(rd);
@@ -1163,13 +1146,14 @@ impl MpvPlayer {
                     Ok(0) => break,
                     Ok(_) => {
                         if let Ok(o) = serde_json::from_str::<Value>(line.trim()) {
-                            me.handle_event(o);
+                            if out.send(o).await.is_err() { break; }
                         }
                     }
                     Err(_) => break,
                 }
             }
-        })
+        });
+        events
     }
 
     pub fn stop(self: &Arc<Self>) {
@@ -1219,7 +1203,12 @@ impl MpvPlayer {
 
     pub fn set_speed(&self, speed: f64) {
         if (0.5..=2.0).contains(&speed) {
-            self.inner.lock().unwrap().speed = speed;
+            let mut g = self.inner.lock().unwrap();
+            g.speed = speed;
+            #[cfg(not(target_os = "android"))]
+            g.deck_command(json!(["set_property", "speed", speed]));
+            #[cfg(target_os = "android")]
+            drop(g);
             self.send_cmd(json!(["set_property", "speed", speed]));
         }
     }
@@ -1289,11 +1278,21 @@ impl MpvPlayer {
                     if let Some(d) = o.get("data").and_then(|x| x.as_f64()) {
                         // Yeni parça yüklenirken (state 2) eski parçanın konum
                         // güncellemelerini yoksay; konum yeni parçanın başlangıcında kalsın.
-                        let g = self.inner.lock().unwrap();
+                        let mut g = self.inner.lock().unwrap();
                         if g.state == 3 {
                             self.pos_ms.store((d * 1000.0) as i64, Ordering::SeqCst);
+                            #[cfg(not(target_os = "android"))]
+                            if self.mix_ms.load(Ordering::Relaxed) > 0 || g.fade.is_some() {
+                                self.tick_mix(&mut g);
+                            }
                         }
                     }
+                }
+                #[cfg(not(target_os = "android"))]
+                "paused-for-cache" => {
+                    let mut g = self.inner.lock().unwrap();
+                    g.buffering = o["data"] == true;
+                    if g.buffering { self.cancel_mix(&mut g); }
                 }
                 key @ ("current-tracks/audio" | "audio-params/samplerate" | "audio-bitrate") => {
                     let mut g = self.inner.lock().unwrap();
@@ -1357,6 +1356,8 @@ impl MpvPlayer {
                         && self.current_id().and_then(|id| self.app.library.get(&id))
                             .is_some_and(|s| s.is_remote() && !s.offline()) =>
                         self.stream_failed(token, None, false),
+                    #[cfg(not(target_os = "android"))]
+                    "eof" if self.promote(token) => {}
                     "eof" => self.on_ended(),
                     _ => {}
                 }
@@ -1414,8 +1415,6 @@ impl MpvPlayer {
             self.send_cmd(json!(["set_property", "pause", true]));
             g.ab_a = -1;
             g.ab_b = -1;
-            g.fade_out_at = -1;
-            g.fade_token += 1;
             (g.items[i].clone(), g.load_token)
         };
         if prev_pos > 500 && prev_pos < 30_000 {
@@ -1425,7 +1424,6 @@ impl MpvPlayer {
                 }
             }
         }
-        self.restore_volume_after_fade();
         if let Some(s) = self.app.library.get(&id) {
             self.app.taste.record_start(&s);
         }
@@ -1488,6 +1486,8 @@ impl MpvPlayer {
                         };
                         let mut g = me.inner.lock().unwrap();
                         if g.load_token != tok || me.stopped.load(Ordering::SeqCst) { return; }
+                        g.video_active = u.video;
+                        me.mix_volume(&g);
                         g.expires = std::iter::once(u.url.as_str()).chain(u.audio.as_deref())
                             .filter_map(crate::ytmusic::stream_expiry).min();
                         me.send_ipc(json!({"command": command, "request_id": tok}));
@@ -1900,6 +1900,8 @@ impl MpvPlayer {
             };
             self.load(index as usize, start);
         } else {
+            #[cfg(not(target_os = "android"))]
+            self.inner.lock().unwrap().resume_deck();
             self.send_cmd(json!(["set_property", "pause", false]));
         }
     }
@@ -1911,6 +1913,9 @@ impl MpvPlayer {
             g.issue = None;
         }
         g.want = false;
+        #[cfg(not(target_os = "android"))]
+        g.deck_command(json!(["set_property", "pause", true]));
+        #[cfg(target_os = "android")]
         drop(g);
         self.send_cmd(json!(["set_property", "pause", true]));
     }
@@ -1959,12 +1964,18 @@ impl MpvPlayer {
     }
 
     pub fn seek(&self, ms: i64) {
+        let mut g = self.inner.lock().unwrap();
+        #[cfg(not(target_os = "android"))]
+        self.cancel_mix(&mut g);
+        g.mix_attempted = false;
         self.pos_ms.store(ms, Ordering::SeqCst);
-        let state = self.inner.lock().unwrap().state;
+        let state = g.state;
         if state == 3 || state == 2 {
+            #[cfg(target_os = "android")]
+            drop(g);
             self.send_cmd(json!(["seek", ms as f64 / 1000.0, "absolute"]));
         } else {
-            self.inner.lock().unwrap().pending_seek_ms = ms;
+            g.pending_seek_ms = ms;
         }
     }
 
@@ -1984,8 +1995,12 @@ impl MpvPlayer {
     }
 
     pub fn set_volume(&self, v: i32) {
-        self.inner.lock().unwrap().volume = v;
-        self.send_cmd(json!(["set_property", "volume", v]));
+        let mut g = self.inner.lock().unwrap();
+        g.volume = v;
+        #[cfg(not(target_os = "android"))]
+        self.mix_volume(&g);
+        #[cfg(target_os = "android")]
+        { drop(g); self.send_cmd(json!(["set_property", "volume", v])); }
     }
 
     pub fn cycle_repeat(self: &Arc<Self>) {
@@ -2307,6 +2322,11 @@ impl MpvPlayer {
     // until the successor changes, including across ticks and tail edits.
     fn sync_preload_now(self: &Arc<Self>) {
         let mut g = self.inner.lock().unwrap();
+        #[cfg(not(target_os = "android"))]
+        if g.successor_changed() {
+            self.cancel_mix(&mut g);
+            g.mix_attempted = false;
+        }
         let next = g.upcoming().filter(|_| g.started && g.state == 3
             && !self.stopped.load(Ordering::SeqCst));
         if g.preparation.as_ref().map(|job| &job.id) == next.map(|i| &g.items[i]) {
