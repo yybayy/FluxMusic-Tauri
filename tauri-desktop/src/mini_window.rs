@@ -3,7 +3,9 @@
 use std::cell::Cell;
 use tauri::{LogicalSize, PhysicalPosition, WebviewWindow};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetWindowPlacement, SetWindowPlacement, WINDOWPLACEMENT,
+    GetWindowLongW, GetWindowPlacement, SetWindowPlacement, SetWindowPos, GWL_EXSTYLE,
+    HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WINDOWPLACEMENT,
+    WS_EX_TOPMOST,
 };
 
 thread_local! {
@@ -12,6 +14,35 @@ thread_local! {
 
 fn corner(origin: i32, extent: u32, size: u32, margin: u32) -> i32 {
     origin + extent.saturating_sub(size + margin) as i32
+}
+
+// Tao tracks the requested flag, but the native z-order may disagree after
+// the frame changes. Reconcile it synchronously on the owning UI thread.
+fn set_topmost(w: &WebviewWindow, enabled: bool) -> tauri::Result<bool> {
+    w.set_always_on_top(enabled)?;
+    let hwnd = w.hwnd()?.0;
+    let matches =
+        || unsafe { (GetWindowLongW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0) == enabled };
+    if matches() {
+        return Ok(true);
+    }
+    let order = if enabled {
+        HWND_TOPMOST
+    } else {
+        HWND_NOTOPMOST
+    };
+    let ok = unsafe {
+        SetWindowPos(
+            hwnd,
+            order,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE,
+        )
+    };
+    Ok(ok != 0 && matches())
 }
 
 fn enter(w: &WebviewWindow) -> tauri::Result<bool> {
@@ -43,7 +74,10 @@ fn enter(w: &WebviewWindow) -> tauri::Result<bool> {
         corner(area.position.x, area.size.width, size.width, pad),
         corner(area.position.y, area.size.height, size.height, pad),
     ))?;
-    w.set_always_on_top(true)?;
+    if !set_topmost(w, true)? {
+        restore(w)?;
+        return Ok(false);
+    }
     Ok(true)
 }
 
@@ -51,7 +85,9 @@ pub fn restore(w: &WebviewWindow) -> tauri::Result<bool> {
     let Some(saved) = MAIN.get() else {
         return Ok(true);
     };
-    w.set_always_on_top(false)?;
+    if !set_topmost(w, false)? {
+        return Ok(false);
+    }
     w.set_resizable(true)?;
     w.set_maximizable(true)?;
     w.set_min_size(Some(LogicalSize::new(480.0, 420.0)))?;
