@@ -1288,7 +1288,7 @@
     const meta = [];
     if (s.dl) meta.push(s.local ? '<span class="dl">◆</span>' : '<span class="dl">↓</span>');
     meta.push(s.video ? '<span class="vid-tag">VİDEO</span>' : '<span class="aud-tag">SES</span>');
-    if (s.liked) meta.push('<span class="lk">♥</span>');
+    if (DESKTOP && s.id?.startsWith("yt:") ? likedNow(s) : s.liked) meta.push('<span class="lk">♥</span>');
     if (o.sub) meta.push(esc(o.sub));
     else {
       const arN = cleanArt(s.artist);
@@ -1569,7 +1569,7 @@
       else if (c.wide) badges.push('<span class="badge is-video">▶ VİDEO</span>');
       else badges.push('<span class="badge">♪ SES</span>');
       if (S.state === 2 && S.want) badges.push('<span class="badge red">YÜKLENİYOR…</span>');
-      if (c.liked) badges.push('<span class="badge red">♥</span>');
+      if (likedNow(c)) badges.push('<span class="badge red">♥</span>');
     }
     const bh = badges.join("");
     if ($("#np-badges").innerHTML !== bh) $("#np-badges").innerHTML = bh;
@@ -2167,6 +2167,7 @@
       if (srcOf(s) && !(DESKTOP && MODE === "yt")) meta.push(srcChip(s));
       if (s.auto) meta.push('<span class="auto-tag">Otomatik</span>');
       if (s.dl) meta.push(s.local ? '<span class="dl">◆</span>' : '<span class="dl">↓</span>');
+      if (DESKTOP && s.id?.startsWith("yt:") && likedNow(s)) meta.push('<span class="lk">♥</span>');
       const arQ = cleanArt(s.artist);
       meta.push(arQ ? '<button class="ar-link" type="button" data-artist="' + esc(arQ) + '">' + esc(arQ) + "</button>" : esc("—"));
       if (s.dur && !(DESKTOP && MODE === "yt")) meta.push(fmt(s.dur));
@@ -2531,7 +2532,7 @@
     const played = mlib.filter((x) => x.playedAt > 0);
     const recent = played.slice().sort((a, b) => b.playedAt - a.playedAt).slice(0, 20);
     const top = played.filter(recommendable).sort((a, b) => (b.plays || 0) - (a.plays || 0) || b.playedAt - a.playedAt).slice(0, 27);
-    const forgotten = mlib.filter((x) => recommendable(x) && (x.liked || (x.plays || 0) >= 3) && (!x.playedAt || now - x.playedAt > 14 * 864e5))
+    const forgotten = mlib.filter((x) => recommendable(x) && ((DESKTOP && acct.loggedIn && x.id.startsWith("yt:") ? likedNow(x) : x.liked) || (x.plays || 0) >= 3) && (!x.playedAt || now - x.playedAt > 14 * 864e5))
       .sort((a, b) => (b.plays || 0) - (a.plays || 0)).slice(0, 20);
     const fresh = mlib.slice().sort((a, b) => b.addedAt - a.addedAt).slice(0, 20);
     const pls = (DESKTOP ? desktopLists : J(FM.playlists(), [])).filter((p) => !HAS_SC || (MODE === "sc" ? p.sc : !p.sc));
@@ -2619,10 +2620,10 @@
         if (sec.style === "rows") return songRow(it, h, { remote: !it.known }).replace('data-k="', 'data-h="');
         if (sec.style === "grid") {
           return '<button type="button" class="tile' + nope + isCur + '" data-h="' + h + '"' + (!DESKTOP ? ' data-sid="' + esc(it.id || "") + '"' : '') + '>' + itemArt(it, 120) +
-            '<span class="lbl">' + esc(it.title) + (it.wide && !(DESKTOP && MODE === "yt") ? ' <span class="vid-tag">▶ VİDEO</span>' : '') + "</span></button>";
+            '<span class="lbl">' + heartPrefix(it) + esc(it.title) + (it.wide && !(DESKTOP && MODE === "yt") ? ' <span class="vid-tag">▶ VİDEO</span>' : '') + "</span></button>";
         }
         return '<button type="button" class="card' + (it.kind !== "song" ? " is-list" : "") + (it.kind === "artist" ? " is-artist" : "") + (it.wide ? " is-wide" : "") + nope + isCur + '" data-h="' + h + '" data-sid="' + esc(it.id || "") + '">' + itemArt(it) +
-          '<div class="nm">' + esc(it.title) + '</div><div class="ar">' + esc(it.sub || it.artist || "") + (it.wide && !(DESKTOP && MODE === "yt") ? ' · <span class="vid-tag">▶ VİDEO</span>' : "") + "</div></button>";
+          '<div class="nm">' + heartPrefix(it) + esc(it.title) + '</div><div class="ar">' + esc(it.sub || it.artist || "") + (it.wide && !(DESKTOP && MODE === "yt") ? ' · <span class="vid-tag">▶ VİDEO</span>' : "") + "</div></button>";
       }).join("");
       return '<section class="hs"><div class="hs-head">' + (sec.avatar ? '<img class="hs-av" src="' + esc(sec.avatar) + '" alt="">' : "") +
         '<div class="tt">' + (sec.strap ? '<div class="st">' + esc(sec.strap) + "</div>" : "") +
@@ -2680,6 +2681,7 @@
     } else if (c === "dl") {
       libMode = "dl"; libLimit = LIB_LIMIT; go("lib");
     } else if (c === "liked") {
+      if (DESKTOP) { $("#lib-q").value = ""; libMode = "liked"; go("lib"); return; }
       const lm = J(FM.playlists(), []).find((p) => p.src === "yt:LM");
       if (lm) { openPlaylist(lm.id); return; }
       const liked = lib.filter((x) => x.liked);
@@ -2694,7 +2696,146 @@
 
   // --- KİTAPLIK ------------------------------------------------------------------------------------
 
-  const LIB_MODES = [["lists", "LİSTELER"], ["dl", "İNDİRİLENLER"], ["liked", "BEĞENİLENLER"], ["history", "GEÇMİŞ"]];
+  // YouTube collections live only for the current account revision.
+  const collections = new Map();
+  function collection(kind) {
+    if (!collections.has(kind)) collections.set(kind, {
+      items: [], ids: new Set(), tokens: new Set(), writes: new Set(), next: "", busy: false, error: "", done: false
+    });
+    return collections.get(kind);
+  }
+
+  function heartPrefix(song) {
+    return DESKTOP && song?.id?.startsWith("yt:") && likedNow(song) ? "♥ " : "";
+  }
+
+  function refreshHearts() {
+    renderNow();
+    renderMini();
+    renderQueue();
+    if (tab === "lib") renderLib();
+    if (tab === "home") renderHome();
+    if (tab === "search" && sResults.length) renderSearch();
+    if (sh && !sh.loading) renderSheet();
+    if (sideSim.items.length) renderSideSimilar();
+    if (qs.items.length) renderQs();
+  }
+
+  async function loadCollection(kind) {
+    const page = collection(kind);
+    if (!acct.loggedIn || arev < 0 || page.busy || page.done) return;
+    const revision = arev;
+    page.busy = true;
+    page.error = "";
+    try {
+      do {
+        const result = await call("ytCollection", revision, kind, page.next);
+        if (collections.get(kind) !== page || revision !== arev) return;
+        if (!Array.isArray(result?.items) || (result.next && page.tokens.has(result.next)))
+          throw new Error("Sonraki sayfa okunamadı");
+        let date = page.items.at(-1)?.date;
+        for (const item of result.items) {
+          if (kind === "ytHistory") item.date = date = item.date || date || "Tarih belirtilmedi";
+          else if (page.ids.has(item.id)) continue;
+          page.ids.add(item.id);
+          page.items.push(item);
+        }
+        page.next = result.next;
+        page.done = !page.next;
+        if (page.next) page.tokens.add(page.next);
+      } while (kind === "likes" && !page.done);
+    } catch (error) {
+      page.error = error.message || "Kitaplık yüklenemedi";
+    } finally {
+      page.busy = false;
+      if (collections.get(kind) === page && revision === arev) {
+        if (kind === "likes") refreshHearts();
+        else if (tab === "lib" && libMode === kind) renderLib();
+      }
+    }
+  }
+
+  function refreshCollection(kind) {
+    collections.delete(kind);
+    if (tab === "lib" && libMode === kind) renderLib();
+  }
+
+  function accountSongs(artistId, top = []) {
+    const known = new Map(lib.map(s => [s.id, s]));
+    const items = collection("likes").items;
+    return items.filter(s => !artistId || s.artistIds?.includes(artistId) ||
+      (!s.artistIds?.length && top.some(track => track.id === s.id)))
+      .map(s => ({ ...s, dl: !!known.get(s.id)?.dl }));
+  }
+
+  async function rateAccountSong(song) {
+    const page = collection("likes");
+    if (page.writes.has(song.id)) return;
+    if (!page.done) {
+      if (!page.busy) loadCollection("likes");
+      toast("Beğeniler yükleniyor, tekrar dene");
+      return;
+    }
+    const on = !page.ids.has(song.id);
+    page.writes.add(song.id);
+    try {
+      const response = await call("ytRate", arev, song.id, on);
+      if (collections.get("likes") !== page) return;
+      if (!response?.ok) throw new Error("Beğeni doğrulanamadı");
+      if (on) {
+        const artistIds = song.artistIds || (sh?.shelves && sh.songs.some(s => s.id === song.id) ? [sh.artistId] : []);
+        page.items.unshift({ ...song, artistIds });
+        page.ids.add(song.id);
+      } else {
+        page.items = page.items.filter(s => s.id !== song.id);
+        page.ids.delete(song.id);
+      }
+      refreshHearts();
+      toast(on ? "♥ Beğenilenler'e eklendi" : "Beğeni kaldırıldı");
+    } catch (error) {
+      if (collections.get("likes") === page) toast(error.message, true);
+    } finally { page.writes.delete(song.id); }
+  }
+
+  function renderCollection(el, kind) {
+    $("#lib-bar").hidden = true;
+    $("#lib-sec").textContent = kind === "artists" ? "Abone olduğun sanatçılar" :
+      kind === "albums" ? "Kaydettiğin albümler" : "YouTube Music · Hesap geçmişi";
+    libShown = [];
+    if (!acct.loggedIn) {
+      el.innerHTML = '<div class="empty-box">Bu bölüm için YouTube Music hesabına giriş yap.</div>';
+      return;
+    }
+    const page = collection(kind);
+    if (!page.done && !page.busy && !page.error && !page.next) loadCollection(kind);
+    const q = norm($("#lib-q").value.trim());
+    const visible = page.items.filter(s => !q || norm([s.title, s.artist, s.sub, s.date].join(" ")).includes(q));
+    const more = page.busy ? "Yükleniyor…" : page.error ? "Tekrar dene" : page.done ? "Yenile" : "Daha fazla göster";
+    const footer = (page.error ? '<div class="empty-box">' + esc(page.error) + '</div>' : "") +
+      '<button type="button" class="btn btn-ghost" data-collection-more ' + (page.busy ? "disabled" : "") + '>' + more + '</button>';
+    if (!visible.length) {
+      el.innerHTML = (!page.busy && !page.error ? '<div class="empty-box">' + (q ? "Eşleşme yok" : "Henüz kayıt yok") + '</div>' : "") + footer;
+      return;
+    }
+    if (kind === "ytHistory") {
+      const known = new Map(lib.map(s => [s.id, s]));
+      libShown = visible.map(s => known.get(s.id) || s);
+      const groups = [];
+      visible.forEach((s, i) => {
+        if (groups.at(-1)?.date !== s.date) groups.push({ date: s.date, start: i, songs: [] });
+        groups.at(-1).songs.push(libShown[i]);
+      });
+      renderRows(el, rows => groups.map(g => '<div class="lib-grp mono">' + esc(g.date) + '</div>' +
+        rows(g.songs, (s, i) => songRow(s, g.start + i, { remote: !s.dl }))).join("") + footer);
+    } else {
+      renderRows(el, rows => rows(visible, item =>
+        '<button type="button" class="row pl-row' + (kind === "artists" ? " is-artist" : "") + '" data-collection-id="' + esc(item.id) + '">' +
+        artHtml(item, true) + '<span class="t"><span class="nm">' + esc(item.title) +
+        '</span><span class="ar">' + esc(item.sub) + '</span></span></button>') + footer);
+    }
+  }
+
+  const LIB_MODES = [["lists", "LİSTELER"], ["dl", "İNDİRİLENLER"], ["liked", "BEĞENİLENLER"], ["history", "YEREL GEÇMİŞ"], ["ytHistory", "YT GEÇMİŞİ"], ["artists", "SANATÇILAR"], ["albums", "ALBÜMLER"]];
   // Telefon: kitaplık görünümleri Listeler → Beğenilenler → Geçmiş → İndirilenler.
   const MOB_LIB_MODES = [["lists", "LİSTELER"], ["liked", "BEĞENİLENLER"], ["history", "GEÇMİŞ"], ["dl", "İNDİRİLENLER"]];
   const dlOpen = new Set();
@@ -2708,6 +2849,7 @@
   const mobLikeOv = new Map();
   /** Mobil BEĞENİLENLER kaynağı: YouTube "Beğendiğim müzikler" (yt:LM) listesi + yerel beğeniler. */
   function mobLikedSongs() {
+    if (DESKTOP && acct.loggedIn) return accountSongs().concat(lib.filter(s => !s.id.startsWith("yt:") && s.liked));
     if (!DESKTOP && MODE === "yt") {
       const lm = J(FM.playlists(), []).find((p) => p.src === "yt:LM");
       if (lm) {
@@ -2743,7 +2885,7 @@
 
   /** İndirilenler: her liste ayrı grup (hangi listeden indirildiği), en altta tümü. */
   function renderDlGroups(el) {
-    const pls = J(FM.playlists(), []);
+    const pls = DESKTOP ? desktopLists : J(FM.playlists(), []);
     const all = lib.filter((s) => s.dl);
     const byId = new Map(all.map((s) => [s.id, s]));
     const groups = pls.map((p) => ({ key: p.id, p, songs: (p.ids || []).map((id) => byId.get(id)).filter(Boolean) }))
@@ -2824,6 +2966,10 @@
     const el = $("#lib-list");
 
     if (DESKTOP) $("#lib-view").hidden = !isLists;
+    if (DESKTOP && ["artists", "albums", "ytHistory"].includes(libMode)) {
+      $("#lib-q").placeholder = "bu bölümde ara";
+      return renderCollection(el, libMode);
+    }
     if (isLists) {
       lists = DESKTOP ? desktopLists : J(FM.playlists(), []);
       const q = norm($("#lib-q").value.trim());
@@ -2860,6 +3006,12 @@
     if (DESKTOP) $("#lib-bar").hidden = !libShown.length;
     const dl = lib.filter((s) => s.dl).length;
     $("#lib-sec").innerHTML = "<b>♪</b> " + libShown.length + " şarkı" + (libMode === "all" ? " · " + dl + " internetsiz çalar" : "");
+    if (DESKTOP && libMode === "liked" && acct.loggedIn && !collection("likes").done) {
+      const page = collection("likes");
+      el.innerHTML = '<div class="empty-box">' + (page.error ? esc(page.error) +
+        ' <button class="btn btn-ghost" type="button" data-likes-retry>Tekrar dene</button>' : "Beğeniler yükleniyor…") + '</div>';
+      return;
+    }
     if (!libShown.length) {
       const msg = $("#lib-q").value ? "eşleşen şarkı yok" : {
         dl: "indirilen yok",
@@ -2908,6 +3060,7 @@
     const modes = DESKTOP ? LIB_MODES : MOB_LIB_MODES;
     const i = modes.findIndex((m) => m[0] === libMode);
     libMode = modes[(i + 1) % modes.length][0];
+    if (DESKTOP) $("#lib-q").value = "";
     if (libMode === "history") mobHist = null;
     libLimit = LIB_LIMIT;
     if (DESKTOP) $('[data-view="lib"] .page').scrollTop = 0;
@@ -2935,6 +3088,18 @@
   $("#lib-q-x").addEventListener("click", (e) => { e.preventDefault(); $("#lib-find").click(); });
   bindSongList($("#lib-list"), () => libShown, () => ({ kind: "lib" }));
   $("#lib-list").addEventListener("click", (e) => {
+    if (e.target.closest("[data-likes-retry]")) { loadCollection("likes"); renderLib(); return; }
+    if (e.target.closest("[data-collection-more]")) {
+      if (collection(libMode).done) refreshCollection(libMode);
+      else { loadCollection(libMode); renderLib(); }
+      return;
+    }
+    const card = e.target.closest("[data-collection-id]");
+    if (card) {
+      const item = collection(libMode).items.find(s => s.id === card.dataset.collectionId);
+      if (item) (libMode === "artists" ? openArtist : openYtList)(item.id, item.title, item.thumb);
+      return;
+    }
     if (e.target.closest("#lib-more")) { libLimit += LIB_LIMIT; renderLib(); return; }
     const gp = e.target.closest("[data-gplay]");
     if (gp) { const g = libGroups[Number(gp.dataset.gplay)]; if (g) enqueue(g.songs, "replace"); return; }
@@ -3000,6 +3165,7 @@
   }
   function renderSheet() {
     if (!sh) return;
+    if (sh.likedArtist) sh.songs = acct.loggedIn ? accountSongs(sh.likedArtist, sh.artistTop) : [];
     if (sh.suggSource) sh.sugg = sh.suggSource.filter(recommendable);
     clearWindows($("#sheet-list"));
     $("#sheet-title").textContent = sh.kind === "artist" ? "SANATÇI"
@@ -3247,6 +3413,13 @@
   $("#sheet-hero").addEventListener("click", (e) => {
     const b = e.target.closest("[data-hero]");
     if (!b || !sh) return;
+    if (b.dataset.hero === "artist-likes") {
+      const page = collection("likes");
+      if (!acct.loggedIn) return;
+      if (!page.done) { loadCollection("likes"); renderArtistDesk(); return; }
+      openSheet({ kind: "virt", likedArtist: sh.artistId, artistTop: sh.songs, name: sh.name + " · Beğendiğim parçalar", thumb: sh.thumb, songs: [] });
+      return;
+    }
     if (b.dataset.hero === "subscription") return toggleSubscription(sh);
     if (b.dataset.hero === "artist-menu") $("#sheet-more").click();
     if (b.dataset.hero === "cover") coverMenu(sh.id);
@@ -3709,8 +3882,14 @@
       if (song.dl) items.push({ g: "✕", t: "İndirmeyi sil", fn: () => { FM.deleteDownload(song.id); toast("indirme silindi"); } });
       else items.push({ g: "↓", t: "İndir", fn: () => { const n = FM.download(JSON.stringify([song])); toast(n ? "↓ indiriliyor" : "zaten indiriliyor"); } });
     }
-    items.push({ g: song.liked ? "♡" : "♥", t: song.liked ? "Beğeniyi kaldır" : "Beğen", fn: () => {
-      const want = !song.liked;
+    const heart = DESKTOP && song.id?.startsWith("yt:") ? likedNow(song) : song.liked;
+    const revision = arev;
+    items.push({ g: heart ? "♡" : "♥", t: heart ? "Beğeniyi kaldır" : "Beğen", fn: () => {
+      if (DESKTOP && song.id?.startsWith("yt:")) {
+        if (revision === arev && heart === likedNow(song)) toggleLike(song);
+        return;
+      }
+      const want = !heart;
       FM.remember(JSON.stringify([song]));
       FM.like(song.id, want);
       mobLikeOv.set(song.id, want);
@@ -3737,7 +3916,7 @@
   }
 
   function pickList(songs) {
-    const ls = J(FM.playlists(), []);
+    const ls = DESKTOP ? desktopLists : J(FM.playlists(), []);
     menu({
       title: "LİSTEYE EKLE",
       sub: songs.length > 1 ? songs.length + " şarkı" : songs[0].title,
@@ -4740,7 +4919,7 @@
       }));
       if (signal.aborted || document.hidden) return;
       if (data.playlists) {
-        desktopLists = data.playlists;
+        desktopLists = data.playlists.filter(p => p.src !== "yt:LM");
         renderSideLists();
       }
       applySnapshot(s, data);
@@ -4843,7 +5022,14 @@
       const was = acct.loggedIn;
       arev = s.arev;
       acct = DESKTOP ? data.account : J(FM.account(), acct);
-      if (DESKTOP && sh?.shelves) syncSubscription(sh);
+      if (DESKTOP) {
+        if (collections.size) closeMenu();
+        collections.clear();
+        renderSideLists();
+        if (acct.loggedIn) loadCollection("likes");
+        refreshHearts();
+        if (sh?.shelves) syncSubscription(sh);
+      }
       renderAccount();
       if (tab === "lib") renderLib();
       if (!was && acct.loggedIn) {
@@ -4990,7 +5176,8 @@
     const row = (p) => '<button type="button" class="side-pl' + (p.id === cur ? " is-on" : "") + '" data-pl="' + esc(p.id) + '" title="' +
       esc(p.name) + " · " + subOf(p) + '" aria-label="' + esc(p.name) + '">' + ico("playlist") + '<span class="nm">' + esc(p.name) + '</span><span class="sub">' + esc(subOf(p)) + "</span></button>";
     const [yt, scl] = splitLists(desktopLists);
-    el.innerHTML = yt.map(row).join("") + (yt.length && scl.length ? '<div class="side-sep"></div>' : "") + scl.map(row).join("") ||
+    const likes = acct.loggedIn ? '<button type="button" class="side-pl" data-account-likes><span>♥</span><span class="nm">Beğenilen müzikler</span><span class="sub">YouTube Music</span></button>' : "";
+    el.innerHTML = likes + yt.map(row).join("") + (yt.length && scl.length ? '<div class="side-sep"></div>' : "") + scl.map(row).join("") ||
       '<p class="muted mono side-empty">henüz liste yok</p>';
   }
 
@@ -5113,7 +5300,7 @@
       const songs = top.songs || [];
       html += '<div class="yts-top"><div class="yts-card" data-top="1">' +
         '<div class="art' + (round ? " round" : "") + '">' + (top.thumb ? '<img src="' + esc(top.thumb) + '" onerror="this.remove()" alt="">' : "") + "</div>" +
-        '<div class="t"><div class="nm">' + esc(top.title) + '</div><div class="ar">' + esc(top.sub || "") + "</div>" +
+        '<div class="t"><div class="nm">' + heartPrefix(top.song) + esc(top.title) + '</div><div class="ar">' + esc(top.sub || "") + "</div>" +
         '<div class="yts-btns">' + (top.shuffle ? '<button class="btn btn-solid" type="button" data-topact="shuffle">⤮ KARIŞTIR</button>' : "") +
         (top.radio ? '<button class="btn" type="button" data-topact="radio">◉ MIX</button>' : "") +
         (top.kind === "song" ? '<button class="btn btn-solid" type="button" data-topact="play">▶ ÇAL</button>' : "") + "</div></div></div>" +
@@ -5290,6 +5477,7 @@
           (writing && (state.channel !== args[2] || state.subscribed !== desired))) {
         throw new Error("Abonelik doğrulanamadı.");
       }
+      if (writing || (page.subscription && page.subscription.subscribed !== state.subscribed)) refreshCollection("artists");
       page.subscription = state;
       page.subs = state.subs || page.subs;
       if (writing && page === sh) toast(desired ? "Abone olundu" : "Abonelikten çıkıldı");
@@ -5328,12 +5516,16 @@
     const hero = $("#sheet-hero");
     const songs = sh.songs || [];
     const img = sh.banner || sh.thumb;
+    const likes = collection("likes");
+    const likedButton = acct.loggedIn ? '<button type="button" data-hero="artist-likes"' +
+      (likes.busy ? " disabled" : "") + '>♥ ' + (likes.error ? "Beğenileri tekrar yükle" :
+        likes.busy ? "Beğeniler yükleniyor…" : "Beğendiğim parçalar · " + accountSongs(sh.artistId, songs).length) + '</button>' : "";
     hero.className = "sheet-hero art-hero";
     hero.innerHTML = '<div class="art-info"><h1>' + esc(sh.name || "") + "</h1>" +
       (sh.monthly ? '<div class="art-sub">' + esc(sh.monthly) + "</div>" : "") +
       '<div class="art-btns">' + (sh.shuffle || songs.length ? '<button type="button" data-hero="shuffle">' + ico("shuffle") + 'Karıştır</button>' : "") +
       (sh.radio ? '<button type="button" data-hero="radio">' + ico("mix") + 'Mix</button>' : "") +
-      '<button type="button" class="art-subs" data-hero="subscription" aria-live="polite"></button>' +
+      '<button type="button" class="art-subs" data-hero="subscription" aria-live="polite"></button>' + likedButton +
       (songs.length ? '<button class="art-menu" type="button" data-hero="artist-menu" aria-label="Şarkı seçenekleri">' + ico("more") + '</button>' : "") + "</div></div>";
     paintSubscription(sh);
     if (img) {
@@ -5357,7 +5549,7 @@
         "</div>" +
         '<div class="art-table">' + songs.map((x, k) =>
           '<div class="row art-tr" data-k="' + k + '">' + artHtml(x, !x.dl) +
-          '<div class="nm">' + esc(x.title) + '</div><div class="c mono">' + esc(x.artist || "") + '</div><div class="c mono">' + esc(x.views || "") +
+          '<div class="nm">' + (likedNow(x) ? "♥ " : "") + esc(x.title) + '</div><div class="c mono">' + esc(x.artist || "") + '</div><div class="c mono">' + esc(x.views || "") +
           '</div><div class="c mono">' + esc(x.album || "") + "</div>" +
           '<button class="add" type="button" data-act="add" aria-label="sıraya ekle">＋</button>' +
           '<button class="more" type="button" data-act="more" aria-label="menü">⋯</button></div>').join("") + "</div>" +
@@ -5369,7 +5561,7 @@
         const kk = k++;
         if (it.kind === "artist" && hiddenArtists.has(artistKey(it.title))) return "";
         return '<button type="button" class="card' + (it.kind !== "song" ? " is-list" : "") + (it.kind === "artist" ? " is-artist" : "") +
-          '" data-k="' + kk + '">' + itemArt(it) + '<div class="nm">' + esc(it.title) + '</div><div class="ar">' + esc(it.sub || it.artist || "") + "</div></button>";
+          '" data-k="' + kk + '">' + itemArt(it) + '<div class="nm">' + heartPrefix(it) + esc(it.title) + '</div><div class="ar">' + esc(it.sub || it.artist || "") + "</div></button>";
       }).join("");
       if (!cells) return;
       html += '<section class="hs art-shelf"><div class="hs-head"><div class="tt"><h2>' + esc(sec.title) + "</h2></div>" +
@@ -5603,8 +5795,8 @@
       $("#pb-seek").value = S.dur ? Math.round((S.pos / S.dur) * PB_MAX) : 0;
       $("#pb-seek").style.setProperty("--p", ($("#pb-seek").value / PB_MAX * 100) + "%");
     }
-    const known = lib.find((x) => x.id === c.id);
-    const liked = c.sc ? !!(scPage.data && scPage.data.id === c.id ? scPage.data.liked : known && known.liked) : !!(known && known.liked);
+    const liked = likedNow(c);
+    $("#pb-like").setAttribute("aria-pressed", String(liked));
     setIco($("#pb-like"), liked ? "heartOn" : "heart");
     setIco($("#np-fav"), liked ? "heartOn" : "heart");
     $("#np-fav").classList.toggle("is-on", liked);
@@ -5623,6 +5815,7 @@
   /** Çalan şarkının gerçek beğeni durumu: kitaplık + SoundCloud yanıtı. */
   function likedNow(c) {
     if (!c) return false;
+    if (DESKTOP && acct.loggedIn && c.id?.startsWith("yt:")) return collection("likes").ids.has(c.id);
     if (c.sc && scPage.data && scPage.data.id === c.id) return !!scPage.data.liked;
     const known = lib.find((x) => x.id === c.id);
     return !!(known ? known.liked : c.liked);
@@ -5630,6 +5823,7 @@
 
   function toggleLike(c) {
     if (!c) return;
+    if (DESKTOP && acct.loggedIn && c.id?.startsWith("yt:")) return rateAccountSong(c);
     if (c.sc && sc.loggedIn) {
       const want = !likedNow(c);
       call("scLike", c.id, want).then(() => {
@@ -5849,6 +6043,11 @@
     // Sol menü
     $("#side-new").addEventListener("click", () => ask("YENİ LİSTE", "", (name) => { FM.createPlaylist(name, "[]"); toast("≡ oluşturuldu: " + name); poll(); }));
     $("#side-lists").addEventListener("click", (e) => {
+      if (e.target.closest("[data-account-likes]")) {
+        closePlayer(true); closeSettings(); closeSheetAll();
+        $("#lib-q").value = "";
+        libMode = "liked"; go("lib"); return;
+      }
       const b = e.target.closest("[data-pl]");
       if (!b) return;
       closePlayer(true); closeSettings();

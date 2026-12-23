@@ -6,6 +6,7 @@ const source = require("node:fs").readFileSync(require.resolve("../web/app.js"),
 function fixture() {
   const button = { classList: { toggle() {} }, setAttribute() {} };
   const env = {
+    refreshCollection(kind) { env.refreshed = kind; },
     DESKTOP: true, S: { online: true }, acct: { loggedIn: true }, arev: 3,
     sh: { artistId: "artist", shelves: [], subscription: { revision: 3, channel: "channel", subscribed: false } },
     $: () => button, button, toast() {}, requests: [],
@@ -30,6 +31,7 @@ test("subscription waits for confirmation, ignores duplicate clicks and confirms
   assert.equal(page.subscription.subscribed, false);
   f.requests[0].resolve({ ...page.subscription, subscribed: true, subs: "20 B" });
   await pending;
+  assert.equal(f.refreshed, "artists");
   assert.equal(f.button.textContent, "Abone olundu 20 B");
   f.toggleSubscription(page);
   assert.equal(f.requests.length, 1);

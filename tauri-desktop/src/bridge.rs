@@ -134,6 +134,8 @@ impl Bridge {
                 | "similar"
                 | "artist"
                 | "ytSubscription"
+                | "ytCollection"
+                | "ytRate"
                 | "syncAccount"
                 | "syncList"
                 | "scanLocal"
@@ -347,7 +349,10 @@ impl Bridge {
                 let artist = lib.get(&id).map(|x| x.artist).unwrap_or_default();
                 lib.set_liked(&id, on);
                 app.taste.record_like(&id, &artist, on);
-                crate::remote::like(app, &id, on);
+                // Desktop account writes require an explicit revision via ytRate.
+                if cfg!(target_os = "android") || !id.starts_with("yt:") {
+                    crate::remote::like(app, &id, on);
+                }
                 void()
             }
             "deleteDownload" => {
@@ -750,6 +755,9 @@ impl Bridge {
                 } else {
                     crate::ytmusic::artist(app, &id).await
                 }
+            }
+            "ytCollection" | "ytRate" => {
+                crate::ytmusic::collection::request(app, name, a).await
             }
             "ytSubscription" => {
                 match tokio::time::timeout(

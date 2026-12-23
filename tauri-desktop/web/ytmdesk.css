@@ -640,3 +640,7 @@ html.desktop[data-mode="yt"] #sheet.is-artist-desk:not(.is-sc-artist) {
     & .hs-nav .hs-arrow { display: none; }
   }
 }
+
+html.desktop #lib-list [data-collection-id] { width: 100%; text-align: left; }
+html.desktop #lib-list [data-collection-id] .nm { display: block; }
+html.desktop #lib-list [data-collection-more] { display: flex; margin: 1rem auto; }

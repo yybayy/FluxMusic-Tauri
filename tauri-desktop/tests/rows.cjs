@@ -68,7 +68,7 @@ test("playlist removal sends the selected occurrence and rejects stale rows", ()
   for (const result of [0, 1]) {
     let args, items, error, reloads = 0;
     const open = vm.runInNewContext(source + "\nopenSongMenu", {
-      lib: [{ id: "yt:v", title: "track" }],
+      DESKTOP: true, arev: 1, likedNow: () => false, lib: [{ id: "yt:v", title: "track" }],
       hiddenSongs: new Map(), artistKey: () => "",
       menu: data => { items = data.items; },
       FM: { plRemove: (...a) => { args = a; return result; } },

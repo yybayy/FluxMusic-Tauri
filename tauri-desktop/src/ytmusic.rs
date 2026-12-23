@@ -1654,6 +1654,7 @@ fn artist_banner_preserves_widest_landscape() {
 }
 
 pub mod subscription;
+pub mod collection;
 
 /// Sanatçı sayfası. (Kotlin artist)
 pub async fn artist(app: &App, id: &str) -> Result<Value, String> {
@@ -1681,6 +1682,7 @@ pub async fn artist(app: &App, id: &str) -> Result<Value, String> {
         for it in all(&shelf, "musicResponsiveListItemRenderer") {
             if let Some(s) = song_of(&it) {
                 let mut o = s.ui_json();
+                o["artistIds"] = json!([id]);
                 if let Some(m) = o.as_object_mut() {
                     m.insert("views".into(), json!(views_of(&it)));
                     m.insert("album".into(), json!(album_of(&it)));
@@ -2017,6 +2019,7 @@ pub async fn search_all(app: &App, q: &str) -> Result<Value, String> {
                     song
                 };
                 let mut o = s.ui_json();
+                o["artistIds"] = collection::artist_ids(&li);
                 if let Some(m) = o.as_object_mut() {
                     let sub = flex_texts(&li)
                         .into_iter()
@@ -2082,6 +2085,7 @@ fn search_row(li: &Value) -> Option<Value> {
     if !vid.is_empty() {
         if let Some(s) = song_of(li) {
             let mut o = s.ui_json();
+            o["artistIds"] = collection::artist_ids(li);
             if let Some(m) = o.as_object_mut() {
                 m.insert("kind".into(), json!("song"));
                 m.insert("sub".into(), json!(sub));
