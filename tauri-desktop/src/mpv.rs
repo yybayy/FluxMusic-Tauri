@@ -127,7 +127,17 @@ struct Preparation {
     task: tokio::task::AbortHandle,
 }
 
+#[derive(Default, Clone)]
+struct AudioInfo {
+    codec: Option<String>,
+    hz: Option<u64>,
+    bps: Option<u64>,
+    nominal: Option<u64>,
+}
+
 struct Inner {
+    audio_info: AudioInfo,
+    audio_watch: i64,
     preparation: Option<Preparation>,
     items: Vec<String>,
     index: i64,
@@ -176,6 +186,7 @@ impl Inner {
 
     fn advance_load(&mut self) {
         self.cancel_preparation();
+        self.audio_info = AudioInfo::default();
         self.load_token += 1;
     }
 }
@@ -263,6 +274,8 @@ impl MpvPlayer {
             tx: Mutex::new(None),
             proc: Mutex::new(None),
             inner: Mutex::new(Inner {
+                audio_info: AudioInfo::default(),
+                audio_watch: 0,
                 preparation: None,
                 items: Vec::new(),
                 index: -1,
@@ -454,7 +467,7 @@ impl MpvPlayer {
 
     pub fn build_snapshot(&self) -> Value {
         // Read queue identity and transport state from the same revision.
-        let (id, want, state, index, count, repeat, volume, ab_a, ab_b, issue) = {
+        let (id, want, state, index, count, repeat, volume, ab_a, ab_b, issue, audio) = {
             let g = self.inner.lock().unwrap();
             (
                 g.items.get(g.index as usize).cloned(),
@@ -467,6 +480,7 @@ impl MpvPlayer {
                 g.ab_a,
                 g.ab_b,
                 g.issue,
+                (g.state == 3).then(|| g.audio_info.clone()),
             )
         };
         let cur_song = id.and_then(|i| self.app.library.get(&i));
@@ -501,6 +515,7 @@ impl MpvPlayer {
             "dur": dur_val,
             "repeat": repeat,
             "volume": volume,
+            "audio": audio.map(|a| json!({"codec": a.codec, "hz": a.hz, "bps": a.bps})),
             "abA": ab_a,
             "abB": ab_b,
             "cur": cur,
@@ -1280,6 +1295,22 @@ impl MpvPlayer {
                         }
                     }
                 }
+                key @ ("current-tracks/audio" | "audio-params/samplerate" | "audio-bitrate") => {
+                    let mut g = self.inner.lock().unwrap();
+                    if g.entry.is_none() || o["id"].as_i64() != Some(10 + g.load_token) { return; }
+                    let info = &mut g.audio_info;
+                    let data = &o["data"];
+                    let positive = |v: &Value| v.as_f64().filter(|x| *x > 0.).map(|x| x.round() as u64);
+                    match key {
+                        "current-tracks/audio" => {
+                            info.codec = data["codec"].as_str().map(str::to_owned);
+                            info.nominal = positive(&data["demux-bitrate"]);
+                            if info.bps.is_none() { info.bps = info.nominal; }
+                        }
+                        "audio-bitrate" => info.bps = positive(data).or(info.nominal),
+                        _ => info.hz = positive(data),
+                    }
+                }
                 "duration" => {
                     if let Some(d) = o.get("data").and_then(|x| x.as_f64()) {
                         self.dur_ms.store((d * 1000.0) as i64, Ordering::SeqCst);
@@ -1675,9 +1706,20 @@ impl MpvPlayer {
         }
     }
 
+    // Bind observations to the load, including adjacent tracks of the same format.
+    fn observe_audio(&self, g: &mut Inner) {
+        let token = g.load_token;
+        self.send_cmd(json!(["unobserve_property", 10 + g.audio_watch]));
+        g.audio_watch = token;
+        for key in ["current-tracks/audio", "audio-params/samplerate", "audio-bitrate"] {
+            self.send_cmd(json!(["observe_property", 10 + token, key]));
+        }
+    }
+
     fn on_loaded(self: &Arc<Self>) {
         let mut g = self.inner.lock().unwrap();
         if g.entry.is_none() { return; }
+        self.observe_audio(&mut g);
         g.started = true;
         let pending = std::mem::take(&mut g.pending_seek_ms);
         if pending > 0 {

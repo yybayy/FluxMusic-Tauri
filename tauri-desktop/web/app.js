@@ -4722,6 +4722,19 @@
       toast(s.streamError, true);
     }
     S = s;
+    if (DESKTOP) {
+      const { codec, bps, hz } = s.audio || {};
+      const details = [
+        codec?.toUpperCase(), bps && Math.round(bps / 1000) + " kb/sn",
+        hz && (hz / 1000).toLocaleString("tr-TR") + " kHz",
+      ].filter(Boolean).join(" · ");
+      const label = $("#audio-details");
+      if (label.textContent !== details) {
+        label.textContent = details;
+        label.closest("[data-audio-info]").hidden = !details;
+        $("#pb-mute").title = details ? "Ses · " + details : "Ses";
+      }
+    }
     if (floatingPlayer?.open) renderFloatingPlayer();
     if (!DESKTOP) window.fmPlaybackStatus?.(s);
     checkSleepTimer();
